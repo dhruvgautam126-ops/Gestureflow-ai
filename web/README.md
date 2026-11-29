@@ -1,66 +1,57 @@
-# GestureFlow AI — In-Browser Hand Gesture & Ambient 3D Experience
+# 🌊 GestureFlow AI — In-Browser Hand Gesture & 3D Medusae Experience
 
-GestureFlow AI brings whole-desktop and web hand gesture control natively into the browser. It runs client-side on **Windows, macOS, iPad, iPhone, and Android**.
+GestureFlow AI runs **100% client-side in your browser** on **Windows, macOS, iPad, iPhone, and Android** using WebAssembly and WebGL — no desktop install or backend server required. The only requirement is a **physical camera**.
 
-The only hardware requirement is a **physical camera** (built-in webcam, external USB camera, or phone camera).
+- **Live Hosted Site:** <https://dhruvgautam126-ops.github.io/Gestureflow-ai/>
 
 ---
 
 ## 🌟 Key Features
 
-### 1. 100% In-Browser Native AI
-- Powered by **Google MediaPipe Hands** via WebAssembly & WebGL.
-- Tracks up to **4 hands** simultaneously with **21 3D landmarks** per hand at 30–60 FPS.
-- Zero desktop installations, zero native drivers required.
+### 1. Native In-Browser MediaPipe Tracking ([`js/hand-tracker.js`](js/hand-tracker.js))
+- Powered by **Google MediaPipe Hands** tracking up to **2 hands** with **21 3D landmarks** per hand and cyan optical fingertip reticles.
+- Automatic `loadedmetadata` resolution sync, camera mirror toggle (`🔄`), minimize/draggable webcam window, and multi-camera dropdown switcher when multiple cameras are available.
 
-### 2. Full 8-Gesture Recognition Suite
-Matches the Windows/macOS desktop application:
-1. **☝ POINTING** — Index finger extended: Precision cursor targeting with index tip.
-2. **🤏 PINCH** — Thumb + index finger pinch (proximity ratio < 0.42): Grab, drag, and draw on canvas.
-3. **🖐 OPEN HAND** — Flat palm: Move hand up or down to scroll the webpage effortlessly.
-4. **👍 THUMBS UP** — Thumb upright, fist closed: Left-click target cards and buttons.
-5. **✊ CLOSED FIST** — All fingers curled tight: Right-click / context menu action.
-6. **✌ VICTORY** — Index + Middle extended in V-sign: Double-click action.
-7. **👎 THUMBS DOWN** — Thumb pointing down: Secondary toggle / navigation back.
-8. **🤟 I LOVE YOU** — Thumb, Index, Pinky extended: Pause or resume tracking without stopping camera.
-9. **⏱ DWELL CLICK** — Hold cursor stationary for 1.1s for automatic click with circular progress indicator.
+### 2. Stabilized Optical Pointer & 9 Interactions ([`js/virtual-cursor.js`](js/virtual-cursor.js), [`js/gesture-engine.js`](js/gesture-engine.js))
+- Uses a hybrid index tip + PIP knuckle anchor (`0.72 * tip[8] + 0.28 * pip[6]`), radial micro-deadzone, pre-pinch jitter damping, `dt`-normalized smoothing, and pose-locking during click/scroll gestures:
+  1. **☝️ Point (`POINTING`)** — Index extended (tilt-invariant): Move optical cursor & hover elements.
+  2. **🤏 Pinch (`PINCH`)** — Thumb + index pinch (`ratio < 0.42`): Dispatch real DOM drag (`mousedown`/`mousemove`/`mouseup`) to spin the 3D jellyfish, drag panels, or quick tap-click buttons.
+  3. **👍 Click (`THUMBS UP`)** — Thumb up, fingers curled: Left-click target element.
+  4. **✊ Right (`CLOSED FIST`)** — All fingers curled: Context-menu / right-click trigger.
+  5. **🖐️ Scroll (`OPEN HAND`)** — Flat palm up/down: Scroll modals/pages & gently glide 3D camera depth.
+  6. **✌️ Double (`VICTORY`)** — Index + middle V-sign: Double-click trigger.
+  7. **👎 Back (`THUMBS DOWN`)** — Thumb down: Close open modal/drawer, go back in history, or trigger jellyfish pulse.
+  8. **🤟 Pause (`I LOVE YOU`)** — Thumb, index, pinky extended: Pause/resume cursor tracking without stopping the camera.
+  9. **⏱️ Dwell (`DWELL`)** — Hold steady in `POINTING` mode for `1.1s` to auto-click using the synchronized SVG progress ring (`#cursor-dwell-fill`).
 
-### 3. Interactive 3D Bioluminescent Jellyfish Background
-- Fullscreen WebGL / Three.js bioluminescent jellyfish swimming behind all UI panels.
-- **Pulsating umbrella bell** with realistic sinusoidal vertex-wave contraction physics.
-- **Flowing trailing tentacles** with multi-joint spring-lag hydrodynamics.
-- **Continuous RGB color flow**: The jellyfish hue smoothly cycles across the RGB spectrum every second.
-- **Flowing Ambient Lighting**: The website's background lighting, frosted glass glows, and edge highlights automatically synchronize with the jellyfish's flowing RGB colors!
-- **Full 360° Cursor Rotation**: Click and drag anywhere on the background to inspect and spin the jellyfish in 360° across all angles with smooth inertia.
+### 3. Lively Wallpaper *Particulate Medusae* 3D Jellyfish ([`js/jellyfish3d.js`](js/jellyfish3d.js))
+- Sculpted scalloped umbrella bell rendered with a custom **WebGL Fresnel `ShaderMaterial`**.
+- 4 internal bioluminescent gastric pouches, 32 meridian ribs, 4 nerve rings, and soft bokeh rim nodes.
+- 8 undulating oral-arm ribbons + 40 spin-velocity-reactive tentacles with custom head-to-tail alpha fadeout.
+- Continuous flowing deep-ocean RGB bioluminescence driving CSS glass glow accents and `#ambient-lighting`.
+- Full 360° mouse/touch/pinch rotation with inertia and quick-click propulsion shockwaves.
 
-### 4. Micro Pet Dog AI Companion
-- Tiny micro companion (approximately 10–20 pixels, about half cursor size).
-- Follows your mouse cursor or the GestureFlow virtual hand pointer across the screen.
-- Gently stops and sits down happily when reaching the cursor.
-- **Click to Sleep**: Click on the pet dog to put it to sleep. It curls into a ball, stays at its current spot, and displays animated floating "Zzz" bubbles.
-- **Click to Wake**: Click the sleeping dog again to wake it up with a happy alert pop and resume following your cursor!
+### 4. Micro Pet Dog Companion & Procedural Audio ([`js/pet-dog.js`](js/pet-dog.js), [`js/audio-engine.js`](js/audio-engine.js))
+- Pixel-art companion pup follows the mouse or active hand pointer and sits when idle.
+- Click the pup to curl up asleep (`💤`) or wake up (`❤️`), accompanied by zero-asset Web Audio API water drops & chimes.
 
 ---
 
-## 🚀 How to Run
+## 🚀 How to Run Locally
 
-### Option 1: One-Click Launch (Windows)
-Double-click `start_website.bat` in the project root. It starts a local server on port 8000 and opens `http://localhost:8000/web/index.html` in your default browser.
+From the repository root:
 
-### Option 2: PowerShell
 ```powershell
-.\start_website.ps1
-```
-
-### Option 3: Python Built-In Server
-```bash
 python -m http.server 8000
-# Open http://localhost:8000/web/index.html in Chrome, Edge, Safari, or Firefox
+# Open http://localhost:8000/web/index.html in Chrome, Edge, or Safari
 ```
 
----
+Or from inside `web/`:
 
-## 📱 Mobile & Tablet Support
-- Tested on Safari iOS, Chrome Android, and iPadOS.
-- Use the **Camera Source** selector in Settings to switch between front and rear cameras.
-- Touch controls and gesture fallback modes allow complete testing even in camera-restricted environments.
+```powershell
+cd web
+python -m http.server 8000
+# Open http://localhost:8000/index.html
+```
+
+> Camera permissions in modern browsers require `https://` or `http://localhost` / `http://127.0.0.1`.
