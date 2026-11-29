@@ -242,19 +242,27 @@ class WaterBackdrop(tk.Canvas):
 
 
 class WaterCursorOverlay:
-    """Show a translucent cyan-mint aurora halo around the live desktop cursor."""
+    """Hollow optical precision reticle following the gesture-controlled cursor."""
 
     KEY = "#ff00fe"
-    SIZE = 66
+    SIZE = 58
+    MODE_COLORS = {
+        "pointing": ("#38bdf8", "#a5f3fc"),
+        "pinch": ("#34d399", "#a7f3d0"),
+        "scroll": ("#a78bfa", "#ddd6fe"),
+        "locked": ("#64748b", "#94a3b8"),
+        "idle": ("#22d3ee", "#bae6fd"),
+    }
 
     def __init__(self, parent):
         self.parent = parent
         self.active = False
         self.pressed = False
+        self.mode = "idle"
         self._ripples: list[float] = []
         self._last_cursor: tuple[int, int, float] | None = None
+        self._last_drawn_state: tuple | None = None
         self._speed = 0.0
-        self._direction = 1.0
         self._tick_after_id = None
         self._window = tk.Toplevel(parent)
         self._window.overrideredirect(True)
@@ -274,32 +282,28 @@ class WaterCursorOverlay:
             highlightthickness=0,
         )
         self._canvas.pack()
-        center = self.SIZE / 2
-        self._wake_arcs = [
-            self._canvas.create_arc(
-                center - 13, center - 17, center + 13, center + 17,
-                start=65, extent=110, style="arc", outline="#38bdf8", width=1,
-            )
-            for _ in range(2)
-        ]
-        self._wake_dots = [
-            self._canvas.create_oval(0, 0, 0, 0, fill="#6ee7b7", outline="", state="hidden")
-            for _ in range(2)
-        ]
-        self._cursor_ring = self._canvas.create_oval(0, 0, 0, 0, outline="#22d3ee", width=1)
-        self._cursor_bubble = self._canvas.create_oval(
-            0, 0, 0, 0, fill="#38bdf8", outline="#e0f9ff", width=2
+        self._outer_halo = self._canvas.create_oval(
+            0, 0, 0, 0, outline="#22d3ee", width=1
         )
-        self._cursor_highlight = self._canvas.create_oval(0, 0, 0, 0, fill="#ecfeff", outline="")
-        self._cursor_shine = self._canvas.create_arc(
-            0, 0, 0, 0, start=205, extent=190, style="arc", outline="#34d399", width=2
+        self._reticle_ring = self._canvas.create_oval(
+            0, 0, 0, 0, outline="#38bdf8", width=2
         )
+        # 4 precision micro-crosshairs around a hollow center so buttons/links stay visible.
+        self._cross_ticks = [
+            self._canvas.create_line(0, 0, 0, 0, fill="#bae6fd", width=1, capstyle="round")
+            for _ in range(4)
+        ]
         self._ripple_items = [
             self._canvas.create_oval(0, 0, 0, 0, outline="#67e8f9", width=2, state="hidden")
             for _ in range(4)
         ]
         self._window.withdraw()
         self._apply_click_through()
+
+    def set_mode(self, mode: str) -> None:
+        normalized = str(mode or "idle").lower()
+        if normalized in self.MODE_COLORS:
+            self.mode = normalized
 
     def set_active(self, active: bool) -> None:
         if sys.platform != "win32":
@@ -369,109 +373,94 @@ class WaterCursorOverlay:
             get_cursor_pos.restype = wintypes.BOOL
             get_cursor_pos(ctypes.byref(point))
             now = time.monotonic()
+            moved = True
             if self._last_cursor is not None:
                 old_x, old_y, old_time = self._last_cursor
                 dt = max(0.008, now - old_time)
                 dx, dy = point.x - old_x, point.y - old_y
+                moved = (dx != 0 or dy != 0)
                 measured = min(1.0, math.hypot(dx, dy) / (dt * 1700.0))
-                self._speed = self._speed * 0.72 + measured * 0.28
-                if abs(dx) > 1:
-                    self._direction = 1.0 if dx > 0 else -1.0
+                self._speed = self._speed * 0.70 + measured * 0.30
             self._last_cursor = (point.x, point.y, now)
-            hwnd = wintypes.HWND(self._window.winfo_id())
-            set_window_pos = user32.SetWindowPos
-            set_window_pos.argtypes = [
-                wintypes.HWND,
-                wintypes.HWND,
-                ctypes.c_int,
-                ctypes.c_int,
-                ctypes.c_int,
-                ctypes.c_int,
-                wintypes.UINT,
-            ]
-            set_window_pos.restype = wintypes.BOOL
-            set_window_pos(
-                hwnd,
-                wintypes.HWND(-1),
-                point.x - self.SIZE // 2,
-                point.y - self.SIZE // 2,
-                self.SIZE,
-                self.SIZE,
-                0x0010 | 0x0040,
-            )
+            if moved or self._last_drawn_state is None:
+                hwnd = wintypes.HWND(self._window.winfo_id())
+                set_window_pos = user32.SetWindowPos
+                set_window_pos.argtypes = [
+                    wintypes.HWND,
+                    wintypes.HWND,
+                    ctypes.c_int,
+                    ctypes.c_int,
+                    ctypes.c_int,
+                    ctypes.c_int,
+                    wintypes.UINT,
+                ]
+                set_window_pos.restype = wintypes.BOOL
+                set_window_pos(
+                    hwnd,
+                    wintypes.HWND(-1),
+                    point.x - self.SIZE // 2,
+                    point.y - self.SIZE // 2,
+                    self.SIZE,
+                    self.SIZE,
+                    0x0010 | 0x0040,
+                )
             self._draw()
         except Exception:
             pass
         if self.active and self._tick_after_id is None:
-            self._tick_after_id = self._window.after(33, self._tick)
+            self._tick_after_id = self._window.after(24, self._tick)
 
     def _draw(self) -> None:
         now = time.monotonic()
         canvas = self._canvas
         center = self.SIZE / 2
-        radius = 19 if self.pressed else 16
-        strength = min(1.0, self._speed)
-        spread = 18 + strength * 15
-        phase = now * 7.0
-        for index, side in enumerate((-1.0, 1.0)):
-            direction = side * self._direction
-            x_offset = direction * spread
-            sway = math.sin(phase + side) * (2.0 + 7.0 * strength)
-            alpha_color = "#67e8f9" if strength > 0.12 else "#38bdf8"
-            arc = self._wake_arcs[index]
+        effective_mode = "pinch" if self.pressed else self.mode
+        ring_color, tick_color = self.MODE_COLORS.get(
+            effective_mode, self.MODE_COLORS["idle"]
+        )
+        speed_bucket = round(self._speed * 10)
+        state_key = (effective_mode, speed_bucket)
+        if state_key != self._last_drawn_state:
+            self._last_drawn_state = state_key
+            base_r = 10.0 if self.pressed else (13.0 + min(4.0, self._speed * 4.0))
+            halo_r = base_r + 5.0
             canvas.coords(
-                arc,
-                center + x_offset - 13, center - 17 + sway,
-                center + x_offset + 13, center + 17 + sway,
+                self._outer_halo,
+                center - halo_r, center - halo_r,
+                center + halo_r, center + halo_r,
+            )
+            canvas.itemconfigure(self._outer_halo, outline=tick_color)
+            canvas.coords(
+                self._reticle_ring,
+                center - base_r, center - base_r,
+                center + base_r, center + base_r,
             )
             canvas.itemconfigure(
-                arc,
-                start=65 if direction > 0 else 245,
-                extent=110,
-                outline=alpha_color,
-                width=1 + int(strength * 2),
+                self._reticle_ring,
+                outline=ring_color,
+                width=2 if effective_mode != "locked" else 1,
             )
-            if strength > 0.2:
-                dot_x = center + direction * (spread + 8 + 5 * math.sin(phase * 0.7 + side))
-                dot_y = center + 8 * math.sin(phase + side * 2)
-                dot_r = 1.2 + strength * 1.5
-                dot = self._wake_dots[index]
-                canvas.coords(
-                    dot,
-                    dot_x - dot_r, dot_y - dot_r, dot_x + dot_r, dot_y + dot_r,
-                )
-                canvas.itemconfigure(dot, state="normal")
-            else:
-                canvas.itemconfigure(self._wake_dots[index], state="hidden")
-        canvas.coords(
-            self._cursor_ring,
-            center - radius - 5, center - radius - 5,
-            center + radius + 5, center + radius + 5,
-        )
-        canvas.coords(
-            self._cursor_bubble,
-            center - radius, center - radius,
-            center + radius, center + radius,
-        )
-        canvas.coords(
-            self._cursor_highlight,
-            center - radius + 5, center - radius + 4,
-            center + 1, center + 1,
-        )
-        canvas.coords(
-            self._cursor_shine,
-            center - radius + 4, center - radius + 4,
-            center + radius - 4, center + radius - 4,
-        )
+            inner_gap = base_r - 3.5
+            outer_tip = base_r + 2.5
+            tick_coords = (
+                (center, center - outer_tip, center, center - inner_gap),
+                (center, center + inner_gap, center, center + outer_tip),
+                (center - outer_tip, center, center - inner_gap, center),
+                (center + inner_gap, center, center + outer_tip, center),
+            )
+            for item, coords in zip(self._cross_ticks, tick_coords):
+                canvas.coords(item, *coords)
+                canvas.itemconfigure(item, fill=tick_color)
+
         alive = []
         for index, started in enumerate(self._ripples):
             age = now - started
             item = self._ripple_items[index]
-            if age >= 0.75:
+            if age >= 0.65:
                 canvas.itemconfigure(item, state="hidden")
                 continue
             alive.append(started)
-            r = radius + 5 + age * 54
-            canvas.coords(item, center - r, center - r * 0.72, center + r, center + r * 0.72)
-            canvas.itemconfigure(item, state="normal")
+            r = 12 + age * 46
+            canvas.coords(item, center - r, center - r, center + r, center + r)
+            canvas.itemconfigure(item, outline=ring_color, state="normal")
         self._ripples = alive

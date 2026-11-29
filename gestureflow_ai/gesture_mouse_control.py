@@ -23,6 +23,7 @@ class GestureMouseController:
 
     PINCH_DOWN_RATIO = 0.40
     PINCH_UP_RATIO = 0.58
+    PINCH_APPROACH_RATIO = 0.56
     CONFIRM_FRAMES = 2
     CLICK_CONFIRM_FRAMES = 2
     LOST_HAND_RELEASE_SECONDS = 0.30
@@ -34,14 +35,15 @@ class GestureMouseController:
     SMOOTH_SCROLL_INTERVAL = 0.075
     CURSOR_SMOOTHING = 0.46
     CURSOR_GAIN = 1.65
-    HAND_DEADZONE = 0.0018
+    HAND_DEADZONE = 0.0014
 
-    def __init__(self, window, protected_widgets=(), on_click=None, on_button=None, on_active=None):
+    def __init__(self, window, protected_widgets=(), on_click=None, on_button=None, on_active=None, on_mode=None):
         self.window = window
         self.protected_widgets = list(protected_widgets)
         self.on_click = on_click
         self.on_button = on_button
         self.on_active = on_active
+        self.on_mode = on_mode
         self.active = False
         self._pressed = False
         self._grab_hits = 0
@@ -52,7 +54,10 @@ class GestureMouseController:
         self._target_cursor: tuple[float, float] | None = None
         self._last_glide_at: float = 0.0
         self._pointer_hand_position: tuple[float, float] | None = None
+        self._pointer_anchor_ts: float = 0.0
+        self._prev_pinch_ratio: float = math.inf
         self._pointer_mode: str | None = None
+        self._pointer_state_mode: str = ""
         self._grab_origin_wrist: tuple[float, float] | None = None
         self._grab_origin_cursor: tuple[float, float] | None = None
         self._last_scroll_y: float | None = None
@@ -217,21 +222,49 @@ class GestureMouseController:
         if first_hand_frame or pointer_mode_changed:
             # Anchor at the current cursor when switching poses so pointer never jumps.
             self._pointer_hand_position = (anchor_x, anchor_y)
+            self._pointer_anchor_ts = now
+            self._prev_pinch_ratio = pinch_ratio
             self._pointer_mode = pointer_mode
             self._target_cursor = self._cursor
         else:
-            hand_dx = anchor_x - self._pointer_hand_position[0]
-            hand_dy = anchor_y - self._pointer_hand_position[1]
+            raw_dx = anchor_x - self._pointer_hand_position[0]
+            raw_dy = anchor_y - self._pointer_hand_position[1]
+            dt = max(0.012, min(0.12, now - self._pointer_anchor_ts)) if self._pointer_anchor_ts else 0.033
             self._pointer_hand_position = (anchor_x, anchor_y)
-            if (
-                not gesture_holds_cursor
-                and (abs(hand_dx) > self.HAND_DEADZONE or abs(hand_dy) > self.HAND_DEADZONE)
-            ):
-                _, _, screen_width, screen_height = self._virtual_screen()
-                self._move_cursor(
-                    self._target_cursor[0] + hand_dx * screen_width * self.cursor_gain,
-                    self._target_cursor[1] + hand_dy * screen_height * self.cursor_gain,
-                )
+            self._pointer_anchor_ts = now
+            if not gesture_holds_cursor:
+                mag = math.hypot(raw_dx, raw_dy)
+                if mag > self.HAND_DEADZONE:
+                    # Smooth radial deadzone so diagonal sweeps stay crisp without stair-stepping.
+                    scale = (mag - self.HAND_DEADZONE) / mag
+                    eff_dx = raw_dx * scale
+                    eff_dy = raw_dy * scale
+
+                    # Non-linear precision curve: damped for tiny button aiming, boosted for wide sweeps.
+                    speed_norm = math.hypot(eff_dx, eff_dy) / dt
+                    if speed_norm <= 0.14:
+                        curve = 0.54 + 0.46 * (speed_norm / 0.14)
+                    elif speed_norm <= 0.65:
+                        curve = 1.0 + 0.20 * ((speed_norm - 0.14) / 0.51)
+                    else:
+                        curve = min(1.55, 1.20 + 0.35 * min(1.0, (speed_norm - 0.65) / 0.70))
+
+                    # Pre-pinch stabilization: cushion fingertip dive while thumb & index close together.
+                    if (
+                        pointing_pose
+                        and math.isfinite(pinch_ratio)
+                        and math.isfinite(self._prev_pinch_ratio)
+                        and pinch_ratio <= self.PINCH_APPROACH_RATIO
+                        and pinch_ratio < self._prev_pinch_ratio - 0.015
+                    ):
+                        curve *= 0.28
+
+                    _, _, screen_width, screen_height = self._virtual_screen()
+                    self._move_cursor(
+                        self._target_cursor[0] + eff_dx * screen_width * self.cursor_gain * curve,
+                        self._target_cursor[1] + eff_dy * screen_height * self.cursor_gain * curve,
+                    )
+            self._prev_pinch_ratio = pinch_ratio
         screen_point = (round(self._cursor[0]), round(self._cursor[1]))
 
         if not self._pressed:
@@ -324,6 +357,16 @@ class GestureMouseController:
                         self._press_media_key(0xB3)  # VK_MEDIA_PLAY_PAUSE
                         self._notify_click(screen_point)
         self._previous_gesture = gesture
+        if self._pressed or grab_signal:
+            self._notify_mode("pinch")
+        elif self._scroll_mode:
+            self._notify_mode("scroll")
+        elif gesture == "CLOSED FIST":
+            self._notify_mode("locked")
+        elif gesture == "POINTING":
+            self._notify_mode("pointing")
+        else:
+            self._notify_mode("idle")
         return self._status_text(gesture)
 
     def _status_text(self, gesture: str) -> str:
@@ -504,6 +547,16 @@ class GestureMouseController:
             except Exception:
                 pass
 
+    def _notify_mode(self, mode: str) -> None:
+        if mode == self._pointer_state_mode:
+            return
+        self._pointer_state_mode = mode
+        if self.on_mode:
+            try:
+                self.on_mode(mode)
+            except Exception:
+                pass
+
     def _click(self, *, left: bool) -> None:
         self._click_button("left" if left else "right")
 
@@ -605,7 +658,10 @@ class GestureMouseController:
         self._grab_hits = 0
         self._release_hits = 0
         self._pointer_hand_position = None
+        self._pointer_anchor_ts = 0.0
+        self._prev_pinch_ratio = math.inf
         self._pointer_mode = None
+        self._pointer_state_mode = ""
         self._target_cursor = self._cursor
         self._previous_gesture = "UNKNOWN"
         self._pending_click_gesture = "UNKNOWN"

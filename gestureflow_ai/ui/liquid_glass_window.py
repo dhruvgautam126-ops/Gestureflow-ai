@@ -1703,6 +1703,12 @@ class LiquidGlassWindow(DetectionWindow):
                 cv2.line(annotated, xy[4], xy[8], (153, 211, 52), 2, cv2.LINE_AA)
                 mid = ((xy[4][0] + xy[8][0]) // 2, (xy[4][1] + xy[8][1]) // 2)
                 cv2.circle(annotated, mid, 9, (153, 211, 52), 2, cv2.LINE_AA)
+            elif gesture == "POINTING" and visible[8]:
+                px, py = xy[8]
+                cv2.circle(annotated, (px, py), 13, (248, 189, 56), 1, cv2.LINE_AA)
+                for dx, dy in ((-16, -9), (9, 16)):
+                    cv2.line(annotated, (px + dx, py), (px + dy, py), (255, 248, 240), 1, cv2.LINE_AA)
+                    cv2.line(annotated, (px, py + dx), (px, py + dy), (255, 248, 240), 1, cv2.LINE_AA)
 
         if hud_summary and width >= 300:
             self._draw_hud_pill(annotated, hud_summary, hud_color)

@@ -179,6 +179,7 @@ class MainWindow(ttk.Frame):
             on_click=self._on_gesture_click,
             on_button=self.water_cursor.set_pressed,
             on_active=self.water_cursor.set_active,
+            on_mode=self.water_cursor.set_mode,
         )
         self._enable_dpi_awareness()
         self._tick_after_id = self.after(16, self._tick)

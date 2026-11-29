@@ -319,6 +319,53 @@ class TestVerticalPalmScrollAndNewActions(unittest.TestCase):
             ctrl.trigger_middle_click()
             self.assertEqual([f for f, _ in dummy.events], [0x0020, 0x0040])
 
+    def test_pointer_precision_curve_and_pre_pinch_stabilization(self) -> None:
+        dummy = _DummyUser32()
+        with patch("gestureflow_ai.gesture_mouse_control.ctypes_user32", return_value=dummy):
+            modes: list[str] = []
+            ctrl = GestureMouseController(window=None, on_mode=modes.append)
+            ctrl.active = True
+            ctrl._cursor = (500.0, 400.0)
+            ctrl._target_cursor = (500.0, 400.0)
+
+            def _pointing_hand(x: float, y: float, gap: float = 0.09):
+                pts = np.full((21, 3), 0.5, dtype=np.float32)
+                pts[8, :2] = [x, y]
+                world = np.zeros((21, 3), dtype=np.float32)
+                world[5] = [0.0, 0.0, 0.0]
+                world[17] = [0.1, 0.0, 0.0]
+                world[4] = [0.0, 0.0, 0.0]
+                world[8] = [gap, 0.0, 0.0]
+                cand = SimpleNamespace(
+                    image_points=pts,
+                    world_points=world,
+                    quality=0.95,
+                    gesture="POINTING",
+                )
+                trk = SimpleNamespace(
+                    track_id=1,
+                    stable_gesture="POINTING",
+                    handedness="RIGHT",
+                    handedness_score=0.9,
+                )
+                return (cand,), (trk,)
+
+            ctrl.update(*_pointing_hand(0.50, 0.50), source_seq=1)
+            ctrl._pointer_anchor_ts = ctrl._last_hand_seen - 0.033
+            # Tiny precision movement yields gentle sub-linear delta & emits "pointing" mode.
+            ctrl.update(*_pointing_hand(0.503, 0.50), source_seq=2)
+            small_shift = ctrl._target_cursor[0] - 500.0
+            self.assertGreater(small_shift, 0.0)
+            self.assertLess(small_shift, 5.0)
+            self.assertEqual(modes[-1], "pointing")
+
+            # Pre-pinch finger curl (gap shrinking inside 0.56) cushions vertical dive.
+            start_y = ctrl._target_cursor[1]
+            ctrl._pointer_anchor_ts = ctrl._last_hand_seen - 0.033
+            ctrl.update(*_pointing_hand(0.503, 0.520, gap=0.048), source_seq=3)
+            cushioned_dy = ctrl._target_cursor[1] - start_y
+            self.assertLess(cushioned_dy, 12.0)
+
 
 class TestLiquidGlassAndShareUI(unittest.TestCase):
     def test_monochrome_ui_sliders_middle_click_tabs_and_clean_shutdown(self) -> None:
