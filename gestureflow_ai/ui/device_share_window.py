@@ -5,11 +5,14 @@ from __future__ import annotations
 import threading
 import queue
 import os
+import subprocess
+import sys
 import time
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 from gestureflow_ai.device_sharing import DeviceShareReceiver, send_file, send_gesture_state
+from gestureflow_ai.ui.main_window import UI_FONT
 
 
 class DeviceShareWindow(tk.Toplevel):
@@ -49,11 +52,11 @@ class DeviceShareWindow(tk.Toplevel):
         style = ttk.Style(self)
         style.configure("Share.TFrame", background="#213a55")
         style.configure("ShareTitle.TLabel", background="#213a55", foreground="#edf5ff",
-                        font=("Segoe UI", 14, "bold"))
+                        font=(UI_FONT, 14, "bold"))
         style.configure("ShareText.TLabel", background="#213a55", foreground="#b8c9dc",
-                        font=("Segoe UI", 9))
+                        font=(UI_FONT, 9))
         style.configure("ShareAccent.TLabel", background="#213a55", foreground="#83e8ff",
-                        font=("Segoe UI", 11, "bold"))
+                        font=(UI_FONT, 11, "bold"))
         outer = ttk.Frame(self, style="Share.TFrame", padding=20)
         outer.pack(fill="both", expand=True, padx=16, pady=16)
         outer.columnconfigure(0, weight=1)
@@ -290,6 +293,10 @@ class DeviceShareWindow(tk.Toplevel):
             self.receiver.receive_directory.mkdir(parents=True, exist_ok=True)
             if hasattr(os, "startfile"):
                 os.startfile(str(self.receiver.receive_directory))
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", str(self.receiver.receive_directory)])
+            elif sys.platform.startswith("linux"):
+                subprocess.Popen(["xdg-open", str(self.receiver.receive_directory)])
             else:
                 messagebox.showinfo(
                     "Received files folder",

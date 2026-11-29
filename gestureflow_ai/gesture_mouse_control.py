@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import math
 import os
+import sys
 import time
 from ctypes import wintypes
 
@@ -12,7 +13,7 @@ import numpy as np
 
 
 class GestureMouseController:
-    """Map one tracked hand to the Windows desktop cursor and mouse.
+    """Map one tracked hand to the Windows or macOS desktop cursor and mouse.
 
     An index-and-thumb pointing pose moves the cursor from the index fingertip.
     A recognized pinch grabs and drags; an open palm releases and enables
@@ -54,9 +55,32 @@ class GestureMouseController:
         self._scroll_mode = False
         self._previous_gesture = "UNKNOWN"
         self._last_source_seq: int | None = None
+        self._mac_input = None
+        self.start_error = ""
 
     def start(self) -> bool:
-        if os.name != "nt":
+        self.start_error = ""
+        if os.name == "nt":
+            self._mac_input = None
+        elif sys.platform == "darwin":
+            try:
+                from gestureflow_ai.mac_desktop_input import MacDesktopInput
+
+                self._mac_input = MacDesktopInput()
+                if not self._mac_input.accessibility_allowed():
+                    self.start_error = (
+                        "Allow GestureFlow AI (or the Terminal running it) in "
+                        "System Settings > Privacy & Security > Accessibility, "
+                        "then restart the app."
+                    )
+                    self._mac_input = None
+                    return False
+            except Exception as exc:
+                self.start_error = f"macOS desktop input could not start: {exc}"
+                self._mac_input = None
+                return False
+        else:
+            self.start_error = "Desktop gesture control is supported on Windows and macOS."
             return False
         self.active = True
         self._reset_tracking(release=True)
@@ -295,8 +319,9 @@ class GestureMouseController:
         self._track_id = selected[1].track_id
         return selected
 
-    @staticmethod
-    def _virtual_screen() -> tuple[int, int, int, int]:
+    def _virtual_screen(self) -> tuple[int, int, int, int]:
+        if self._mac_input is not None:
+            return self._mac_input.virtual_screen()
         user32 = ctypes_user32()
         return (
             user32.GetSystemMetrics(76),
@@ -305,8 +330,9 @@ class GestureMouseController:
             max(1, user32.GetSystemMetrics(79)),
         )
 
-    @staticmethod
-    def _read_cursor_position() -> tuple[float, float] | None:
+    def _read_cursor_position(self) -> tuple[float, float] | None:
+        if self._mac_input is not None:
+            return self._mac_input.cursor_position()
         try:
             point = wintypes.POINT()
             user32 = ctypes_user32()
@@ -329,7 +355,10 @@ class GestureMouseController:
             smooth_x = self._cursor[0] + alpha * (x - self._cursor[0])
             smooth_y = self._cursor[1] + alpha * (y - self._cursor[1])
         self._cursor = smooth_x, smooth_y
-        ctypes_user32().SetCursorPos(round(smooth_x), round(smooth_y))
+        if self._mac_input is not None:
+            self._mac_input.move_cursor(round(smooth_x), round(smooth_y))
+        else:
+            ctypes_user32().SetCursorPos(round(smooth_x), round(smooth_y))
 
     def _is_protected_target(self, x: int, y: int) -> bool:
         for widget in self.protected_widgets:
@@ -342,8 +371,10 @@ class GestureMouseController:
                 continue
         return False
 
-    @staticmethod
-    def _mouse_button(*, down: bool) -> None:
+    def _mouse_button(self, *, down: bool) -> None:
+        if self._mac_input is not None:
+            self._mac_input.mouse_button(down=down)
+            return
         flags = 0x0002 if down else 0x0004
         ctypes_user32().mouse_event(flags, 0, 0, 0, 0)
 
@@ -384,6 +415,9 @@ class GestureMouseController:
                 pass
 
     def _click(self, *, left: bool) -> None:
+        if self._mac_input is not None:
+            self._mac_input.click(left=left)
+            return
         user32 = ctypes_user32()
         down, up = (0x0002, 0x0004) if left else (0x0008, 0x0010)
         user32.mouse_event(down, 0, 0, 0, 0)
@@ -411,9 +445,14 @@ class GestureMouseController:
         )
         wheel_units = int(self._twist_accumulator)
         if abs(wheel_units) >= 6:
-            wheel_units = max(-120, min(120, wheel_units))
-            wheel_delta = ctypes.c_uint32(wheel_units).value
-            ctypes_user32().mouse_event(0x0800, 0, 0, wheel_delta, 0)
+            if self._mac_input is not None:
+                applied_units = max(-10, min(10, wheel_units))
+                self._mac_input.scroll(applied_units)
+                wheel_units = applied_units
+            else:
+                wheel_units = max(-120, min(120, wheel_units))
+                wheel_delta = ctypes.c_uint32(wheel_units).value
+                ctypes_user32().mouse_event(0x0800, 0, 0, wheel_delta, 0)
             self._twist_accumulator -= wheel_units
 
     @staticmethod

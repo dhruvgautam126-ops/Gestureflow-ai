@@ -19,9 +19,9 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageTk
 
-from gestureflow_ai.camera.capture import CameraCapture
+from gestureflow_ai.camera.capture import CameraCapture, camera_access_hint
 from gestureflow_ai.hand_gesture_advanced import HAND_CONNECTIONS
-from gestureflow_ai.ui.main_window import MainWindow as DetectionWindow, _font
+from gestureflow_ai.ui.main_window import MainWindow as DetectionWindow, UI_FONT, _font
 from gestureflow_ai.ui.device_share_window import DeviceShareWindow
 from gestureflow_ai.ui.water_effects import WaterBackdrop
 
@@ -51,28 +51,28 @@ def configure_glass_style(root: tk.Tk) -> None:
     style.configure("Glass.TFrame", background=SURFACE)
     style.configure("GlassAlt.TFrame", background=SURFACE_ALT)
     style.configure("Brand.TLabel", background=SURFACE, foreground=TEXT,
-                    font=("Segoe UI", 19, "bold"))
+                    font=(UI_FONT, 19, "bold"))
     style.configure("Subtitle.TLabel", background=SURFACE, foreground=MUTED,
-                    font=("Segoe UI", 9))
+                    font=(UI_FONT, 9))
     style.configure("CardTitle.TLabel", background=SURFACE, foreground=TEXT,
-                    font=("Segoe UI", 11, "bold"))
+                    font=(UI_FONT, 11, "bold"))
     style.configure("Body.TLabel", background=SURFACE, foreground=TEXT,
-                    font=("Segoe UI", 10))
+                    font=(UI_FONT, 10))
     style.configure("Muted.TLabel", background=SURFACE, foreground=MUTED,
-                    font=("Segoe UI", 9))
+                    font=(UI_FONT, 9))
     style.configure("Metric.TLabel", background=SURFACE, foreground=ACCENT,
-                    font=("Segoe UI", 10, "bold"))
+                    font=(UI_FONT, 10, "bold"))
     style.configure("Preview.TLabel", background=VIDEO_BG, foreground=TEXT)
     style.configure("StatusValue.TLabel", background=SURFACE, foreground=GREEN,
-                    font=("Segoe UI", 10, "bold"))
+                    font=(UI_FONT, 10, "bold"))
     style.configure("Primary.TButton", background="#167b9a", foreground="#f5fcff",
                     bordercolor="#42b7d6", lightcolor="#42b7d6", darkcolor="#10536c",
-                    padding=(12, 8), font=("Segoe UI", 9, "bold"))
+                    padding=(12, 8), font=(UI_FONT, 9, "bold"))
     style.map("Primary.TButton", background=[("active", "#219aba"), ("disabled", "#26384a")],
               foreground=[("disabled", "#75899c")])
     style.configure("Secondary.TButton", background="#23364a", foreground=TEXT,
                     bordercolor=STROKE, lightcolor=STROKE, darkcolor="#152437",
-                    padding=(10, 7), font=("Segoe UI", 9))
+                    padding=(10, 7), font=(UI_FONT, 9))
     style.map("Secondary.TButton", background=[("active", "#304960"), ("disabled", "#1a2938")],
               foreground=[("disabled", "#75899c")])
 
@@ -348,7 +348,7 @@ class LiquidGlassWindow(DetectionWindow):
         self.camera_source_box.configure(state="disabled")
         self.toggle_button.configure(state="disabled", text="Searching Cameras…")
         self._set_camera_notice(
-            "Searching for camera feeds. For a phone, connect by a data USB cable and select Webcam in its USB options."
+            "Searching for camera feeds. A phone must expose its camera as a USB webcam."
         )
         threading.Thread(
             target=self._camera_scan_worker,
@@ -392,7 +392,7 @@ class LiquidGlassWindow(DetectionWindow):
                 self.camera_source_var.set(f"Camera {selected_index}")
                 if len(indices) == 1 and indices[0] == 0:
                     self._set_camera_notice(
-                        "Only Camera 0 returned video. If that is the laptop camera, choose Webcam in the phone's USB options, then search again."
+                        "Only Camera 0 returned video. If needed, enable USB Webcam mode on your phone, then search again."
                     )
                 else:
                     self._set_camera_notice(
@@ -406,7 +406,7 @@ class LiquidGlassWindow(DetectionWindow):
                 )
                 self.camera_source_var.set(f"Camera {current_index}")
                 self._set_camera_notice(
-                    "No camera returned video. Check Windows camera access and choose Webcam in the phone's USB options, then search again."
+                    "No camera returned video. " + camera_access_hint() + " Search again after changing settings."
                 )
 
             self._refresh()

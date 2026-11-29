@@ -1,5 +1,6 @@
 import os
 import ctypes
+import sys
 import tkinter as tk
 from tkinter import ttk
 from typing import Optional
@@ -27,6 +28,7 @@ DANGER = "#b42318"
 DANGER_HOVER = "#8a1a13"
 HAND_CANDIDATE_COLOR = (0, 255, 0)
 HAND_TRACK_COLOR = (0, 200, 255)
+UI_FONT = "Helvetica Neue" if sys.platform == "darwin" else "Segoe UI"
 
 
 def _enable_windows_dpi() -> None:
@@ -102,9 +104,14 @@ def _fit_font(draw: ImageDraw.ImageDraw, text: str, max_width: int, size: int) -
 
 
 def _font(size: int) -> ImageFont.ImageFont:
-    """Load a Segoe UI font at the given size, falling back to default."""
-    windows = os.environ.get("WINDIR", r"C:\Windows")
-    path = os.path.join(windows, "Fonts", "segoeui.ttf")
+    """Load a native system font at the given size, falling back to default."""
+    if sys.platform == "darwin":
+        path = "/System/Library/Fonts/HelveticaNeue.ttc"
+    elif sys.platform == "win32":
+        windows = os.environ.get("WINDIR", r"C:\Windows")
+        path = os.path.join(windows, "Fonts", "segoeui.ttf")
+    else:
+        path = "DejaVuSans.ttf"
     try:
         return ImageFont.truetype(path, size)
     except OSError:
@@ -172,22 +179,22 @@ class MainWindow(ttk.Frame):
         header.grid(row=0, column=0, sticky="ew", padx=12, pady=(12, 6))
         header.columnconfigure(1, weight=1)
 
-        ttk.Label(header, text="GestureFlow AI", font=("Segoe UI", 16, "bold")).grid(row=0, column=0, sticky="w")
+        ttk.Label(header, text="GestureFlow AI", font=(UI_FONT, 16, "bold")).grid(row=0, column=0, sticky="w")
 
         status_frame = ttk.Frame(header)
         status_frame.grid(row=0, column=1, sticky="e")
         status_frame.columnconfigure((0, 2, 4), weight=1)
 
-        ttk.Label(status_frame, text="State:", font=("Segoe UI", 9)).grid(row=0, column=0, sticky="e", padx=(0, 4))
-        self.state_value = ttk.Label(status_frame, text="OFF", font=("Segoe UI", 9, "bold"), foreground=MUTED)
+        ttk.Label(status_frame, text="State:", font=(UI_FONT, 9)).grid(row=0, column=0, sticky="e", padx=(0, 4))
+        self.state_value = ttk.Label(status_frame, text="OFF", font=(UI_FONT, 9, "bold"), foreground=MUTED)
         self.state_value.grid(row=0, column=1, sticky="w", padx=(0, 16))
 
-        ttk.Label(status_frame, text="Resolution:", font=("Segoe UI", 9)).grid(row=0, column=2, sticky="e", padx=(0, 4))
-        self.resolution_value = ttk.Label(status_frame, text="—", font=("Segoe UI", 9))
+        ttk.Label(status_frame, text="Resolution:", font=(UI_FONT, 9)).grid(row=0, column=2, sticky="e", padx=(0, 4))
+        self.resolution_value = ttk.Label(status_frame, text="—", font=(UI_FONT, 9))
         self.resolution_value.grid(row=0, column=3, sticky="w", padx=(0, 16))
 
-        ttk.Label(status_frame, text="FPS:", font=("Segoe UI", 9)).grid(row=0, column=4, sticky="e", padx=(0, 4))
-        self.fps_value = ttk.Label(status_frame, text="—", font=("Segoe UI", 9))
+        ttk.Label(status_frame, text="FPS:", font=(UI_FONT, 9)).grid(row=0, column=4, sticky="e", padx=(0, 4))
+        self.fps_value = ttk.Label(status_frame, text="—", font=(UI_FONT, 9))
         self.fps_value.grid(row=0, column=5, sticky="w")
 
         # --- Video preview ---
@@ -203,7 +210,7 @@ class MainWindow(ttk.Frame):
         notice_frame = ttk.Frame(self)
         notice_frame.grid(row=2, column=0, sticky="ew", padx=12, pady=(0, 6))
         notice_frame.columnconfigure(0, weight=1)
-        self.notice_value = ttk.Label(notice_frame, text="", font=("Segoe UI", 9), foreground=MUTED, anchor="center")
+        self.notice_value = ttk.Label(notice_frame, text="", font=(UI_FONT, 9), foreground=MUTED, anchor="center")
         self.notice_value.grid(row=0, column=0, sticky="ew")
 
         # --- Control panel ---
@@ -229,7 +236,7 @@ class MainWindow(ttk.Frame):
         hand_frame.grid(row=0, column=1, sticky="nsew", padx=6)
         hand_frame.columnconfigure(0, weight=1)
 
-        self.hand_info = ttk.Label(hand_frame, text="Turn the camera on before starting hand detection.", font=("Segoe UI", 9), foreground=MUTED, anchor="center", wraplength=180)
+        self.hand_info = ttk.Label(hand_frame, text="Turn the camera on before starting hand detection.", font=(UI_FONT, 9), foreground=MUTED, anchor="center", wraplength=180)
         self.hand_info.grid(row=0, column=0, pady=(0, 6), sticky="ew")
 
         hand_btn_row = ttk.Frame(hand_frame)
@@ -251,7 +258,7 @@ class MainWindow(ttk.Frame):
         self.gesture_guide = ttk.Label(
             hand_frame,
             text="POINTING: index + thumb open; aim with index tip\nPINCH: hold/drag  ·  OPEN HAND: release + wrist-twist scroll\nTHUMBS UP: left-click  ·  CLOSED FIST: right-click",
-            font=("Segoe UI", 8),
+            font=(UI_FONT, 8),
             foreground=MUTED,
             anchor="center",
             justify="center",
@@ -261,7 +268,7 @@ class MainWindow(ttk.Frame):
         self.gesture_control_info = ttk.Label(
             hand_frame,
             text="Enable gesture control to use the cursor across your desktop.",
-            font=("Segoe UI", 8),
+            font=(UI_FONT, 8),
             foreground=MUTED,
             anchor="center",
             wraplength=240,
@@ -301,7 +308,7 @@ class MainWindow(ttk.Frame):
             )
         else:
             self.gesture_control_info.configure(
-                text="Gesture control currently requires Windows.",
+                text=self.gesture_mouse.start_error or "Could not start desktop gesture control.",
                 foreground=DANGER,
             )
 

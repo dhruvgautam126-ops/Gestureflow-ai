@@ -1,0 +1,10 @@
+-r requirements.txt
+
+# Keep the existing MediaPipe Tasks API used by GestureFlow's hand recognizer.
+mediapipe>=0.10.14,<1.0
+
+# MediaPipe 0.x compatibility on the current Apple Silicon Python stack.
+numpy>=1.26,<2
+
+# OpenCV 4.x provides the AVFoundation capture backend used on macOS.
+opencv-python>=4.8,<5.0
