@@ -328,8 +328,9 @@ class TestVerticalPalmScrollAndNewActions(unittest.TestCase):
             ctrl._cursor = (500.0, 400.0)
             ctrl._target_cursor = (500.0, 400.0)
 
-            def _pointing_hand(x: float, y: float, gap: float = 0.09):
+            def _pointing_hand(x: float, y: float, gap: float = 0.09, gesture: str = "POINTING"):
                 pts = np.full((21, 3), 0.5, dtype=np.float32)
+                pts[6, :2] = [x, y]
                 pts[8, :2] = [x, y]
                 world = np.zeros((21, 3), dtype=np.float32)
                 world[5] = [0.0, 0.0, 0.0]
@@ -340,11 +341,11 @@ class TestVerticalPalmScrollAndNewActions(unittest.TestCase):
                     image_points=pts,
                     world_points=world,
                     quality=0.95,
-                    gesture="POINTING",
+                    gesture=gesture,
                 )
                 trk = SimpleNamespace(
                     track_id=1,
-                    stable_gesture="POINTING",
+                    stable_gesture=gesture,
                     handedness="RIGHT",
                     handedness_score=0.9,
                 )
@@ -359,10 +360,17 @@ class TestVerticalPalmScrollAndNewActions(unittest.TestCase):
             self.assertLess(small_shift, 5.0)
             self.assertEqual(modes[-1], "pointing")
 
+            # Fast sweep through a 1-frame UNKNOWN motion-blur stays in index mode cleanly.
+            ctrl._pointer_anchor_ts = ctrl._last_hand_seen - 0.033
+            prev_x = ctrl._target_cursor[0]
+            ctrl.update(*_pointing_hand(0.535, 0.50, gesture="UNKNOWN"), source_seq=3)
+            self.assertGreater(ctrl._target_cursor[0] - prev_x, 40.0)
+            self.assertEqual(ctrl._pointer_mode, "index")
+
             # Pre-pinch finger curl (gap shrinking inside 0.56) cushions vertical dive.
             start_y = ctrl._target_cursor[1]
             ctrl._pointer_anchor_ts = ctrl._last_hand_seen - 0.033
-            ctrl.update(*_pointing_hand(0.503, 0.520, gap=0.048), source_seq=3)
+            ctrl.update(*_pointing_hand(0.535, 0.520, gap=0.048), source_seq=4)
             cushioned_dy = ctrl._target_cursor[1] - start_y
             self.assertLess(cushioned_dy, 12.0)
 

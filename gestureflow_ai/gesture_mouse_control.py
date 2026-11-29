@@ -182,10 +182,15 @@ class GestureMouseController:
             else math.inf
         )
         pinch_active = pinch_ratio <= self.PINCH_DOWN_RATIO
-        pointing_pose = gesture == "POINTING"
+        pointing_pose = (
+            gesture == "POINTING"
+            or (gesture == "UNKNOWN" and self._pointer_mode == "index" and not pinch_active)
+        )
         pointer_mode = "index" if pointing_pose else "palm"
         if pointing_pose:
-            anchor_x, anchor_y = map(float, points[8, :2])
+            # Blend fingertip (8) with PIP joint (6) to cut distal depth wobble while staying crisp.
+            anchor_x = float(0.72 * points[8, 0] + 0.28 * points[6, 0])
+            anchor_y = float(0.72 * points[8, 1] + 0.28 * points[6, 1])
         else:
             anchor_x, anchor_y = self._palm_anchor(points)
         if not all(
@@ -277,7 +282,7 @@ class GestureMouseController:
                 if not self._is_protected_target(*screen_point):
                     self._mouse_button(down=True)
                     self._pressed = True
-                    self._grab_origin_wrist = (wrist_x, wrist_y)
+                    self._grab_origin_wrist = self._palm_anchor(points)
                     cursor_origin = self._cursor or screen_point
                     self._grab_origin_cursor = (
                         float(cursor_origin[0]),
@@ -293,12 +298,13 @@ class GestureMouseController:
             if self._release_hits >= (1 if open_palm else self.CONFIRM_FRAMES):
                 self._release_button()
             elif self._grab_origin_wrist and self._grab_origin_cursor:
-                dx = wrist_x - self._grab_origin_wrist[0]
-                dy = wrist_y - self._grab_origin_wrist[1]
-                left, top, width, height = self._virtual_screen()
+                palm_now = self._palm_anchor(points)
+                dx = palm_now[0] - self._grab_origin_wrist[0]
+                dy = palm_now[1] - self._grab_origin_wrist[1]
+                _left, _top, width, height = self._virtual_screen()
                 self._move_cursor(
-                    round(self._grab_origin_cursor[0] + dx * width),
-                    round(self._grab_origin_cursor[1] + dy * height),
+                    self._grab_origin_cursor[0] + dx * width * self.cursor_gain,
+                    self._grab_origin_cursor[1] + dy * height * self.cursor_gain,
                 )
 
         # Scroll only with an open palm and no held mouse button.

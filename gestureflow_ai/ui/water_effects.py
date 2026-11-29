@@ -408,7 +408,7 @@ class WaterCursorOverlay:
         except Exception:
             pass
         if self.active and self._tick_after_id is None:
-            self._tick_after_id = self._window.after(24, self._tick)
+            self._tick_after_id = self._window.after(16, self._tick)
 
     def _draw(self) -> None:
         now = time.monotonic()
