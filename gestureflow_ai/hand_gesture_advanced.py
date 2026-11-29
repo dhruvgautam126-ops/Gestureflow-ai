@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import queue
 import threading
 import time
@@ -13,15 +14,17 @@ import cv2
 import numpy as np
 
 from gestureflow_ai.coordinator import DetectorKind, WorkerResult
+from gestureflow_ai.paths import get_app_root, get_resource_path
+from gestureflow_ai.pose_classifier import predict_trained_pose
 
-APP_ROOT = Path(__file__).resolve().parent.parent
-HAND_MODEL = APP_ROOT / "models" / "gesture" / "gesture_recognizer.task"
+APP_ROOT = get_app_root()
+HAND_MODEL = get_resource_path("models", "gesture", "gesture_recognizer.task")
 
-MAX_HANDS = 4
+MAX_HANDS = 2
 MAX_PEOPLE = 2
-DETECTION_CONFIDENCE = 0.40
-HAND_PRESENCE_CONFIDENCE = 0.35
-HAND_TRACKING_CONFIDENCE = 0.45
+DETECTION_CONFIDENCE = 0.45
+HAND_PRESENCE_CONFIDENCE = 0.45
+HAND_TRACKING_CONFIDENCE = 0.50
 HANDEDNESS_LABEL_THRESHOLD = 0.60
 HANDEDNESS_TRACK_THRESHOLD = 0.75
 HANDEDNESS_HISTORY_SIZE = 5
@@ -36,12 +39,12 @@ HAND_TRACK_REID_AMBIGUITY_MARGIN = 0.12
 PERSON_TRACK_GRACE_SECONDS = 2.0
 PERSON_TRACK_REID_MAX_SPEED = 900.0
 PERSON_TRACK_AMBIGUITY_MARGIN = 0.15
-GESTURE_HISTORY_SIZE = 5
-GESTURE_CONFIRM_HITS = 3
-FRAME_SAMPLE_INTERVAL = 1.0 / 20.0
+GESTURE_HISTORY_SIZE = 3
+GESTURE_CONFIRM_HITS = 2
+FRAME_SAMPLE_INTERVAL = 1.0 / 35.0
 POSE_INFERENCE_EVERY_N_FRAMES = 8
 MAX_POSE_ASSOCIATION_AGE = 0.85
-HAND_INFERENCE_MAX_WIDTH = 640
+HAND_INFERENCE_MAX_WIDTH = 400
 LANDMARK_IN_FRAME_TOLERANCE = 0.05
 
 # --- Bounded lost-hand identity cache (temporary disappearance re-identification) ---
@@ -71,6 +74,19 @@ POSE_WRIST_ELBOW = {
 POSE_SHOULDERS = (11, 12)
 POSE_VISIBILITY_THRESHOLD = 0.35
 UNKNOWN = "UNKNOWN"
+SUPPORTED_GESTURES = (
+    "OPEN HAND",
+    "CLOSED FIST",
+    "THUMBS UP",
+    "PEACE",
+    "THREE FINGERS",
+    "ROCK ON",
+    "SHAKA",
+    "OK SIGN",
+    "POINTING",
+    "PINCH",
+    UNKNOWN,
+)
 
 
 @dataclass(frozen=True)
@@ -115,6 +131,8 @@ class _HandTrack:
     handedness_history: list[tuple[str, float]] = field(default_factory=list)
     track_id_confident: bool = True
     last_confident_person_id: int | None = None
+    smoothed_image_points: np.ndarray | None = None
+    smoothed_world_points: np.ndarray | None = None
 
 
 @dataclass(frozen=True)
@@ -184,6 +202,16 @@ class AdvancedHandDetectionWorker:
         self._processing_fps = 0.0
         self._frame: np.ndarray | None = None
         self._coordinator_generation = 0
+        self._landmark_smoothing = 0.60
+
+    def set_landmark_smoothing(self, amount: float) -> None:
+        """Set temporal landmark smoothing strength in [0.0, 0.9] (0 = raw, 0.9 = ultra smooth)."""
+        with self._lock:
+            self._landmark_smoothing = float(max(0.0, min(0.9, amount)))
+
+    def get_landmark_smoothing(self) -> float:
+        with self._lock:
+            return self._landmark_smoothing
 
     def set_enabled(self, enabled: bool) -> None:
         """Enable or disable inference without stopping the camera or UI."""
@@ -253,6 +281,9 @@ class AdvancedHandDetectionWorker:
             if not HAND_MODEL.is_file():
                 raise FileNotFoundError(f"Hand model not found: {HAND_MODEL}")
 
+            os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "3")
+            os.environ.setdefault("GLOG_minloglevel", "3")
+            os.environ.setdefault("ABSL_MIN_LOG_LEVEL", "2")
             import mediapipe as mp
 
             vision = mp.tasks.vision
@@ -350,12 +381,14 @@ class AdvancedHandDetectionWorker:
                         inference_frame = cv2.resize(
                             frame,
                             (HAND_INFERENCE_MAX_WIDTH, inference_height),
-                            interpolation=cv2.INTER_AREA,
+                            interpolation=cv2.INTER_LINEAR,
                         )
                     # Mirror after downscaling to avoid flipping every full-size
                     # camera frame on the inference path.
                     inference_frame = cv2.flip(inference_frame, 1)
-                    rgb_frame = cv2.cvtColor(inference_frame, cv2.COLOR_BGR2RGB)
+                    rgb_frame = np.ascontiguousarray(
+                        cv2.cvtColor(inference_frame, cv2.COLOR_BGR2RGB)
+                    )
                     mp_image = mp.Image(
                         image_format=mp.ImageFormat.SRGB,
                         data=rgb_frame,
@@ -385,6 +418,7 @@ class AdvancedHandDetectionWorker:
                         frame_width=width,
                         frame_height=height,
                         lost_tracks=lost_hand_tracks,
+                        smoothing_strength=self.get_landmark_smoothing(),
                     )
 
                     if self._coordinator is not None:
@@ -535,6 +569,12 @@ def _make_hand_candidates(result, width: int, height: int) -> list[_HandCandidat
             continue
 
         quality = float(np.count_nonzero(in_frame) / 21.0)
+        neural_label = _gesture_label_for_hand(result, index)
+        geometric_label = _classify_3d_hand_pose(
+            image_points,
+            world_points,
+            neural_label=neural_label,
+        )
         candidates.append(
             _HandCandidate(
                 image_points=image_points,
@@ -546,27 +586,27 @@ def _make_hand_candidates(result, width: int, height: int) -> list[_HandCandidat
                 handedness=handedness,
                 handedness_score=handedness_score,
                 quality=quality,
-                gesture=(
-                    _index_thumb_gesture(image_points, world_points)
-                    or _gesture_label_for_hand(result, index)
-                ),
+                gesture=geometric_label or neural_label,
             )
         )
     return candidates
 
 
 def _gesture_label_for_hand(result, index: int) -> str:
-    """Map the bundled model's per-hand class to the app's three labels."""
+    """Map the bundled model's per-hand classes to app gesture labels."""
     gesture_groups = getattr(result, "gestures", ()) or ()
     if index >= len(gesture_groups) or not gesture_groups[index]:
         return UNKNOWN
     category = gesture_groups[index][0]
-    if float(getattr(category, "score", 0.0) or 0.0) < 0.55:
+    if float(getattr(category, "score", 0.0) or 0.0) < 0.45:
         return UNKNOWN
     return {
         "Open_Palm": "OPEN HAND",
         "Closed_Fist": "CLOSED FIST",
         "Thumb_Up": "THUMBS UP",
+        "Victory": "PEACE",
+        "Pointing_Up": "POINTING",
+        "ILoveYou": "ROCK ON",
     }.get(str(getattr(category, "category_name", "")), UNKNOWN)
 
 
@@ -574,11 +614,22 @@ def _index_thumb_gesture(
     image_points: np.ndarray,
     world_points: np.ndarray,
 ) -> str | None:
-    """Recognize an index-and-thumb pointer pose and its pinch action.
+    """Compatibility wrapper forwarding to the hybrid 3D hand-pose classifier."""
+    return _classify_3d_hand_pose(image_points, world_points)
 
-    The index finger and thumb must be extended while the other three fingers
-    are curled. Keeping the pinch label separate from a fist prevents a pinch
-    from being treated as a right-click by the desktop controller.
+
+def _classify_3d_hand_pose(
+    image_points: np.ndarray,
+    world_points: np.ndarray,
+    *,
+    neural_label: str = UNKNOWN,
+) -> str | None:
+    """Classify 10 orthogonal hand gestures using 3D joint geometry + model hint.
+
+    Using metric 3D landmarks makes recognition angle-tolerant compared to
+    image-plane heuristics alone and supports our full desktop + slide sign set:
+    OK SIGN, PINCH, POINTING, PEACE, THREE FINGERS, OPEN HAND, ROCK ON, SHAKA,
+    THUMBS UP, and CLOSED FIST.
     """
     image = np.asarray(image_points, dtype=np.float64)
     world = np.asarray(world_points, dtype=np.float64)
@@ -599,44 +650,95 @@ def _index_thumb_gesture(
         return None
     palm_center = np.mean(world[[0, 5, 9, 13, 17]], axis=0)
 
-    index_pip = _joint_angle(world[5], world[6], world[7])
-    index_dip = _joint_angle(world[6], world[7], world[8])
-    index_tip_ratio = float(np.linalg.norm(world[8] - palm_center) / palm_width)
-    index_extended = (
-        np.isfinite(index_pip)
-        and np.isfinite(index_dip)
-        and index_pip >= 145.0
-        and index_dip >= 135.0
-        and index_tip_ratio >= 0.78
-    )
-
-    thumb_angle = _joint_angle(world[2], world[3], world[4])
-    thumb_length_ratio = float(np.linalg.norm(world[4] - world[2]) / palm_width)
-    thumb_extended = (
-        np.isfinite(thumb_angle)
-        and thumb_angle >= 140.0
-        and thumb_length_ratio >= 0.48
-    )
-
-    curled_fingers = []
-    for mcp, pip, dip, tip in (
-        (9, 10, 11, 12),
-        (13, 14, 15, 16),
-        (17, 18, 19, 20),
-    ):
-        pip_angle = _joint_angle(world[mcp], world[pip], world[dip])
-        tip_ratio = float(np.linalg.norm(world[tip] - palm_center) / palm_width)
-        curled_fingers.append(
-            np.isfinite(pip_angle) and pip_angle <= 145.0 and tip_ratio <= 1.25
-        )
-
-    if not (index_extended and thumb_extended and all(curled_fingers)):
-        return None
-
     tip_gap_ratio = float(np.linalg.norm(world[4] - world[8]) / palm_width)
     if not np.isfinite(tip_gap_ratio):
         return None
-    return "PINCH" if tip_gap_ratio <= 0.42 else "POINTING"
+
+    finger_chains = (
+        (5, 6, 7, 8),     # Index
+        (9, 10, 11, 12),  # Middle
+        (13, 14, 15, 16), # Ring
+        (17, 18, 19, 20), # Pinky
+    )
+    extended = []
+    curled = []
+    for mcp, pip, dip, tip in finger_chains:
+        pip_ang = _joint_angle(world[mcp], world[pip], world[dip])
+        dip_ang = _joint_angle(world[pip], world[dip], world[tip])
+        tip_palm = float(np.linalg.norm(world[tip] - palm_center) / palm_width)
+        pip_palm = float(np.linalg.norm(world[pip] - palm_center) / palm_width)
+        is_ext = (
+            np.isfinite(pip_ang)
+            and np.isfinite(dip_ang)
+            and pip_ang >= 142.0
+            and dip_ang >= 132.0
+            and tip_palm >= 0.78
+            and tip_palm > pip_palm + 0.04
+        )
+        is_curl = (not is_ext) and (
+            not np.isfinite(pip_ang)
+            or pip_ang <= 138.0
+            or tip_palm <= 1.15
+            or tip_palm <= pip_palm + 0.12
+        )
+        extended.append(is_ext)
+        curled.append(is_curl)
+
+    idx_ext, mid_ext, ring_ext, pinky_ext = extended
+    idx_curl, mid_curl, ring_curl, pinky_curl = curled
+
+    thumb_angle = _joint_angle(world[2], world[3], world[4])
+    thumb_reach = float(np.linalg.norm(world[4] - world[5]) / palm_width)
+    thumb_palm = float(np.linalg.norm(world[4] - palm_center) / palm_width)
+    thumb_out = (
+        np.isfinite(thumb_angle)
+        and thumb_angle >= 130.0
+        and thumb_reach >= 0.46
+        and thumb_palm >= 0.68
+    )
+
+    if tip_gap_ratio <= 0.42 and mid_ext and ring_ext and pinky_ext:
+        return "OK SIGN"
+
+    if tip_gap_ratio <= 0.40 and mid_curl and ring_curl and pinky_curl:
+        return "PINCH"
+
+    if idx_ext and mid_ext and ring_ext and pinky_ext:
+        return "OPEN HAND"
+
+    if idx_ext and mid_ext and ring_ext and pinky_curl:
+        return "THREE FINGERS"
+
+    if idx_ext and mid_ext and ring_curl and pinky_curl:
+        return "PEACE"
+
+    if idx_ext and mid_curl and ring_curl and pinky_ext:
+        return "ROCK ON"
+
+    if idx_curl and mid_curl and ring_curl and pinky_ext and thumb_out:
+        return "SHAKA"
+
+    if idx_ext and mid_curl and ring_curl and pinky_curl:
+        return "POINTING"
+
+    if idx_curl and mid_curl and ring_curl and pinky_curl:
+        dx = float(image[4, 0] - image[2, 0])
+        dy = float(image[4, 1] - image[2, 1])
+        thumb_vertical_up = dy <= -0.05 and abs(dx) <= abs(dy) * 1.15
+        if thumb_out and (neural_label == "THUMBS UP" or thumb_vertical_up):
+            return "THUMBS UP"
+        if neural_label == "CLOSED FIST" or thumb_palm <= 0.90:
+            return "CLOSED FIST"
+
+    trained_label, _conf = predict_trained_pose(
+        image,
+        world,
+        min_confidence=0.72,
+    )
+    if trained_label is not None:
+        return trained_label
+
+    return None
 
 
 def _landmark_signature(world_points: np.ndarray) -> np.ndarray:
@@ -1148,6 +1250,7 @@ def _update_hand_tracks(
     frame_width: int,
     frame_height: int,
     lost_tracks: list[_LostHandIdentity] | None = None,
+    smoothing_strength: float = 0.60,
 ) -> tuple[list[_HandTrack], int, list[_HandTrack]]:
     costs: dict[tuple[int, int], float] = {}
     frame_diagonal = float(np.hypot(frame_width, frame_height))
@@ -1264,6 +1367,7 @@ def _update_hand_tracks(
             people,
             now,
             track_id_confident=candidate_index not in ambiguous_candidates,
+            smoothing_strength=smoothing_strength,
         )
         matched_tracks.add(track_index)
         matched_candidates.add(candidate_index)
@@ -1321,6 +1425,7 @@ def _update_hand_tracks(
             people,
             now,
             track_id_confident=candidate_index not in ambiguous_candidates,
+            smoothing_strength=smoothing_strength,
         )
         tracks.append(track)
         visible_tracks[candidate_index] = track
@@ -1610,6 +1715,7 @@ def _apply_hand_candidate(
     people: list[_PersonTrack],
     now: float,
     track_id_confident: bool = True,
+    smoothing_strength: float = 0.60,
 ) -> None:
     elapsed = now - track.last_seen_at
     if elapsed > 1e-3:
@@ -1621,6 +1727,46 @@ def _apply_hand_candidate(
     track.bbox = candidate.bbox
     track.wrist = candidate.wrist.copy()
     track.landmark_signature = candidate.landmark_signature.copy()
+    # Velocity-adaptive exponential smoothing on 21-point landmarks reduces
+    # MediaPipe micro-jitter while preserving fast-motion responsiveness.
+    smooth = float(max(0.0, min(0.9, smoothing_strength)))
+    base_alpha = 1.0 - smooth * 0.72
+    if (
+        smooth > 0.0
+        and candidate.image_points.shape == (21, 3)
+        and track.smoothed_image_points is not None
+        and track.smoothed_image_points.shape == (21, 3)
+        and 0.0 < elapsed <= 0.35
+    ):
+        dists = np.linalg.norm(candidate.image_points[:, :2] - track.smoothed_image_points[:, :2], axis=1)
+        delta = float(np.mean(dists))
+        # Reject sudden single-frame MediaPipe landmark spikes (>25% frame jump).
+        if delta > 0.25 and elapsed < 0.08:
+            alpha = 0.22
+        else:
+            alpha = float(np.clip(base_alpha + delta * 14.0, base_alpha, 0.94))
+        track.smoothed_image_points = (
+            alpha * candidate.image_points + (1.0 - alpha) * track.smoothed_image_points
+        ).astype(np.float32)
+        candidate.image_points = track.smoothed_image_points.copy()
+    else:
+        track.smoothed_image_points = candidate.image_points.copy()
+
+    if (
+        smooth > 0.0
+        and candidate.world_points.shape == (21, 3)
+        and track.smoothed_world_points is not None
+        and track.smoothed_world_points.shape == (21, 3)
+        and 0.0 < elapsed <= 0.35
+    ):
+        alpha_w = float(np.clip(base_alpha + 0.05, 0.25, 0.92))
+        track.smoothed_world_points = (
+            alpha_w * candidate.world_points + (1.0 - alpha_w) * track.smoothed_world_points
+        ).astype(np.float32)
+        candidate.world_points = track.smoothed_world_points.copy()
+    else:
+        track.smoothed_world_points = candidate.world_points.copy()
+
     track.last_seen_at = now
     track.track_id_confident = track_id_confident
     if (
@@ -1648,14 +1794,7 @@ def _apply_hand_candidate(
         del track.gesture_history[0]
     counts = {
         gesture: track.gesture_history.count(gesture)
-        for gesture in (
-            "OPEN HAND",
-            "CLOSED FIST",
-            "THUMBS UP",
-            "POINTING",
-            "PINCH",
-            UNKNOWN,
-        )
+        for gesture in SUPPORTED_GESTURES
     }
     stable, votes = max(counts.items(), key=lambda item: item[1])
     if votes >= GESTURE_CONFIRM_HITS:

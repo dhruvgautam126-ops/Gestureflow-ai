@@ -1,9 +1,9 @@
-"""Liquid-glass-inspired desktop UI for GestureFlow AI.
+"""Lean, colorful Aurora Liquid Glass UI for GestureFlow AI.
 
-This screen reuses the existing camera and detector orchestration. It uses
-Tkinter and Pillow already present in the project, so no new UI dependency is
-needed. Tkinter does not provide true backdrop blur; cards use layered color,
-soft borders, and highlights to give a similar frosted-glass feel.
+Combines a Midnight-Cyan-Mint-Violet frosted glass aesthetic with custom capsule
+controls, a sleek Dynamic Island telemetry header, a streamlined Control Center
+with live tuning sliders + Middle-Click selector, 9 recognized hand signs,
+multi-color hand skeletons, a floating on-video HUD pill, and Expo mode.
 """
 
 from __future__ import annotations
@@ -12,31 +12,59 @@ import ctypes
 import queue
 import sys
 import threading
+import time
 import tkinter as tk
 from tkinter import ttk
 
 import cv2
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont, ImageTk
+from PIL import Image, ImageDraw, ImageTk
 
-from gestureflow_ai.camera.capture import CameraCapture, camera_access_hint
+from gestureflow_ai.camera.capture import CameraCapture
+from gestureflow_ai.coordinator import DetectorKind
 from gestureflow_ai.hand_gesture_advanced import HAND_CONNECTIONS
-from gestureflow_ai.ui.main_window import MainWindow as DetectionWindow, UI_FONT, _font
 from gestureflow_ai.ui.device_share_window import DeviceShareWindow
+from gestureflow_ai.ui.main_window import MainWindow as DetectionWindow, REQUESTED_FPS, REQUESTED_HEIGHT, REQUESTED_WIDTH, _font
+from gestureflow_ai.ui.monochrome_widgets import (
+    DynamicIslandPill,
+    IOSToggleSwitch,
+    MonochromeSlider,
+    PillButton,
+    PillDropdown,
+    SegmentedPill,
+)
 from gestureflow_ai.ui.water_effects import WaterBackdrop
 
 
-BG = "#091627"
-SURFACE = "#213a55"
-SURFACE_ALT = "#294866"
-STROKE = "#82b9d1"
-TEXT = "#edf5ff"
-MUTED = "#9aadc0"
-ACCENT = "#83e8ff"
-ACCENT_DARK = "#173b59"
-GREEN = "#65e6b3"
-ORANGE = "#f5bd70"
-VIDEO_BG = "#09121e"
+BG = "#070d18"
+SURFACE = "#10223b"
+SURFACE_ALT = "#132946"
+SURFACE_CARD = "#0b1729"
+PILL_BG = "#081324"
+DIVIDER = "#1d3a5c"
+STROKE = "#5ce1e6"
+TEXT = "#f0f7ff"
+MUTED = "#8fb3d4"
+CYAN = "#22d3ee"
+SKY = "#38bdf8"
+MINT = "#34d399"
+VIOLET = "#a78bfa"
+AMBER = "#fbbf24"
+CORAL = "#fb7185"
+VIDEO_BG = "#081220"
+
+GESTURE_ACTIONS = {
+    "POINTING": ("Aim cursor", SKY),
+    "PINCH": ("Grab & drag", MINT),
+    "OPEN HAND": ("1-Slide / Scroll", VIOLET),
+    "THUMBS UP": ("Left click", MINT),
+    "THREE FINGERS": ("Right click", AMBER),
+    "PEACE": ("Middle click", VIOLET),
+    "ROCK ON": ("Double click", SKY),
+    "SHAKA": ("Play / pause", CYAN),
+    "OK SIGN": ("Mute / unmute", AMBER),
+    "CLOSED FIST": ("Lock cursor", MUTED),
+}
 
 
 def configure_glass_style(root: tk.Tk) -> None:
@@ -50,185 +78,519 @@ def configure_glass_style(root: tk.Tk) -> None:
     style.configure("App.TFrame", background=BG)
     style.configure("Glass.TFrame", background=SURFACE)
     style.configure("GlassAlt.TFrame", background=SURFACE_ALT)
-    style.configure("Brand.TLabel", background=SURFACE, foreground=TEXT,
-                    font=(UI_FONT, 19, "bold"))
-    style.configure("Subtitle.TLabel", background=SURFACE, foreground=MUTED,
-                    font=(UI_FONT, 9))
-    style.configure("CardTitle.TLabel", background=SURFACE, foreground=TEXT,
-                    font=(UI_FONT, 11, "bold"))
-    style.configure("Body.TLabel", background=SURFACE, foreground=TEXT,
-                    font=(UI_FONT, 10))
-    style.configure("Muted.TLabel", background=SURFACE, foreground=MUTED,
-                    font=(UI_FONT, 9))
-    style.configure("Metric.TLabel", background=SURFACE, foreground=ACCENT,
-                    font=(UI_FONT, 10, "bold"))
+    style.configure("GlassInner.TFrame", background=SURFACE_CARD)
+
+    style.configure(
+        "Brand.TLabel",
+        background=SURFACE,
+        foreground=TEXT,
+        font=("Segoe UI", 15, "bold"),
+    )
+    style.configure(
+        "Subtitle.TLabel",
+        background=SURFACE,
+        foreground="#7dd3fc",
+        font=("Segoe UI", 9),
+    )
+    style.configure(
+        "CardTitle.TLabel",
+        background=SURFACE,
+        foreground=TEXT,
+        font=("Segoe UI", 10, "bold"),
+    )
+    style.configure(
+        "InnerTitle.TLabel",
+        background=SURFACE_CARD,
+        foreground=CYAN,
+        font=("Segoe UI", 8, "bold"),
+    )
+    style.configure(
+        "InnerBody.TLabel",
+        background=SURFACE_CARD,
+        foreground=TEXT,
+        font=("Segoe UI", 8),
+    )
+    style.configure(
+        "InnerMuted.TLabel",
+        background=SURFACE_CARD,
+        foreground=MUTED,
+        font=("Segoe UI", 8),
+    )
+    style.configure(
+        "InnerActive.TLabel",
+        background=SURFACE_CARD,
+        foreground=MINT,
+        font=("Segoe UI", 8, "bold"),
+    )
+    style.configure(
+        "Body.TLabel",
+        background=SURFACE,
+        foreground=TEXT,
+        font=("Segoe UI", 9),
+    )
+    style.configure(
+        "Muted.TLabel",
+        background=SURFACE,
+        foreground=MUTED,
+        font=("Segoe UI", 8),
+    )
+    style.configure(
+        "FooterMuted.TLabel",
+        background=SURFACE_ALT,
+        foreground=MUTED,
+        font=("Segoe UI", 9),
+    )
+    style.configure(
+        "Metric.TLabel",
+        background=SURFACE,
+        foreground=CYAN,
+        font=("Segoe UI", 9, "bold"),
+    )
+    style.configure(
+        "Badge.TLabel",
+        background=PILL_BG,
+        foreground=CYAN,
+        font=("Segoe UI", 9, "bold"),
+        padding=(10, 6),
+    )
     style.configure("Preview.TLabel", background=VIDEO_BG, foreground=TEXT)
-    style.configure("StatusValue.TLabel", background=SURFACE, foreground=GREEN,
-                    font=(UI_FONT, 10, "bold"))
-    style.configure("Primary.TButton", background="#167b9a", foreground="#f5fcff",
-                    bordercolor="#42b7d6", lightcolor="#42b7d6", darkcolor="#10536c",
-                    padding=(12, 8), font=(UI_FONT, 9, "bold"))
-    style.map("Primary.TButton", background=[("active", "#219aba"), ("disabled", "#26384a")],
-              foreground=[("disabled", "#75899c")])
-    style.configure("Secondary.TButton", background="#23364a", foreground=TEXT,
-                    bordercolor=STROKE, lightcolor=STROKE, darkcolor="#152437",
-                    padding=(10, 7), font=(UI_FONT, 9))
-    style.map("Secondary.TButton", background=[("active", "#304960"), ("disabled", "#1a2938")],
-              foreground=[("disabled", "#75899c")])
 
 
 class GlassCard(tk.Canvas):
-    """Rounded, softly outlined panel with a regular Tk child frame inside."""
+    """Frosted Aurora Liquid Glass panel backed by blurred fluid backdrop."""
 
-    def __init__(self, parent, *, padding: int = 16, fill: str = SURFACE, **kwargs):
+    def __init__(
+        self,
+        backdrop: WaterBackdrop,
+        *,
+        padding: int = 12,
+        tint_rgb: tuple[int, int, int] = (13, 27, 48),
+        tint_alpha: float = 0.58,
+        style_suffix: str = "",
+        **kwargs,
+    ):
         super().__init__(
-            parent,
+            backdrop,
             background=BG,
             borderwidth=0,
             highlightthickness=0,
             **kwargs,
         )
+        self._backdrop = backdrop
         self._padding = padding
-        self._fill = fill
+        self._tint_rgb = tint_rgb
+        self._tint_alpha = tint_alpha
+        self._style_suffix = style_suffix
+        self._glass_photo: ImageTk.PhotoImage | None = None
+        self._bg_item = self.create_image(0, 0, anchor="nw")
         self._shape_ids: list[int] = []
-        self.body = ttk.Frame(self, style="Glass.TFrame")
+        self._backdrop_pos: tuple[int, int] = (0, 0)
+        self._last_render: tuple[int, int, int, int, tuple[int, int]] | None = None
+        self._surface_widgets: list = []
+
+        self._style_name = f"GlassCard{style_suffix}.TFrame"
+        self._body_bg = SURFACE_ALT if style_suffix == "Alt" else SURFACE
+        self._style = ttk.Style(self)
+        self._style.configure(self._style_name, background=self._body_bg)
+        self.body = ttk.Frame(self, style=self._style_name)
         self._body_id = self.create_window(
             padding, padding, anchor="nw", window=self.body
         )
         self.bind("<Configure>", self._resize)
 
+    def register_surface_widget(self, widget) -> None:
+        self._surface_widgets.append(widget)
+        if hasattr(widget, "set_surface_bg"):
+            widget.set_surface_bg(self._body_bg)
+
+    def set_backdrop_origin(self, x: int, y: int) -> None:
+        self._backdrop_pos = (int(x), int(y))
+
+    def refresh_glass(self, width: int | None = None, height: int | None = None) -> None:
+        w = max(1, int(width if width is not None else self.winfo_width()))
+        h = max(1, int(height if height is not None else self.winfo_height()))
+        self._render(w, h)
+
     def _resize(self, event) -> None:
         width, height = max(1, event.width), max(1, event.height)
+        self._render(width, height)
+
+    def _render(self, width: int, height: int) -> None:
+        bx, by = self._backdrop_pos
+        tex_size = self._backdrop._texture_size
+        render_key = (bx, by, width, height, tex_size)
+        if self._last_render == render_key:
+            return
+        self._last_render = render_key
+
         for item in self._shape_ids:
             self.delete(item)
         self._shape_ids.clear()
 
-        inset = 1
-        radius = 22
-        x1, y1, x2, y2 = inset, inset, max(inset + 1, width - inset), max(inset + 1, height - inset)
-        points = (
-            x1 + radius, y1, x2 - radius, y1,
-            x2, y1, x2, y1 + radius,
-            x2, y2 - radius, x2, y2,
-            x2 - radius, y2, x1 + radius, y2,
-            x1, y2, x1, y2 - radius,
-            x1, y1 + radius, x1, y1,
+        photo, center_hex = self._backdrop.render_glass_card(
+            bx,
+            by,
+            width,
+            height,
+            radius=22,
+            tint_rgb=self._tint_rgb,
+            tint_alpha=self._tint_alpha,
         )
-        self._shape_ids.append(
-            self.create_polygon(
-                *points,
-                smooth=True,
-                splinesteps=12,
-                fill=self._fill,
-                outline=STROKE,
-                width=1,
+        if photo is not None:
+            self._glass_photo = photo
+            self.itemconfigure(self._bg_item, image=self._glass_photo)
+            self._apply_surface_tone(center_hex)
+        else:
+            inset = 1
+            radius = min(20, max(6, min(width, height) // 4))
+            x1, y1 = inset, inset
+            x2, y2 = max(inset + 2, width - inset), max(inset + 2, height - inset)
+            points = (
+                x1 + radius, y1, x2 - radius, y1, x2, y1, x2, y1 + radius,
+                x2, y2 - radius, x2, y2, x2 - radius, y2, x1 + radius, y2,
+                x1, y2, x1, y2 - radius, x1, y1 + radius, x1, y1,
             )
-        )
-        self._shape_ids.append(
-            self.create_line(
-                x1 + 28, y1 + 1, x2 - 28, y1 + 1,
-                fill="#b7e7f5", width=1,
+            self._shape_ids.append(
+                self.create_polygon(
+                    *points,
+                    smooth=True,
+                    splinesteps=16,
+                    fill=self._body_bg,
+                    outline=STROKE,
+                    width=1,
+                )
             )
-        )
+
         available_width = max(1, width - self._padding * 2)
         available_height = max(1, height - self._padding * 2)
         self.itemconfigure(self._body_id, width=available_width, height=available_height)
         self.tag_raise(self._body_id)
 
+    def _apply_surface_tone(self, hex_color: str) -> None:
+        if hex_color == self._body_bg:
+            return
+        self._body_bg = hex_color
+        self._style.configure(self._style_name, background=hex_color)
+        for widget in self._surface_widgets:
+            if hasattr(widget, "set_surface_bg"):
+                widget.set_surface_bg(hex_color)
+        for child in self._walk_children(self.body):
+            if isinstance(child, ttk.Label):
+                st = str(child.cget("style") or "")
+                if st in ("Brand.TLabel", "Subtitle.TLabel", "CardTitle.TLabel",
+                          "Body.TLabel", "Muted.TLabel", "Metric.TLabel",
+                          "FooterMuted.TLabel"):
+                    child.configure(background=hex_color)
+            elif isinstance(child, ttk.Frame):
+                st = str(child.cget("style") or "")
+                if st in ("Glass.TFrame", "GlassAlt.TFrame"):
+                    child.configure(style=self._style_name)
+
+    @classmethod
+    def _walk_children(cls, widget) -> list:
+        found = []
+        for child in widget.winfo_children():
+            found.append(child)
+            found.extend(cls._walk_children(child))
+        return found
+
+
+class MiniVideoWindow(tk.Toplevel):
+    """Draggable always-on-top Mini PiP video window shown when main app is closed."""
+
+    WIDTH = 368
+    HEIGHT = 258
+
+    def __init__(
+        self,
+        parent: tk.Misc,
+        *,
+        on_expand,
+        on_quit,
+        on_toggle_camera,
+        on_toggle_mouse,
+        on_toggle_mirror,
+    ) -> None:
+        super().__init__(parent)
+        self.overrideredirect(True)
+        self.attributes("-topmost", True)
+        self.configure(bg=SKY)
+
+        screen_w = max(800, self.winfo_screenwidth())
+        screen_h = max(600, self.winfo_screenheight())
+        pos_x = max(12, screen_w - self.WIDTH - 24)
+        pos_y = max(12, screen_h - self.HEIGHT - 64)
+        self.geometry(f"{self.WIDTH}x{self.HEIGHT}+{pos_x}+{pos_y}")
+
+        self._drag_origin: tuple[int, int] | None = None
+
+        shell = tk.Frame(self, bg=SURFACE_CARD, padx=8, pady=7)
+        shell.pack(fill="both", expand=True, padx=1, pady=1)
+        shell.columnconfigure(0, weight=1)
+        shell.rowconfigure(1, weight=1)
+
+        # Draggable header bar
+        header = tk.Frame(shell, bg=SURFACE_CARD, cursor="fleur")
+        header.grid(row=0, column=0, sticky="ew", pady=(0, 6))
+        header.columnconfigure(1, weight=1)
+        header.bind("<ButtonPress-1>", self._start_drag)
+        header.bind("<B1-Motion>", self._do_drag)
+
+        self._dot = tk.Canvas(header, width=10, height=10, bg=SURFACE_CARD, highlightthickness=0)
+        self._dot.grid(row=0, column=0, padx=(0, 6))
+        self._dot_id = self._dot.create_oval(1, 1, 9, 9, fill="#475569", outline="")
+
+        self._title_lbl = tk.Label(
+            header,
+            text="GestureFlow Mini · Standby",
+            bg=SURFACE_CARD,
+            fg=TEXT,
+            font=("Segoe UI", 8, "bold"),
+            anchor="w",
+        )
+        self._title_lbl.grid(row=0, column=1, sticky="ew")
+        self._title_lbl.bind("<ButtonPress-1>", self._start_drag)
+        self._title_lbl.bind("<B1-Motion>", self._do_drag)
+
+        self.expand_button = PillButton(
+            header,
+            text="Expand",
+            command=on_expand,
+            variant="primary",
+            surface_bg=SURFACE_CARD,
+            width=64,
+            height=22,
+            font=("Segoe UI", 7, "bold"),
+        )
+        self.expand_button.grid(row=0, column=2, padx=(6, 4))
+
+        self.quit_button = PillButton(
+            header,
+            text="✕",
+            command=on_quit,
+            variant="secondary",
+            surface_bg=SURFACE_CARD,
+            width=28,
+            height=22,
+            font=("Segoe UI", 8, "bold"),
+        )
+        self.quit_button.grid(row=0, column=3)
+
+        # Mini live video label
+        self.preview_label = ttk.Label(shell, text="", anchor="center", style="Preview.TLabel")
+        self.preview_label.grid(row=1, column=0, sticky="nsew")
+
+        # Bottom quick controls
+        controls = tk.Frame(shell, bg=SURFACE_CARD)
+        controls.grid(row=2, column=0, sticky="ew", pady=(6, 0))
+        controls.columnconfigure(1, weight=1)
+
+        self.cam_button = PillButton(
+            controls,
+            text="Cam ON",
+            command=on_toggle_camera,
+            variant="secondary",
+            surface_bg=SURFACE_CARD,
+            width=74,
+            height=24,
+            font=("Segoe UI", 8, "bold"),
+        )
+        self.cam_button.grid(row=0, column=0, sticky="w")
+
+        self.mouse_switch = IOSToggleSwitch(
+            controls,
+            label="Mouse",
+            initial=False,
+            command=on_toggle_mouse,
+            surface_bg=SURFACE_CARD,
+            on_color=MINT,
+        )
+        self.mouse_switch.grid(row=0, column=1, sticky="e", padx=(0, 8))
+
+        self.mirror_switch = IOSToggleSwitch(
+            controls,
+            label="Mirror",
+            initial=True,
+            command=on_toggle_mirror,
+            surface_bg=SURFACE_CARD,
+            on_color=CYAN,
+        )
+        self.mirror_switch.grid(row=0, column=2, sticky="e")
+
+    def _start_drag(self, event) -> None:
+        self._drag_origin = (event.x_root - self.winfo_x(), event.y_root - self.winfo_y())
+
+    def _do_drag(self, event) -> None:
+        if self._drag_origin is None:
+            return
+        x = event.x_root - self._drag_origin[0]
+        y = event.y_root - self._drag_origin[1]
+        self.geometry(f"+{x}+{y}")
+
+    def sync_status(
+        self,
+        *,
+        cam_on: bool,
+        mouse_on: bool,
+        mirror_on: bool,
+        gesture_text: str,
+    ) -> None:
+        short_label = gesture_text.split("·")[0].strip() if gesture_text else "Standby"
+        sync_key = (cam_on, mouse_on, mirror_on, short_label)
+        if getattr(self, "_last_sync", None) == sync_key:
+            return
+        self._last_sync = sync_key
+        self._dot.itemconfigure(self._dot_id, fill=MINT if cam_on else "#475569")
+        self.cam_button.configure(text="Cam OFF" if cam_on else "Cam ON")
+        self.mouse_switch.configure(state="normal" if cam_on else "disabled")
+        self.mouse_switch.set(mouse_on)
+        self.mirror_switch.set(mirror_on)
+        self._title_lbl.configure(text=f"Mini · {short_label}")
+
 
 class LiquidGlassWindow(DetectionWindow):
-    """New dashboard layout backed by the existing detection window logic."""
+    """Minimal, responsive Aurora Liquid Glass interface for GestureFlow AI."""
 
     def _build(self) -> None:
+        self._video_bg_rgb = (8, 18, 32)
+        self._frame_corner_radius = 18
+        self._overlays_use_normalized = True
+        self.mirror_preview = True
+        self._expo_fullscreen = False
+        self._mini_mode = False
+        self._mini_window: MiniVideoWindow | None = None
+        self._expo_guide_window = None
+        self._smoothed_landmarks: dict[int, tuple[np.ndarray, float]] = {}
+        self._last_overlay_mirror: bool = self.mirror_preview
+        self._active_info_tab = "tune"
+        self._last_specs_refresh = 0.0
+        self._gesture_row_labels: dict[str, ttk.Label] = {}
+
         self._camera_scan_results = queue.SimpleQueue()
         self._camera_scan_running = False
         self._camera_notice_override = ""
         self.configure(style="App.TFrame")
         self.columnconfigure(0, weight=1)
-        self.rowconfigure(1, weight=1)
+        self.rowconfigure(0, weight=1)
 
-        header = GlassCard(self, height=88, padding=16)
-        header.grid(row=0, column=0, sticky="ew", padx=18, pady=(16, 10))
+        backdrop = WaterBackdrop(self)
+        self.water_backdrop = backdrop
+        backdrop.grid(row=0, column=0, sticky="nsew")
+
+        # --- Minimal Header Glass Card ---
+        header = GlassCard(
+            backdrop,
+            padding=9,
+            tint_rgb=(11, 23, 44),
+            tint_alpha=0.60,
+            style_suffix="Header",
+        )
         header.body.columnconfigure(1, weight=1)
 
         brand = ttk.Frame(header.body, style="Glass.TFrame")
         brand.grid(row=0, column=0, sticky="w")
+        self._brand_frame = brand
         ttk.Label(brand, text="GestureFlow AI", style="Brand.TLabel").grid(
             row=0, column=0, sticky="w"
         )
-        ttk.Label(brand, text="HAND GESTURE CONTROL  ·  LOCAL PROCESSING",
-                  style="Subtitle.TLabel").grid(row=1, column=0, sticky="w", pady=(1, 0))
+        ttk.Label(
+            brand,
+            text="Touchless Desktop & Air Handoff",
+            style="Subtitle.TLabel",
+        ).grid(row=1, column=0, sticky="w", pady=(2, 0))
 
-        telemetry = ttk.Frame(header.body, style="Glass.TFrame")
-        telemetry.grid(row=0, column=1, sticky="e", padx=(20, 16))
-        for column in (1, 3, 5):
-            telemetry.columnconfigure(column, minsize=76)
-        for col, title in ((0, "CAMERA"), (2, "RESOLUTION"), (4, "CAPTURE")):
-            ttk.Label(telemetry, text=title, style="Muted.TLabel").grid(
-                row=0, column=col, sticky="w", padx=(0, 7)
-            )
-        self.state_value = ttk.Label(telemetry, text="OFF", style="StatusValue.TLabel")
-        self.state_value.grid(row=0, column=1, sticky="w", padx=(0, 14))
-        self.resolution_value = ttk.Label(telemetry, text="—", style="Body.TLabel")
-        self.resolution_value.grid(row=0, column=3, sticky="w", padx=(0, 14))
-        self.fps_value = ttk.Label(telemetry, text="—", style="Body.TLabel")
-        self.fps_value.grid(row=0, column=5, sticky="w")
+        self._island_pill = DynamicIslandPill(header.body, width=360, height=38)
+        self._island_pill.grid(row=0, column=1, padx=(12, 12))
+        header.register_surface_widget(self._island_pill)
 
-        self.toggle_button = ttk.Button(
-            header.body,
+        header_actions = ttk.Frame(header.body, style="Glass.TFrame")
+        header_actions.grid(row=0, column=2, sticky="e")
+        self.expo_mode_button = PillButton(
+            header_actions,
+            text="Fullscreen",
+            command=self._toggle_expo_mode,
+            variant="secondary",
+            width=102,
+            height=30,
+        )
+        self.expo_mode_button.grid(row=0, column=0, sticky="e", padx=(0, 8))
+        header.register_surface_widget(self.expo_mode_button)
+
+        self.toggle_button = PillButton(
+            header_actions,
             text="Turn Camera ON",
             command=self._toggle_camera,
-            style="Primary.TButton",
+            variant="primary",
+            width=136,
+            height=30,
         )
-        self.toggle_button.grid(row=0, column=2, sticky="e")
+        self.toggle_button.grid(row=0, column=1, sticky="e")
+        header.register_surface_widget(self.toggle_button)
 
-        main = WaterBackdrop(self)
-        self.water_backdrop = main
-        main.grid(row=1, column=0, sticky="nsew", padx=18, pady=4)
-
-        preview = GlassCard(main, padding=16)
+        # --- Clean Viewport Glass Card ---
+        preview = GlassCard(
+            backdrop,
+            padding=12,
+            tint_rgb=(10, 22, 40),
+            tint_alpha=0.62,
+            style_suffix="Preview",
+        )
         preview.body.columnconfigure(0, weight=1)
         preview.body.rowconfigure(1, weight=1)
         preview_header = ttk.Frame(preview.body, style="Glass.TFrame")
-        preview_header.grid(row=0, column=0, sticky="ew", pady=(0, 10))
+        preview_header.grid(row=0, column=0, sticky="ew", pady=(0, 8))
         preview_header.columnconfigure(0, weight=1)
-        ttk.Label(preview_header, text="LIVE CAMERA", style="CardTitle.TLabel").grid(
+        ttk.Label(preview_header, text="Camera Feed", style="CardTitle.TLabel").grid(
             row=0, column=0, sticky="w"
         )
+
         source_controls = ttk.Frame(preview_header, style="Glass.TFrame")
         source_controls.grid(row=0, column=1, sticky="e", padx=(8, 10))
-        ttk.Label(source_controls, text="INPUT", style="Muted.TLabel").grid(
-            row=0, column=0, sticky="e", padx=(0, 6)
-        )
         self.camera_source_var = tk.StringVar(
             master=self, value=f"Camera {self.camera.camera_index}"
         )
-        self.camera_source_box = ttk.Combobox(
+        self.camera_source_box = PillDropdown(
             source_controls,
             textvariable=self.camera_source_var,
             values=(f"Camera {self.camera.camera_index}",),
-            state="readonly",
-            width=10,
+            width=100,
+            height=26,
+            on_select=lambda _val: self._select_camera_input(),
         )
-        self.camera_source_box.grid(row=0, column=1, sticky="e")
-        self.camera_source_box.bind(
-            "<<ComboboxSelected>>", self._select_camera_input
-        )
-        self.camera_scan_button = ttk.Button(
+        self.camera_source_box.grid(row=0, column=0, sticky="e")
+        preview.register_surface_widget(self.camera_source_box)
+
+        self.camera_scan_button = PillButton(
             source_controls,
             text="Find",
             command=self._scan_camera_inputs,
-            style="Secondary.TButton",
-            width=6,
+            variant="secondary",
+            width=52,
+            height=26,
         )
-        self.camera_scan_button.grid(row=0, column=2, sticky="e", padx=(6, 0))
-        self.noise_cleaner_button = ttk.Button(
+        self.camera_scan_button.grid(row=0, column=1, sticky="e", padx=(6, 0))
+        preview.register_surface_widget(self.camera_scan_button)
+
+        self.mirror_switch = IOSToggleSwitch(
             preview_header,
-            text="Noise Cleaner: OFF",
-            command=self._toggle_noise_cleaner,
-            style="Secondary.TButton",
+            label="Mirror",
+            initial=True,
+            command=self._toggle_mirror_preview,
+            on_color=CYAN,
         )
-        self.noise_cleaner_button.grid(row=0, column=2, sticky="e")
+        self.mirror_switch.grid(row=0, column=2, sticky="e", padx=(0, 10))
+        preview.register_surface_widget(self.mirror_switch)
+
+        self.noise_cleaner_switch = IOSToggleSwitch(
+            preview_header,
+            label="Denoise",
+            initial=False,
+            command=self._toggle_noise_cleaner,
+            on_color=VIOLET,
+        )
+        self.noise_cleaner_switch.grid(row=0, column=3, sticky="e")
+        preview.register_surface_widget(self.noise_cleaner_switch)
+
         self.preview_label = ttk.Label(
             preview.body,
             text="",
@@ -237,41 +599,618 @@ class LiquidGlassWindow(DetectionWindow):
         )
         self.preview_label.grid(row=1, column=0, sticky="nsew")
 
-        hand_card = self._build_detector_card(
-            main, 0, "GESTURE CONTROL", "Up to 4 tracked hands · local processing",
-            "hand_info", "start_hand_button", "stop_hand_button",
-            lambda: self._set_detector(self._hand_kind(), True),
-            lambda: self._set_detector(self._hand_kind(), False),
-        )
-        self._preview_window_id = main.create_window(12, 12, anchor="nw", window=preview)
-        self._hand_window_id = main.create_window(12, 12, anchor="nw", window=hand_card)
-        main.bind("<Configure>", self._layout_main, add="+")
+        # --- Minimal Sidebar Glass Card ---
+        hand_card = self._build_sidebar_card(backdrop)
 
-        footer = GlassCard(self, height=58, padding=12, fill=SURFACE_ALT)
-        footer.grid(row=2, column=0, sticky="ew", padx=18, pady=(10, 16))
+        # --- Clean Footer Bar ---
+        footer = GlassCard(
+            backdrop,
+            padding=8,
+            tint_rgb=(12, 27, 50),
+            tint_alpha=0.58,
+            style_suffix="Alt",
+        )
         footer.body.columnconfigure(0, weight=1)
         self.notice_value = ttk.Label(
             footer.body,
-            text="Camera is off · Turn it on to begin.",
-            style="Muted.TLabel",
+            text="Ready  ·  Turn camera on to begin",
+            style="FooterMuted.TLabel",
             anchor="w",
         )
         self.notice_value.grid(row=0, column=0, sticky="ew")
-        self.share_button = ttk.Button(
+
+        self.expo_info_button = PillButton(
             footer.body,
-            text="Device Share",
-            command=self._open_device_share,
-            style="Secondary.TButton",
+            text="Guide",
+            command=self._open_expo_guide,
+            variant="secondary",
+            width=68,
+            height=26,
         )
-        self.share_button.grid(row=0, column=1, sticky="e", padx=(12, 0))
-        self.quit_button = ttk.Button(
+        self.expo_info_button.grid(row=0, column=1, sticky="e", padx=(6, 0))
+        footer.register_surface_widget(self.expo_info_button)
+
+        self.mini_mode_button = PillButton(
+            footer.body,
+            text="Mini View",
+            command=self._enter_mini_mode,
+            variant="secondary",
+            width=80,
+            height=26,
+        )
+        self.mini_mode_button.grid(row=0, column=2, sticky="e", padx=(6, 0))
+        footer.register_surface_widget(self.mini_mode_button)
+
+        self.share_button = PillButton(
+            footer.body,
+            text="Share File",
+            command=self._open_device_share,
+            variant="secondary",
+            width=84,
+            height=26,
+        )
+        self.share_button.grid(row=0, column=3, sticky="e", padx=(6, 0))
+        footer.register_surface_widget(self.share_button)
+
+        self.quit_button = PillButton(
             footer.body,
             text="Exit",
             command=self._on_close,
-            style="Secondary.TButton",
+            variant="secondary",
+            width=58,
+            height=26,
         )
-        self.quit_button.grid(row=0, column=2, sticky="e", padx=(12, 0))
+        self.quit_button.grid(row=0, column=4, sticky="e", padx=(6, 0))
+        footer.register_surface_widget(self.quit_button)
+
+        self._header_card = header
+        self._preview_card = preview
+        self._hand_card = hand_card
+        self._footer_card = footer
+
+        self._header_window_id = backdrop.create_window(12, 12, anchor="nw", window=header)
+        self._preview_window_id = backdrop.create_window(12, 92, anchor="nw", window=preview)
+        self._hand_window_id = backdrop.create_window(700, 92, anchor="nw", window=hand_card)
+        self._footer_window_id = backdrop.create_window(12, 640, anchor="nw", window=footer)
+        backdrop.bind("<Configure>", self._layout_main, add="+")
+
+        try:
+            self.parent.bind("<F11>", lambda _e: self._toggle_expo_mode())
+            self.parent.bind("<Escape>", lambda _e: self._exit_expo_mode())
+        except Exception:
+            pass
         self.after(100, self._poll_camera_scan)
+
+    def _build_sidebar_card(self, parent: WaterBackdrop) -> GlassCard:
+        card = GlassCard(
+            parent,
+            padding=13,
+            tint_rgb=(11, 24, 46),
+            tint_alpha=0.62,
+            style_suffix="Sidebar",
+        )
+        card.body.columnconfigure(0, weight=1)
+        card.body.rowconfigure(3, weight=1)
+
+        # Row 0: Minimal header + Reset pill
+        top_row = ttk.Frame(card.body, style="Glass.TFrame")
+        top_row.grid(row=0, column=0, sticky="ew")
+        top_row.columnconfigure(0, weight=1)
+        ttk.Label(top_row, text="Controls", style="CardTitle.TLabel").grid(
+            row=0, column=0, sticky="w"
+        )
+        reset_btn = PillButton(
+            top_row,
+            text="Reset",
+            command=self._reset_tuning_defaults,
+            variant="secondary",
+            width=56,
+            height=24,
+        )
+        reset_btn.grid(row=0, column=1, sticky="e")
+        card.register_surface_widget(reset_btn)
+
+        # Row 1: Single live gesture / status pill (zero duplicate status lines)
+        self.gesture_badge = ttk.Label(
+            card.body,
+            text="Standby  ·  Turn camera on",
+            style="Badge.TLabel",
+            anchor="center",
+        )
+        self.gesture_badge.grid(row=1, column=0, sticky="ew", pady=(10, 8))
+        # Aliases keep MainWindow / toggle hooks cleanly writing to one spot.
+        self.hand_info = self.gesture_badge
+        self.gesture_control_info = self.gesture_badge
+
+        # Row 2: Clean control strip (Start AI | Stop AI | Mouse toggle)
+        buttons = ttk.Frame(card.body, style="Glass.TFrame")
+        buttons.grid(row=2, column=0, sticky="ew", pady=(0, 10))
+        buttons.columnconfigure((0, 1), weight=1)
+        self.start_hand_button = PillButton(
+            buttons,
+            text="Start AI",
+            command=lambda: self._set_detector(self._hand_kind(), True),
+            variant="primary",
+            state="disabled",
+            height=28,
+        )
+        self.start_hand_button.grid(row=0, column=0, sticky="ew", padx=(0, 6))
+        card.register_surface_widget(self.start_hand_button)
+
+        self.stop_hand_button = PillButton(
+            buttons,
+            text="Stop AI",
+            command=lambda: self._set_detector(self._hand_kind(), False),
+            variant="secondary",
+            state="disabled",
+            height=28,
+        )
+        self.stop_hand_button.grid(row=0, column=1, sticky="ew", padx=(0, 10))
+        card.register_surface_widget(self.stop_hand_button)
+
+        self.gesture_control_button = IOSToggleSwitch(
+            buttons,
+            label="Mouse",
+            initial=False,
+            command=self._toggle_gesture_control,
+            on_color=MINT,
+        )
+        self.gesture_control_button.configure(state="disabled")
+        self.gesture_control_button.grid(row=0, column=2, sticky="e")
+        card.register_surface_widget(self.gesture_control_button)
+
+        # Row 3: Spacious 3-tab workspace (Tune | Gestures | System)
+        info_panel = ttk.Frame(card.body, style="GlassInner.TFrame", padding=12)
+        info_panel.grid(row=3, column=0, sticky="nsew")
+        info_panel.columnconfigure(0, weight=1)
+        info_panel.rowconfigure(1, weight=1)
+
+        self._info_segmented = SegmentedPill(
+            info_panel,
+            options=(
+                ("tune", "Tune"),
+                ("gestures", "Gestures"),
+                ("specs", "System"),
+            ),
+            initial="tune",
+            height=28,
+            surface_bg=SURFACE_CARD,
+            on_select=self._select_info_tab,
+        )
+        self._info_segmented.grid(row=0, column=0, sticky="ew", pady=(0, 12))
+
+        self._tab_frames: dict[str, ttk.Frame] = {}
+
+        # Tab 1: Tune (Scroll Mode + 4 sliders + Middle Click)
+        tune_tab = ttk.Frame(info_panel, style="GlassInner.TFrame")
+        tune_tab.columnconfigure((0, 1), weight=1)
+
+        ttk.Label(
+            tune_tab,
+            text="OPEN-PALM SCROLL MODE",
+            style="InnerTitle.TLabel",
+        ).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 5))
+
+        self.scroll_mode_var = tk.StringVar(master=self, value="page")
+        self.scroll_mode_selector = SegmentedPill(
+            tune_tab,
+            options=(("page", "1-Slide / Page"), ("smooth", "Smooth Scroll")),
+            initial="page",
+            height=26,
+            surface_bg=SURFACE_CARD,
+            active_fill=MINT,
+            active_outline="#a7f3d0",
+            on_select=self._on_scroll_mode_select,
+        )
+        self.scroll_mode_selector.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, 12))
+
+        self.cursor_speed_slider = MonochromeSlider(
+            tune_tab,
+            label="Cursor Speed",
+            min_val=0.5,
+            max_val=3.5,
+            initial=1.65,
+            fmt="{:.2f}x",
+            bg_color=SURFACE_CARD,
+            accent_color=SKY,
+            on_change=lambda v: self._apply_tuning(cursor_gain=v),
+        )
+        self.cursor_speed_slider.grid(row=2, column=0, sticky="ew", padx=(0, 8), pady=(0, 10))
+
+        self.cursor_response_slider = MonochromeSlider(
+            tune_tab,
+            label="Response",
+            min_val=10.0,
+            max_val=100.0,
+            initial=46.0,
+            fmt="{:.0f}%",
+            bg_color=SURFACE_CARD,
+            accent_color=MINT,
+            on_change=lambda v: self._apply_tuning(cursor_smoothing=v / 100.0),
+        )
+        self.cursor_response_slider.grid(row=2, column=1, sticky="ew", padx=(8, 0), pady=(0, 10))
+
+        self.scroll_speed_slider = MonochromeSlider(
+            tune_tab,
+            label="Scroll Step",
+            min_val=0.4,
+            max_val=3.0,
+            initial=1.0,
+            fmt="{:.2f}x",
+            bg_color=SURFACE_CARD,
+            accent_color=VIOLET,
+            on_change=lambda v: self._apply_tuning(scroll_speed=v),
+        )
+        self.scroll_speed_slider.grid(row=3, column=0, sticky="ew", padx=(0, 8), pady=(0, 12))
+
+        self.ai_smooth_slider = MonochromeSlider(
+            tune_tab,
+            label="AI Stability",
+            min_val=0.0,
+            max_val=90.0,
+            initial=60.0,
+            fmt="{:.0f}%",
+            bg_color=SURFACE_CARD,
+            accent_color=AMBER,
+            on_change=lambda v: self._apply_tuning(landmark_smoothing=v / 100.0),
+        )
+        self.ai_smooth_slider.grid(row=3, column=1, sticky="ew", padx=(8, 0), pady=(0, 12))
+
+        tk.Frame(tune_tab, height=1, bg=DIVIDER).grid(
+            row=4, column=0, columnspan=2, sticky="ew", pady=(0, 10)
+        )
+
+        ttk.Label(
+            tune_tab,
+            text="MIDDLE CLICK ACTION",
+            style="InnerTitle.TLabel",
+        ).grid(row=5, column=0, columnspan=2, sticky="w", pady=(0, 6))
+
+        mid_row = ttk.Frame(tune_tab, style="GlassInner.TFrame")
+        mid_row.grid(row=6, column=0, columnspan=2, sticky="ew")
+        mid_row.columnconfigure(0, weight=1)
+        self.middle_click_var = tk.StringVar(master=self, value="PEACE")
+        self.middle_click_selector = SegmentedPill(
+            mid_row,
+            options=(("PEACE", "Peace"), ("OK SIGN", "OK"), ("ROCK ON", "Rock On")),
+            initial="PEACE",
+            height=28,
+            surface_bg=SURFACE_CARD,
+            active_fill=VIOLET,
+            active_outline="#ddd6fe",
+            on_select=self._on_middle_click_select,
+        )
+        self.middle_click_selector.grid(row=0, column=0, sticky="ew", padx=(0, 8))
+
+        self.middle_click_button = PillButton(
+            mid_row,
+            text="Test Click",
+            command=self._trigger_middle_click_action,
+            variant="primary",
+            surface_bg=SURFACE_CARD,
+            width=90,
+            height=28,
+        )
+        self.middle_click_button.grid(row=0, column=1, sticky="e")
+        self._tab_frames["tune"] = tune_tab
+
+        # Tab 2: Clean Gesture Reference with live highlighting
+        gestures_tab = ttk.Frame(info_panel, style="GlassInner.TFrame")
+        gestures_tab.columnconfigure((0, 1), weight=1)
+        gesture_rows = (
+            ("POINTING", "Aim cursor"),
+            ("PINCH", "Grab & drag"),
+            ("OPEN HAND", "1-Slide / Scroll"),
+            ("THUMBS UP", "Left click"),
+            ("THREE FINGERS", "Right click"),
+            ("PEACE", "Middle click"),
+            ("ROCK ON", "Double click"),
+            ("SHAKA", "Play / pause"),
+            ("OK SIGN", "Mute audio"),
+            ("CLOSED FIST", "Lock cursor"),
+        )
+        for row_idx, (pose, action) in enumerate(gesture_rows):
+            col_group = 0 if row_idx < 5 else 1
+            r = row_idx if row_idx < 5 else row_idx - 5
+            lbl = ttk.Label(
+                gestures_tab,
+                text=f"●  {pose.title()}\n    {action}",
+                style="InnerBody.TLabel",
+                justify="left",
+            )
+            lbl.grid(
+                row=r,
+                column=col_group,
+                sticky="nw",
+                padx=(0, 10 if col_group == 0 else 0),
+                pady=6,
+            )
+            self._gesture_row_labels[pose] = lbl
+        self._tab_frames["gestures"] = gestures_tab
+
+        # Tab 3: Clean System & Privacy Specs
+        specs_tab = ttk.Frame(info_panel, style="GlassInner.TFrame")
+        specs_tab.columnconfigure(1, weight=1)
+        self._specs_labels: dict[str, ttk.Label] = {}
+        spec_rows = (
+            ("session", "Session", "Standby · 0 frames"),
+            ("rates", "Speed", "Cam — · View — · AI —"),
+            ("model", "Model", "Hybrid 3D Landmarks + FP16"),
+            ("input", "Video", "1280×720 · 448px AI"),
+            ("share", "Handoff", "Wi-Fi LAN · Consent-gated"),
+            ("privacy", "Privacy", "100% offline local CPU"),
+        )
+        for row_idx, (key, title, initial) in enumerate(spec_rows):
+            ttk.Label(specs_tab, text=title, style="InnerMuted.TLabel").grid(
+                row=row_idx, column=0, sticky="nw", padx=(0, 12), pady=7
+            )
+            val = ttk.Label(
+                specs_tab,
+                text=initial,
+                style="InnerBody.TLabel",
+                wraplength=220,
+                justify="left",
+            )
+            val.grid(row=row_idx, column=1, sticky="w", pady=7)
+            self._specs_labels[key] = val
+        self._tab_frames["specs"] = specs_tab
+
+        self._select_info_tab("tune")
+        return card
+
+    def _on_scroll_mode_select(self, mode_key: str) -> None:
+        self.scroll_mode_var.set(mode_key)
+        self._apply_tuning(scroll_mode=mode_key)
+        desc = "1-Slide / Page step" if mode_key == "page" else "Smooth continuous scroll"
+        self._set_camera_notice(f"Open-palm scroll set to {desc}.")
+
+    def _on_middle_click_select(self, gesture_key: str) -> None:
+        self.middle_click_var.set(gesture_key)
+        self._apply_tuning(middle_click_gesture=gesture_key)
+
+    def _apply_tuning(
+        self,
+        *,
+        cursor_gain: float | None = None,
+        cursor_smoothing: float | None = None,
+        scroll_speed: float | None = None,
+        scroll_mode: str | None = None,
+        landmark_smoothing: float | None = None,
+        middle_click_gesture: str | None = None,
+    ) -> None:
+        if hasattr(self, "gesture_mouse"):
+            self.gesture_mouse.set_tuning(
+                cursor_gain=cursor_gain,
+                cursor_smoothing=cursor_smoothing,
+                scroll_speed=scroll_speed,
+                scroll_mode=scroll_mode,
+                middle_click_gesture=middle_click_gesture,
+            )
+        if landmark_smoothing is not None and hasattr(self, "hand_detection"):
+            self.hand_detection.set_landmark_smoothing(landmark_smoothing)
+        if middle_click_gesture is not None:
+            self._set_camera_notice(
+                f"Middle Click mapped to {middle_click_gesture}."
+            )
+
+    def _reset_tuning_defaults(self) -> None:
+        self.scroll_mode_var.set("page")
+        self.scroll_mode_selector.set("page")
+        self.cursor_speed_slider.set(1.65, notify=True)
+        self.cursor_response_slider.set(46.0, notify=True)
+        self.scroll_speed_slider.set(1.0, notify=True)
+        self.ai_smooth_slider.set(60.0, notify=True)
+        self.middle_click_var.set("PEACE")
+        self.middle_click_selector.set("PEACE")
+        self._apply_tuning(scroll_mode="page", middle_click_gesture="PEACE")
+        self._set_camera_notice("Controls reset to balanced defaults.")
+
+    def _trigger_middle_click_action(self) -> None:
+        if hasattr(self, "gesture_mouse"):
+            self.gesture_mouse.trigger_middle_click()
+        self._set_camera_notice(
+            f"Middle Click triggered (also mapped to {self.middle_click_var.get()})."
+        )
+
+    def _toggle_gesture_control(self) -> None:
+        if self.gesture_mouse.active:
+            self.gesture_mouse.stop()
+            self.gesture_control_button.set(False)
+            self._configure_cached(
+                "gesture_badge",
+                self.gesture_badge,
+                text="Mouse Off  ·  AI tracking only",
+                foreground=MUTED,
+            )
+            return
+
+        if self.camera.snapshot().state != "on":
+            self.gesture_control_button.set(False)
+            self._configure_cached(
+                "gesture_badge",
+                self.gesture_badge,
+                text="Turn camera ON first",
+                foreground=CORAL,
+            )
+            return
+
+        if not self.coordinator.is_enabled(DetectorKind.HAND):
+            self._set_detector(DetectorKind.HAND, True)
+        if self.gesture_mouse.start():
+            self.gesture_control_button.set(True)
+            self._configure_cached(
+                "gesture_badge",
+                self.gesture_badge,
+                text="Mouse Active  ·  Point index finger",
+                foreground=MINT,
+            )
+        else:
+            self.gesture_control_button.set(False)
+            self._configure_cached(
+                "gesture_badge",
+                self.gesture_badge,
+                text="Desktop mouse requires Windows",
+                foreground=CORAL,
+            )
+
+    def _select_info_tab(self, tab_key: str) -> None:
+        self._active_info_tab = tab_key
+        self._info_segmented.set(tab_key)
+        for key, frame in self._tab_frames.items():
+            if key == tab_key:
+                frame.grid(row=1, column=0, sticky="nsew")
+            else:
+                frame.grid_forget()
+
+    def _active_preview_label(self):
+        if self._mini_mode and self._mini_window is not None:
+            try:
+                if self._mini_window.winfo_exists():
+                    return self._mini_window.preview_label
+            except tk.TclError:
+                pass
+        return self.preview_label
+
+    def _enter_mini_mode(self) -> None:
+        """Minimize the full window into a floating live-video PiP window."""
+        if self._closing:
+            return
+        if self._expo_fullscreen:
+            self._exit_expo_mode()
+        if self._mini_window is None or not self._mini_window.winfo_exists():
+            self._mini_window = MiniVideoWindow(
+                self.parent,
+                on_expand=self._exit_mini_mode,
+                on_quit=self._on_close,
+                on_toggle_camera=self._toggle_camera,
+                on_toggle_mouse=self._toggle_gesture_control,
+                on_toggle_mirror=self._toggle_mirror_preview,
+            )
+            if self._mini_window.quit_button not in self.gesture_mouse.protected_widgets:
+                self.gesture_mouse.protected_widgets.append(self._mini_window.quit_button)
+        self._mini_mode = True
+        self._last_rendered_frame_seq = None
+        self._last_rendered_size = None
+        self.parent.withdraw()
+        self._mini_window.deiconify()
+        self._mini_window.lift()
+        self._refresh()
+
+    def _exit_mini_mode(self) -> None:
+        """Restore the full dashboard window from the Mini PiP window."""
+        self._mini_mode = False
+        if self._mini_window is not None:
+            try:
+                if self._mini_window.winfo_exists():
+                    self._mini_window.withdraw()
+            except tk.TclError:
+                pass
+        self._last_rendered_frame_seq = None
+        self._last_rendered_size = None
+        _bring_window_to_front(self.parent)
+        self._refresh()
+
+    def _on_close(self) -> None:
+        self._mini_mode = False
+        if self._mini_window is not None:
+            try:
+                if self._mini_window.winfo_exists():
+                    self._mini_window.destroy()
+            except tk.TclError:
+                pass
+            self._mini_window = None
+        super()._on_close()
+
+    def _toggle_mirror_preview(self) -> None:
+        self.mirror_preview = not self.mirror_preview
+        self._smoothed_landmarks.clear()
+        self.mirror_switch.set(self.mirror_preview)
+        if self._mini_window is not None:
+            try:
+                if self._mini_window.winfo_exists():
+                    self._mini_window.mirror_switch.set(self.mirror_preview)
+            except tk.TclError:
+                pass
+
+    def _toggle_noise_cleaner(self) -> None:
+        self.preview_noise_cleaner_enabled = not self.preview_noise_cleaner_enabled
+        self.noise_cleaner_switch.set(self.preview_noise_cleaner_enabled)
+
+    def _toggle_expo_mode(self) -> None:
+        self._expo_fullscreen = not self._expo_fullscreen
+        try:
+            self.parent.attributes("-fullscreen", self._expo_fullscreen)
+        except tk.TclError:
+            pass
+        if self._expo_fullscreen:
+            self._select_info_tab("gestures")
+            self.expo_mode_button.configure(text="Exit Fullscreen")
+        else:
+            self._select_info_tab("tune")
+            self.expo_mode_button.configure(text="Fullscreen")
+
+    def _exit_expo_mode(self) -> None:
+        if self._expo_fullscreen:
+            self._toggle_expo_mode()
+
+    def _open_expo_guide(self) -> None:
+        win = self._expo_guide_window
+        try:
+            if win is not None and win.winfo_exists():
+                win.deiconify()
+                win.lift()
+                return
+        except Exception:
+            pass
+        win = tk.Toplevel(self.parent)
+        win.title("GestureFlow AI · Guide")
+        win.geometry("590x540")
+        win.configure(bg=BG)
+        win.transient(self.parent)
+        self._expo_guide_window = win
+
+        body = ttk.Frame(win, style="Glass.TFrame", padding=20)
+        body.pack(fill="both", expand=True, padx=14, pady=14)
+        body.columnconfigure(0, weight=1)
+
+        ttk.Label(
+            body,
+            text="Guide",
+            style="Brand.TLabel",
+        ).grid(row=0, column=0, sticky="w", pady=(0, 8))
+
+        sections = (
+            (
+                "What It Has",
+                "• Hybrid 3D Vision Engine: MediaPipe FP16 landmarks + a calibrated 26-feature 3D pose model running 100% offline on CPU.\n"
+                "• 10 Distinct Hand Controls: Every sign has its own dedicated action—zero overlapping triggers.\n"
+                "• Dual Scroll Modes: Switch between 1-Slide / Page step and damped Smooth Scroll.\n"
+                "• Mini Floating Preview & Wi-Fi Air-Grab: Keep video visible when minimized and share files across Wi-Fi laptops.",
+            ),
+            (
+                "What It Can Do",
+                "• Desktop Mouse: Pointing (aim), Pinch (drag), Thumbs Up (left click), Three Fingers (right click), Peace (middle click), Rock On (double click), Closed Fist (lock cursor).\n"
+                "• Slides & Media: Open Hand palm up/down moves 1 slide or page cleanly; Shaka toggles Play/Pause; OK Sign mutes audio.\n"
+                "• Cross-Laptop Air-Grab: Grab an open file or webpage with a fist on Laptop A, then open your fist on Laptop B to paste & open it.",
+            ),
+        )
+        for idx, (title, copy) in enumerate(sections):
+            ttk.Label(body, text=title, style="Metric.TLabel").grid(
+                row=1 + idx * 2, column=0, sticky="w", pady=(10, 4)
+            )
+            ttk.Label(
+                body, text=copy, style="Body.TLabel", wraplength=530, justify="left"
+            ).grid(row=2 + idx * 2, column=0, sticky="w")
+
+        close_btn = PillButton(
+            body,
+            text="Close",
+            command=win.destroy,
+            variant="primary",
+            width=88,
+            height=30,
+        )
+        close_btn.grid(row=10, column=0, sticky="e", pady=(16, 0))
 
     def _open_device_share(self) -> None:
         window = getattr(self, "_device_share_window", None)
@@ -291,9 +1230,12 @@ class LiquidGlassWindow(DetectionWindow):
             return False
         if self.gesture_mouse.active:
             self.gesture_mouse.stop()
-            self.gesture_control_button.configure(text="Enable Desktop Gesture Control")
-            self.gesture_control_info.configure(
-                text="Desktop cursor control paused for file handoff.", foreground=MUTED
+            self.gesture_control_button.set(False)
+            self._configure_cached(
+                "gesture_badge",
+                self.gesture_badge,
+                text="Desktop mouse paused for Wi-Fi handoff",
+                foreground=AMBER,
             )
         if not self.coordinator.is_enabled(self._hand_kind()):
             self._set_detector(self._hand_kind(), True)
@@ -310,16 +1252,9 @@ class LiquidGlassWindow(DetectionWindow):
                     candidates or (), tracks or (), source_seq=source_seq
                 )
         except Exception:
-            # A closing share window must not interrupt camera preview updates.
             return
 
-    def _toggle_noise_cleaner(self) -> None:
-        self.preview_noise_cleaner_enabled = not self.preview_noise_cleaner_enabled
-        state = "ON" if self.preview_noise_cleaner_enabled else "OFF"
-        self.noise_cleaner_button.configure(text=f"Noise Cleaner: {state}")
-
     def _select_camera_input(self, _event=None) -> None:
-        """Switch the numeric camera source while capture is stopped."""
         try:
             camera_index = int(self.camera_source_var.get().rsplit(" ", 1)[1])
             selected = self.camera.set_camera_index(camera_index)
@@ -336,7 +1271,6 @@ class LiquidGlassWindow(DetectionWindow):
             self._set_camera_notice("Turn the camera off before changing the input.")
 
     def _scan_camera_inputs(self) -> None:
-        """Find camera inputs that can actually provide frames, without freezing the UI."""
         if self._camera_scan_running:
             return
         if self.camera.snapshot().state not in ("off", "error"):
@@ -346,9 +1280,9 @@ class LiquidGlassWindow(DetectionWindow):
         self._camera_scan_running = True
         self.camera_scan_button.configure(state="disabled")
         self.camera_source_box.configure(state="disabled")
-        self.toggle_button.configure(state="disabled", text="Searching Cameras…")
+        self.toggle_button.configure(state="disabled", text="Searching…")
         self._set_camera_notice(
-            "Searching for camera feeds. A phone must expose its camera as a USB webcam."
+            "Searching for camera feeds. For a phone, connect by USB cable and select Webcam."
         )
         threading.Thread(
             target=self._camera_scan_worker,
@@ -392,13 +1326,13 @@ class LiquidGlassWindow(DetectionWindow):
                 self.camera_source_var.set(f"Camera {selected_index}")
                 if len(indices) == 1 and indices[0] == 0:
                     self._set_camera_notice(
-                        "Only Camera 0 returned video. If needed, enable USB Webcam mode on your phone, then search again."
+                        "Found Camera 0. For a phone webcam, enable USB Webcam mode and click Find again."
                     )
                 else:
                     self._set_camera_notice(
                         "Working camera inputs: "
                         + ", ".join(str(index) for index in indices)
-                        + ". Select one and turn the camera on to preview it."
+                        + ". Select one and turn the camera on."
                     )
             else:
                 self.camera_source_box.configure(
@@ -406,7 +1340,7 @@ class LiquidGlassWindow(DetectionWindow):
                 )
                 self.camera_source_var.set(f"Camera {current_index}")
                 self._set_camera_notice(
-                    "No camera returned video. " + camera_access_hint() + " Search again after changing settings."
+                    "No camera returned video. Check Windows camera privacy settings and try Find again."
                 )
 
             self._refresh()
@@ -416,173 +1350,329 @@ class LiquidGlassWindow(DetectionWindow):
 
     def _set_camera_notice(self, text: str) -> None:
         self._camera_notice_override = text
-        self.notice_value.configure(text=text)
+        self._configure_cached("notice_value", self.notice_value, text=text)
 
     def _toggle_camera(self) -> None:
         if not self._camera_scan_running:
             self._camera_notice_override = ""
+        self._smoothed_landmarks.clear()
         super()._toggle_camera()
+
+    def _update_hand_display(self, hand_result) -> None:
+        camera_on = self.camera.snapshot().state == "on"
+        worker_state = self.hand_detection.snapshot()
+
+        if hand_result is None:
+            hand_count = 0
+            primary_gesture = "UNKNOWN"
+            if camera_on and self.coordinator.is_enabled(DetectorKind.HAND):
+                can_start, can_stop = False, worker_state.state != "off"
+                badge_text, badge_fg = (
+                    ("AI Error", CORAL)
+                    if worker_state.state == "error"
+                    else ("Warming up hand model…", SKY)
+                )
+            elif camera_on:
+                can_start, can_stop = True, False
+                badge_text, badge_fg = "AI Paused", MUTED
+            else:
+                can_start, can_stop = False, False
+                badge_text, badge_fg = "Standby  ·  Turn camera on", MUTED
+        else:
+            candidates = hand_result.hand_candidates or ()
+            tracks = hand_result.hand_visible_tracks or ()
+            hand_count = len(candidates)
+            primary_gesture = "UNKNOWN"
+            for index, candidate in enumerate(candidates):
+                track = tracks[index] if index < len(tracks) else None
+                label = getattr(track, "stable_gesture", "UNKNOWN") if track else "UNKNOWN"
+                if label == "UNKNOWN":
+                    label = getattr(candidate, "gesture", "UNKNOWN")
+                if index == 0:
+                    primary_gesture = str(label)
+                    break
+
+            can_start, can_stop = False, True
+            if hand_count == 0:
+                badge_text, badge_fg = "Searching for hand…", MUTED
+            elif primary_gesture in GESTURE_ACTIONS:
+                default_action, action_color = GESTURE_ACTIONS[primary_gesture]
+                if primary_gesture == self.middle_click_var.get():
+                    default_action, action_color = "Middle click", VIOLET
+                badge_text, badge_fg = f"{primary_gesture}  ·  {default_action}", action_color
+            else:
+                badge_text, badge_fg = f"{hand_count} Hand Detected", SKY
+
+        self._configure_cached("start_hand_btn", self.start_hand_button, state="normal" if can_start else "disabled")
+        self._configure_cached("stop_hand_btn", self.stop_hand_button, state="normal" if can_stop else "disabled")
+        self._configure_cached("gesture_ctrl_btn", self.gesture_control_button, state="normal" if camera_on else "disabled")
+        self.gesture_control_button.set(self.gesture_mouse.active)
+        if not self.gesture_mouse.active:
+            self._configure_cached("gesture_badge", self.gesture_badge, text=badge_text, foreground=badge_fg)
+
+        for pose, lbl in self._gesture_row_labels.items():
+            is_active = camera_on and pose == primary_gesture
+            self._configure_cached(
+                f"g_row_{pose}",
+                lbl,
+                style="InnerActive.TLabel" if is_active else "InnerBody.TLabel",
+            )
+
+        ai_fps_text = f"{worker_state.processing_fps:.0f}" if (camera_on and worker_state.processing_fps > 0) else "—"
+        self._island_pill.update_metrics(hands=f"{hand_count} / 2", ai=ai_fps_text)
+        if self._mini_mode and self._mini_window is not None:
+            try:
+                if self._mini_window.winfo_exists():
+                    self._mini_window.sync_status(
+                        cam_on=camera_on,
+                        mouse_on=self.gesture_mouse.active,
+                        mirror_on=self.mirror_preview,
+                        gesture_text=badge_text,
+                    )
+            except tk.TclError:
+                pass
 
     def _set_status_display(
         self, state: str, message: str, width: int, height: int, fps: float
     ) -> None:
-        super()._set_status_display(state, message, width, height, fps)
+        self._configure_cached(
+            "camera_source_box",
+            self.camera_source_box,
+            state="readonly" if state in ("off", "error") else "disabled",
+        )
+        state_short = {"off": "OFF", "starting": "BOOT", "on": "LIVE", "stopping": "STOP", "error": "ERR"}.get(state, state.upper())
+        res_str = f"{width}×{height}" if (state == "on" and width > 0 and height > 0) else "—"
+        shown_fps = self._display_fps if (state == "on" and self._display_fps > 0) else fps
+        fps_str = f"{shown_fps:.0f}" if (state == "on" and shown_fps > 0) else "—"
+        self._island_pill.update_metrics(
+            state=state_short,
+            res=res_str,
+            fps=fps_str,
+            live=(state == "on"),
+        )
+
+        if state == "error" and message:
+            notice = message
+        elif state == "on":
+            notice = "Live  ·  Mouse off (toggle Mouse in sidebar to control desktop)" if not self.gesture_mouse.active else "Desktop mouse active"
+        elif message and state != "off":
+            notice = message
+        else:
+            notice = "Ready  ·  Turn camera on to begin"
         if self._camera_scan_running:
-            self.camera_source_box.configure(state="disabled")
-            self.toggle_button.configure(state="disabled", text="Searching Cameras…")
-            self.notice_value.configure(text=self._camera_notice_override)
-        elif state == "off" and self._camera_notice_override:
-            self.notice_value.configure(text=self._camera_notice_override)
+            self._configure_cached("camera_source_box", self.camera_source_box, state="disabled")
+            self._configure_cached("toggle_button", self.toggle_button, state="disabled", text="Searching…")
+            self._configure_cached("notice_value", self.notice_value, text=self._camera_notice_override)
+        else:
+            if state == "starting":
+                self._configure_cached("toggle_button", self.toggle_button, state="disabled", text="Opening Camera…")
+            elif state == "stopping":
+                self._configure_cached("toggle_button", self.toggle_button, state="disabled", text="Turning Camera OFF")
+            elif state == "on":
+                self._configure_cached("toggle_button", self.toggle_button, state="normal", text="Turn Camera OFF")
+            else:
+                self._configure_cached("toggle_button", self.toggle_button, state="normal", text="Turn Camera ON")
+            final_notice = self._camera_notice_override if (state == "off" and self._camera_notice_override) else notice
+            self._configure_cached("notice_value", self.notice_value, text=final_notice)
+
+        now = time.monotonic()
+        if now - self._last_specs_refresh >= 0.4:
+            self._last_specs_refresh = now
+            self._refresh_live_data_tab(state, width, height, fps)
+
+    def _refresh_live_data_tab(self, state: str, width: int, height: int, cam_fps: float) -> None:
+        specs = getattr(self, "_specs_labels", None)
+        if not specs:
+            return
+        if state == "on" and self._session_started_at > 0:
+            uptime = int(max(0, time.monotonic() - self._session_started_at))
+            mins, secs = divmod(uptime, 60)
+            session_text = f"Active {mins:02d}:{secs:02d} · {self._frames_rendered} frames rendered"
+        else:
+            session_text = f"Standby · {self._frames_rendered} total frames"
+
+        worker_fps = self.hand_detection.snapshot().processing_fps
+        rates_text = (
+            f"Cam {cam_fps:.0f} FPS · View {self._display_fps:.0f} FPS · AI {worker_fps:.0f} FPS"
+            if state == "on"
+            else "Capture — · Preview — · AI —"
+        )
+        res_text = f"{width}×{height}" if (state == "on" and width > 0) else "1280×720"
+        noise_str = "ON" if self.preview_noise_cleaner_enabled else "OFF"
+        mirror_str = "ON" if self.mirror_preview else "OFF"
+        input_text = f"{res_text} · Mirror {mirror_str} · Denoise {noise_str}"
+
+        self._configure_cached("spec_session", specs["session"], text=session_text)
+        self._configure_cached("spec_rates", specs["rates"], text=rates_text)
+        self._configure_cached("spec_input", specs["input"], text=input_text)
 
     @staticmethod
     def _hand_kind():
-        from gestureflow_ai.coordinator import DetectorKind
         return DetectorKind.HAND
-
-    def _build_detector_card(
-        self,
-        parent,
-        row: int,
-        title: str,
-        detail: str,
-        info_name: str,
-        start_name: str,
-        stop_name: str,
-        start_command,
-        stop_command,
-    ) -> None:
-        card = GlassCard(parent, padding=14)
-        card.body.columnconfigure(0, weight=1)
-        ttk.Label(card.body, text=title, style="CardTitle.TLabel").grid(
-            row=0, column=0, sticky="w"
-        )
-        ttk.Label(card.body, text=detail, style="Muted.TLabel").grid(
-            row=1, column=0, sticky="w", pady=(3, 8)
-        )
-        info = ttk.Label(
-            card.body,
-            text="Turn the camera on to begin.",
-            style="Body.TLabel",
-            wraplength=250,
-            justify="left",
-        )
-        info.grid(row=2, column=0, sticky="ew", pady=(0, 9))
-        setattr(self, info_name, info)
-
-        buttons = ttk.Frame(card.body, style="Glass.TFrame")
-        buttons.grid(row=3, column=0, sticky="ew")
-        buttons.columnconfigure((0, 1), weight=1)
-        start_button = ttk.Button(
-            buttons, text="Start", command=start_command,
-            style="Primary.TButton", state="disabled",
-        )
-        start_button.grid(row=0, column=0, sticky="ew", padx=(0, 5))
-        stop_button = ttk.Button(
-            buttons, text="Stop", command=stop_command,
-            style="Secondary.TButton", state="disabled",
-        )
-        stop_button.grid(row=0, column=1, sticky="ew", padx=(5, 0))
-        setattr(self, start_name, start_button)
-        setattr(self, stop_name, stop_button)
-
-        if info_name == "hand_info":
-            self.gesture_control_button = ttk.Button(
-                card.body,
-                text="Enable Desktop Gesture Control",
-                command=self._toggle_gesture_control,
-                style="Secondary.TButton",
-                state="disabled",
-            )
-            self.gesture_control_button.grid(row=4, column=0, sticky="ew", pady=(9, 0))
-            self.gesture_guide = ttk.Label(
-                card.body,
-                text="POINTING: index + thumb open; aim with index tip\nPINCH: hold/drag  ·  OPEN HAND: release + wrist-twist scroll\nTHUMBS UP: left-click  ·  CLOSED FIST: right-click",
-                style="Muted.TLabel",
-                wraplength=280,
-                justify="left",
-            )
-            self.gesture_guide.grid(row=5, column=0, sticky="ew", pady=(7, 0))
-            self.gesture_control_info = ttk.Label(
-                card.body,
-                text="Enable gesture control to use the cursor across your desktop.",
-                style="Muted.TLabel",
-                wraplength=260,
-                justify="left",
-            )
-            self.gesture_control_info.grid(row=6, column=0, sticky="ew", pady=(5, 0))
-        return card
 
     def _layout_main(self, event) -> None:
         width, height = max(1, event.width), max(1, event.height)
-        margin, gap = 12, 14
-        hand_width = max(300, min(370, round(width * 0.30)))
-        preview_width = max(1, width - margin * 2 - gap - hand_width)
-        content_height = max(1, height - margin * 2)
-        self.water_backdrop.coords(self._preview_window_id, margin, margin)
-        self.water_backdrop.itemconfigure(
-            self._preview_window_id,
-            width=preview_width,
-            height=content_height,
+        if width < 100 or height < 100:
+            return
+        margin, gap = 14, 12
+        header_h = 76
+        footer_h = 46
+        inner_w = max(1, width - margin * 2)
+        body_y = margin + header_h + gap
+        body_h = max(1, height - margin * 2 - header_h - footer_h - gap * 2)
+        footer_y = body_y + body_h + gap
+
+        hand_width = max(350, min(400, round(inner_w * 0.32)))
+        preview_width = max(1, inner_w - gap - hand_width)
+        hand_x = margin + preview_width + gap
+
+        placements = (
+            (self._header_window_id, self._header_card, margin, margin, inner_w, header_h),
+            (self._preview_window_id, self._preview_card, margin, body_y, preview_width, body_h),
+            (self._hand_window_id, self._hand_card, hand_x, body_y, hand_width, body_h),
+            (self._footer_window_id, self._footer_card, margin, footer_y, inner_w, footer_h),
         )
-        self.water_backdrop.coords(
-            self._hand_window_id,
-            margin + preview_width + gap,
-            margin,
-        )
-        self.water_backdrop.itemconfigure(
-            self._hand_window_id,
-            width=hand_width,
-            height=content_height,
-        )
+        for win_id, card, x, y, w, h in placements:
+            card.set_backdrop_origin(x, y)
+            self.water_backdrop.coords(win_id, x, y)
+            self.water_backdrop.itemconfigure(win_id, width=w, height=h)
+            card.refresh_glass(w, h)
 
     def _show_placeholder(self) -> None:
+        target = self._active_preview_label()
         width, height = self._preview_size()
         if self._placeholder is None or self._placeholder_size != (width, height):
-            top = np.asarray((12, 24, 38), dtype=np.float32)
-            bottom = np.asarray((18, 39, 56), dtype=np.float32)
+            base = Image.new("RGB", (width, height), VIDEO_BG)
+            top = np.asarray((10, 22, 42), dtype=np.float32)
+            bottom = np.asarray((16, 40, 68), dtype=np.float32)
             ramp = np.linspace(0.0, 1.0, height, dtype=np.float32)[:, None, None]
-            pixels = np.repeat(top[None, None, :] * (1 - ramp) + bottom[None, None, :] * ramp,
-                               width, axis=1).astype(np.uint8)
-            image = Image.fromarray(pixels, mode="RGB")
-            draw = ImageDraw.Draw(image)
-            cx, cy = width // 2, height // 2
-            draw.rounded_rectangle(
-                (cx - 36, cy - 26, cx + 36, cy + 26),
-                radius=13, outline="#5c8397", width=2,
+            pixels = np.repeat(
+                top[None, None, :] * (1 - ramp) + bottom[None, None, :] * ramp,
+                width,
+                axis=1,
+            ).astype(np.uint8)
+            inner = Image.fromarray(pixels, mode="RGB")
+            draw_inner = ImageDraw.Draw(inner)
+            cx, cy = width // 2, height // 2 - (10 if width < 450 else 22)
+            scale = 0.68 if width < 450 else 1.0
+            rw, rh = round(42 * scale), round(28 * scale)
+            lr = round(12 * scale)
+            draw_inner.rounded_rectangle(
+                (cx - rw, cy - rh, cx + rw, cy + rh),
+                radius=round(16 * scale),
+                outline="#38bdf8",
+                width=2,
             )
-            draw.ellipse((cx - 11, cy - 11, cx + 11, cy + 11), outline=ACCENT, width=2)
-            draw.text((cx, cy + 48), "CAMERA OFF", fill=TEXT, font=_font(15), anchor="mm")
-            draw.text((cx, cy + 72), "Turn on the camera to view live detection",
-                      fill="#9aadc0", font=_font(10), anchor="mm")
-            self._placeholder = ImageTk.PhotoImage(image)
+            draw_inner.ellipse((cx - lr, cy - lr, cx + lr, cy + lr), outline="#34d399", width=2)
+            draw_inner.text(
+                (cx, cy + round(52 * scale)),
+                "CAMERA OFF",
+                fill=TEXT,
+                font=_font(12 if width < 450 else 15),
+                anchor="mm",
+            )
+            if width >= 450:
+                draw_inner.text(
+                    (cx, cy + 78),
+                    "Click Turn Camera ON above to begin",
+                    fill=MUTED,
+                    font=_font(10),
+                    anchor="mm",
+                )
+            mask = Image.new("L", (width, height), 0)
+            ImageDraw.Draw(mask).rounded_rectangle(
+                (0, 0, max(1, width - 1), max(1, height - 1)),
+                radius=self._frame_corner_radius,
+                fill=255,
+            )
+            base.paste(inner, (0, 0), mask)
+            self._placeholder = ImageTk.PhotoImage(base)
             self._placeholder_size = (width, height)
-        if self._photo is not self._placeholder:
-            self.preview_label.configure(image=self._placeholder)
+        if self._photo is not self._placeholder or self._photo_target is not target:
+            target.configure(image=self._placeholder)
+            self._photo_target = target
         self._photo = self._placeholder
         self._photo_size = (width, height)
 
+    def _draw_hud_pill(
+        self, annotated: np.ndarray, text: str, border_bgr: tuple[int, int, int]
+    ) -> None:
+        """Draw a translucent colorful HUD pill at bottom-center of the video."""
+        height, width = annotated.shape[:2]
+        if width < 260 or height < 180 or not text:
+            return
+        font_scale = 0.56 if width >= 640 else 0.46
+        (tw, th), baseline = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, font_scale, 1)
+        pad_x, pad_y = 18, 9
+        box_w = min(width - 24, tw + pad_x * 2)
+        box_h = th + baseline + pad_y * 2
+        x1 = max(12, (width - box_w) // 2)
+        y2 = height - 14
+        y1 = max(12, y2 - box_h)
+        x2 = min(width - 12, x1 + box_w)
+
+        roi = annotated[y1:y2, x1:x2]
+        overlay = roi.copy()
+        overlay[:] = (32, 18, 10)
+        cv2.addWeighted(overlay, 0.72, roi, 0.28, 0.0, dst=roi)
+        cv2.rectangle(annotated, (x1, y1), (x2, y2), border_bgr, 1, cv2.LINE_AA)
+        tx = x1 + max(8, (box_w - tw) // 2)
+        ty = y1 + pad_y + th
+        cv2.putText(
+            annotated,
+            text,
+            (tx, ty),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            font_scale,
+            (255, 248, 240),
+            1,
+            cv2.LINE_AA,
+        )
+
     def _draw_hand_overlays(self, frame, candidates, tracks, *, copy_frame: bool = True):
-        """Draw each tracked hand independently on the shared preview frame."""
+        """Draw clean, minimal 21-point hand skeletons, pinch halos, and one HUD pill."""
         annotated = frame.copy() if copy_frame else frame
         height, width = annotated.shape[:2]
+        now = time.monotonic()
+
+        if self._last_overlay_mirror != self.mirror_preview:
+            self._smoothed_landmarks.clear()
+            self._last_overlay_mirror = self.mirror_preview
+
+        # BGR palette: Sky Cyan, Emerald Mint
         palette = (
-            (94, 217, 242),
-            (112, 226, 179),
-            (239, 183, 111),
-            (195, 151, 255),
+            (248, 189, 56),
+            (153, 211, 52),
         )
+        seen_keys: set[int] = set()
+        hud_summary = ""
+        hud_color = palette[0]
+
         for index, candidate in enumerate(candidates or ()):
             track = tracks[index] if tracks and index < len(tracks) else None
             points = getattr(candidate, "image_points", None)
             if points is None or len(points) != 21:
                 continue
+
+            pts_arr = np.asarray(points[:, :2], dtype=np.float32).copy()
+            if not self.mirror_preview:
+                pts_arr[:, 0] = 1.0 - pts_arr[:, 0]
+
+            track_key = int(getattr(track, "track_id", -(index + 1))) if track else -(index + 1)
+            seen_keys.add(track_key)
+            prev_entry = self._smoothed_landmarks.get(track_key)
+            if prev_entry is not None and (now - prev_entry[1]) <= 0.35:
+                delta = float(np.mean(np.linalg.norm(pts_arr - prev_entry[0], axis=1)))
+                alpha = float(np.clip(0.40 + delta * 12.0, 0.40, 0.90))
+                pts_arr = alpha * pts_arr + (1.0 - alpha) * prev_entry[0]
+            self._smoothed_landmarks[track_key] = (pts_arr, now)
+
             xy: list[tuple[int, int]] = []
             visible: list[bool] = []
-            for point in points:
-                x_norm, y_norm = float(point[0]), float(point[1])
-                in_frame = 0.0 <= x_norm <= 1.0 and 0.0 <= y_norm <= 1.0
-                x = max(0, min(width - 1, int(round((1.0 - x_norm) * (width - 1)))))
-                y = max(0, min(height - 1, int(round(y_norm * (height - 1)))))
+            for px, py in pts_arr:
+                in_frame = 0.0 <= px <= 1.0 and 0.0 <= py <= 1.0
+                x = max(0, min(width - 1, int(round(float(px) * (width - 1)))))
+                y = max(0, min(height - 1, int(round(float(py) * (height - 1)))))
                 xy.append((x, y))
                 visible.append(in_frame)
 
@@ -590,76 +1680,87 @@ class LiquidGlassWindow(DetectionWindow):
             for first, second in HAND_CONNECTIONS:
                 if visible[first] and visible[second]:
                     cv2.line(annotated, xy[first], xy[second], color, 2, cv2.LINE_AA)
-            for point, is_visible in zip(xy, visible):
+            for lm_idx, (point, is_visible) in enumerate(zip(xy, visible)):
                 if is_visible:
-                    cv2.circle(annotated, point, 4, (245, 251, 255), -1, cv2.LINE_AA)
-                    cv2.circle(annotated, point, 6, color, 1, cv2.LINE_AA)
-
-            bbox = getattr(candidate, "bbox", None)
-            if bbox is not None and len(bbox) == 4:
-                x1, y1, x2, y2 = map(int, bbox)
-                left = max(0, min(width - 1, width - x2))
-                right = max(0, min(width - 1, width - x1))
-                top = max(0, min(height - 1, y1))
-                bottom = max(0, min(height - 1, y2))
-                cv2.rectangle(annotated, (left, top), (right, bottom), color, 1)
-            else:
-                left, top = xy[0]
+                    if lm_idx in (4, 8):
+                        cv2.circle(annotated, point, 5, (255, 255, 255), -1, cv2.LINE_AA)
+                        cv2.circle(annotated, point, 8, color, 2, cv2.LINE_AA)
+                    else:
+                        cv2.circle(annotated, point, 3, (245, 251, 255), -1, cv2.LINE_AA)
 
             gesture = getattr(track, "stable_gesture", "UNKNOWN") if track else "UNKNOWN"
             if gesture == "UNKNOWN":
                 gesture = getattr(candidate, "gesture", "UNKNOWN")
-            person_id = getattr(track, "person_id", None) if track else None
-            side = getattr(track, "associated_side", None) if track else None
-            if person_id is not None and side:
-                label = f"PERSON {person_id}  {side} HAND  ·  {gesture}"
-            elif side:
-                label = f"{side} HAND  ·  {gesture}"
-            else:
-                track_id = getattr(track, "track_id", index + 1) if track else index + 1
-                label = f"HAND {track_id}  ·  {gesture}"
+            if index == 0:
+                action = (
+                    "Middle click"
+                    if gesture == self.middle_click_var.get()
+                    else GESTURE_ACTIONS.get(gesture, ("Tracking", SKY))[0]
+                )
+                hud_summary = f"{gesture}  ·  {action}" if gesture != "UNKNOWN" else "Hand detected"
+                hud_color = (153, 211, 52) if gesture != "UNKNOWN" else palette[0]
+            if gesture in ("PINCH", "OK SIGN") and visible[4] and visible[8]:
+                cv2.line(annotated, xy[4], xy[8], (153, 211, 52), 2, cv2.LINE_AA)
+                mid = ((xy[4][0] + xy[8][0]) // 2, (xy[4][1] + xy[8][1]) // 2)
+                cv2.circle(annotated, mid, 9, (153, 211, 52), 2, cv2.LINE_AA)
 
-            (text_width, text_height), baseline = cv2.getTextSize(
-                label, cv2.FONT_HERSHEY_SIMPLEX, 0.48, 1
-            )
-            label_x = max(4, min(width - text_width - 12, left))
-            label_y = max(text_height + 10, top - 8)
-            cv2.rectangle(
-                annotated,
-                (label_x, label_y - text_height - 8),
-                (label_x + text_width + 12, label_y + baseline + 2),
-                (16, 31, 47),
-                -1,
-            )
-            cv2.rectangle(
-                annotated,
-                (label_x, label_y - text_height - 8),
-                (label_x + text_width + 12, label_y + baseline + 2),
-                color,
-                1,
-            )
-            cv2.putText(
-                annotated, label, (label_x + 6, label_y),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.48, (241, 248, 255), 1, cv2.LINE_AA,
-            )
+        if hud_summary and width >= 300:
+            self._draw_hud_pill(annotated, hud_summary, hud_color)
+
+        self._smoothed_landmarks = {
+            k: v
+            for k, v in self._smoothed_landmarks.items()
+            if k in seen_keys or (now - v[1]) <= 0.4
+        }
         return annotated
+
+
+def _fit_window_to_screen(root: tk.Tk) -> None:
+    """Size and center the window cleanly inside the current display bounds."""
+    screen_w = max(800, root.winfo_screenwidth())
+    screen_h = max(600, root.winfo_screenheight())
+    win_w = min(1360, max(960, screen_w - 46))
+    win_h = min(840, max(660, screen_h - 68))
+    min_w = min(win_w, 1120)
+    min_h = min(win_h, 690)
+    pos_x = max(0, (screen_w - win_w) // 2)
+    pos_y = max(0, (screen_h - win_h - 32) // 2)
+    root.geometry(f"{win_w}x{win_h}+{pos_x}+{pos_y}")
+    root.minsize(min_w, min_h)
+
+
+def _bring_window_to_front(root: tk.Tk) -> None:
+    """Raise the newly opened Tk window above PowerShell / IDE windows on Windows."""
+    try:
+        root.update_idletasks()
+        root.deiconify()
+        root.lift()
+        root.attributes("-topmost", True)
+        root.update()
+        root.attributes("-topmost", False)
+        root.focus_force()
+    except tk.TclError:
+        pass
 
 
 def main() -> None:
     if sys.platform == "win32":
         try:
-            ctypes.shcore.SetProcessDpiAwareness(1)
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)
         except Exception:
             try:
                 ctypes.windll.user32.SetProcessDPIAware()
             except Exception:
                 pass
     root = tk.Tk()
-    root.title("GestureFlow AI · Hand Control")
-    root.geometry("1440x900")
-    root.minsize(1120, 720)
+    root.title("GestureFlow AI · Aurora Liquid Glass")
+    _fit_window_to_screen(root)
     configure_glass_style(root)
     window = LiquidGlassWindow(root)
     window.pack(fill="both", expand=True)
-    root.protocol("WM_DELETE_WINDOW", window._on_close)
+    # Closing the main window transitions cleanly to the floating Mini video PiP
+    # window so video & gestures stay visible; use Exit or Mini ✕ to quit fully.
+    root.protocol("WM_DELETE_WINDOW", window._enter_mini_mode)
+    root.after(40, lambda: _bring_window_to_front(root))
+    print("GestureFlow AI window is open. Close window for Mini View, or click Exit to quit.", flush=True)
     root.mainloop()

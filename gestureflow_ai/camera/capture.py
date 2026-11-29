@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import threading
-import sys
 import time
 from dataclasses import dataclass
 
@@ -15,50 +14,6 @@ CAMERA_INDEX = 0
 REQUESTED_WIDTH = 1280
 REQUESTED_HEIGHT = 720
 REQUESTED_FPS = 30
-
-
-def _camera_backends() -> tuple[int | None, ...]:
-    """Prefer the native camera API for the current operating system."""
-    if sys.platform == "win32":
-        return cv2.CAP_DSHOW, None
-    if sys.platform == "darwin":
-        avfoundation = getattr(cv2, "CAP_AVFOUNDATION", None)
-        return (avfoundation, None) if avfoundation is not None else (None,)
-    return (None,)
-
-
-def _open_capture(camera_index: int):
-    """Open a camera, trying the platform backend before OpenCV's default."""
-    for backend in _camera_backends():
-        camera = None
-        try:
-            camera = (
-                cv2.VideoCapture(camera_index)
-                if backend is None
-                else cv2.VideoCapture(camera_index, backend)
-            )
-            if camera.isOpened():
-                return camera
-        except (cv2.error, OSError):
-            pass
-        if camera is not None:
-            camera.release()
-    return None
-
-
-def camera_access_hint() -> str:
-    """Return concise, platform-specific camera setup guidance."""
-    if sys.platform == "darwin":
-        return (
-            "Allow camera access in System Settings > Privacy & Security > Camera. "
-            "For a phone, enable its USB Webcam mode."
-        )
-    if sys.platform == "win32":
-        return (
-            "Check Windows camera privacy settings. For a phone, select Webcam "
-            "in its USB options."
-        )
-    return "Check camera permissions and make sure the camera is not in use by another app."
 
 
 @dataclass(frozen=True)
@@ -108,26 +63,36 @@ class CameraCapture:
 
         available: list[int] = []
         for camera_index in range(max_index):
-            camera = _open_capture(camera_index)
-            if camera is None:
-                continue
-            try:
-                # Keep the discovery pass lightweight; normal capture uses
-                # the requested preview resolution when the user starts it.
-                camera.set(cv2.CAP_PROP_FRAME_WIDTH, 320)
-                camera.set(cv2.CAP_PROP_FRAME_HEIGHT, 240)
-                camera.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-                for attempt in range(3):
-                    ok, frame = camera.read()
-                    if ok and frame is not None and frame.size:
-                        available.append(camera_index)
+            for backend in (cv2.CAP_DSHOW, None):
+                camera = None
+                try:
+                    camera = (
+                        cv2.VideoCapture(camera_index)
+                        if backend is None
+                        else cv2.VideoCapture(camera_index, backend)
+                    )
+                    if not camera.isOpened():
+                        continue
+
+                    # Keep the discovery pass lightweight; normal capture uses
+                    # the requested preview resolution when the user starts it.
+                    camera.set(cv2.CAP_PROP_FRAME_WIDTH, 320)
+                    camera.set(cv2.CAP_PROP_FRAME_HEIGHT, 240)
+                    camera.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+                    for attempt in range(3):
+                        ok, frame = camera.read()
+                        if ok and frame is not None and frame.size:
+                            available.append(camera_index)
+                            break
+                        if attempt < 2:
+                            time.sleep(0.05)
+                    if available and available[-1] == camera_index:
                         break
-                    if attempt < 2:
-                        time.sleep(0.05)
-            except (cv2.error, OSError):
-                pass
-            finally:
-                camera.release()
+                except (cv2.error, OSError):
+                    continue
+                finally:
+                    if camera is not None:
+                        camera.release()
 
         return tuple(available)
 
@@ -308,8 +273,8 @@ class CameraCapture:
             else:
                 self._state = "error"
                 self._message = (
-                    f"Camera {camera_index} could not be opened. {camera_access_hint()} "
-                    "Use Find again after changing permissions or camera settings."
+                    f"Camera {camera_index} could not be opened. Check Windows camera access; "
+                    "for a phone, select Webcam in its USB options and use Find again."
                 )
 
     def _publish(self, frame) -> None:
@@ -333,10 +298,20 @@ class CameraCapture:
             )
 
     def _open_camera(self, camera_index: int):
-        camera = _open_capture(camera_index)
-        if camera is None:
+        camera = cv2.VideoCapture(camera_index, cv2.CAP_DSHOW)
+        if not camera.isOpened():
+            camera.release()
+            camera = cv2.VideoCapture(camera_index)
+        if not camera.isOpened():
+            camera.release()
             return None
 
+        # Prefer MJPG on Windows DirectShow so 720p USB/laptop webcams deliver
+        # smooth ~30 FPS instead of falling back to slow uncompressed YUY2.
+        try:
+            camera.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+        except (cv2.error, AttributeError):
+            pass
         camera.set(cv2.CAP_PROP_FRAME_WIDTH, REQUESTED_WIDTH)
         camera.set(cv2.CAP_PROP_FRAME_HEIGHT, REQUESTED_HEIGHT)
         camera.set(cv2.CAP_PROP_FPS, REQUESTED_FPS)

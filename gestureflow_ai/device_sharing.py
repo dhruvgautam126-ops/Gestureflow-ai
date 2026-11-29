@@ -1,32 +1,65 @@
 """Opt-in, same-network file handoff for GestureFlow AI.
 
 The receiving device must start its receiver and approve every incoming file.
-This first prototype uses HTTP on a trusted local network, so it is intended
-for small, non-sensitive files and should not be exposed to the public internet.
+This prototype uses HTTP on a trusted local network, so it is intended for
+small, non-sensitive files and should not be exposed to the public internet.
 """
 
 from __future__ import annotations
 
 import hmac
+import http.client
 import http.server
+import ipaddress
 import json
 import os
 import queue
+import re
 import secrets
 import socket
 import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
+
+from gestureflow_ai.paths import get_app_root
 
 
 MAX_FILE_BYTES = 100 * 1024 * 1024
 SHARE_PORT = 8765
-APP_ROOT = Path(__file__).resolve().parent.parent
+DISCOVERY_PORT = 8766
+DISCOVERY_MAGIC = b"GESTUREFLOW_DISCOVER_V1"
+APPROVAL_TIMEOUT_SECONDS = 120
+APP_ROOT = get_app_root()
 DEFAULT_RECEIVED_DIR = Path.home() / "Documents" / "GestureFlow AI" / "Received"
 # Kept as an import-compatible default; each receiver uses its own destination.
 RECEIVED_DIR = DEFAULT_RECEIVED_DIR
+
+_WINDOWS_INVALID_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+_WINDOWS_RESERVED_NAMES = {
+    "CON", "PRN", "AUX", "NUL",
+    *(f"COM{i}" for i in range(1, 10)),
+    *(f"LPT{i}" for i in range(1, 10)),
+}
+
+
+def _enable_keepalive(sock) -> None:
+    if sock is None:
+        return
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+    except OSError:
+        pass
+
+
+class _ReusableHTTPServer(http.server.ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+    def finish_request(self, request, client_address) -> None:
+        _enable_keepalive(request)
+        super().finish_request(request, client_address)
 
 
 @dataclass
@@ -36,60 +69,190 @@ class IncomingShare:
     size: int
     sender: str
     staged_path: Path
+    created_at: float = field(default_factory=time.monotonic)
     decision: threading.Event = field(default_factory=threading.Event)
     accepted: bool = False
     saved_path: Path | None = None
     save_error: str = ""
+    expired_or_stopped: bool = False
+
+
+def sanitize_filename(raw_name: str) -> str:
+    """Return a safe Windows/cross-platform filename or raise ValueError."""
+    candidate = Path(raw_name.replace("\\", "/")).name
+    candidate = _WINDOWS_INVALID_CHARS.sub("_", candidate)
+    candidate = "".join(ch for ch in candidate if ch.isprintable()).strip().rstrip(". ")
+    if not candidate or candidate in {".", ".."}:
+        raise ValueError("Invalid filename")
+
+    stem = Path(candidate).stem
+    suffix = Path(candidate).suffix[:32]
+    if stem.upper() in _WINDOWS_RESERVED_NAMES:
+        stem = f"_{stem}"
+
+    max_stem_len = max(16, 180 - len(suffix))
+    if len(stem) > max_stem_len:
+        stem = stem[:max_stem_len].rstrip(". ")
+    safe_name = f"{stem}{suffix}".strip()
+    if not safe_name or safe_name in {".", ".."}:
+        raise ValueError("Invalid filename")
+    return safe_name
+
+
+def _normalize_target(host: str, port: int | str) -> tuple[str, int]:
+    """Normalize host and port inputs, stripping accidental scheme or whitespace."""
+    normalized_host = host.strip()
+    if normalized_host.startswith(("http://", "https://")):
+        normalized_host = normalized_host.split("://", 1)[1]
+    normalized_host = normalized_host.rstrip("/")
+    if not normalized_host or any(char in normalized_host for char in "/\\@ "):
+        raise ValueError("Enter the receiving device's local IP address")
+
+    # Allow user pasting "192.168.1.5:8765" into host if it has a single colon.
+    if normalized_host.count(":") == 1 and not normalized_host.startswith("["):
+        host_part, port_part = normalized_host.rsplit(":", 1)
+        if port_part.isdigit():
+            normalized_host = host_part
+            if not str(port).strip():
+                port = port_part
+
+    try:
+        port_num = int(str(port).strip())
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Invalid receiver port") from exc
+    if not 1 <= port_num <= 65535:
+        raise ValueError("Invalid receiver port")
+    return normalized_host, port_num
+
+
+def _friendly_network_error(host: str, port: int, exc: Exception) -> str:
+    if isinstance(exc, TimeoutError) or "timed out" in str(exc).lower():
+        return f"Timed out reaching {host}:{port}. Check Wi-Fi, IP address, and Windows Firewall."
+    if isinstance(exc, ConnectionRefusedError):
+        return f"Connection refused by {host}:{port}. Make sure 'Start receiving' is ON on the other device."
+    if isinstance(exc, socket.gaierror):
+        return f"Could not resolve '{host}'. Enter the exact IP shown on the receiving device."
+    return f"Network error reaching {host}:{port}: {exc}"
 
 
 class DeviceShareReceiver:
     """Small HTTP receiver with one-time pairing code and user approval."""
 
-    def __init__(self, receive_directory: str | Path | None = None):
+    def __init__(
+        self,
+        receive_directory: str | Path | None = None,
+        port: int = SHARE_PORT,
+        enable_discovery: bool = True,
+    ):
         self.code = ""
         self.address = ""
         self.port = 0
+        self._requested_port = int(port)
+        self._enable_discovery = bool(enable_discovery)
         self.receive_directory = Path(receive_directory or DEFAULT_RECEIVED_DIR).expanduser()
         self._server = None
         self._thread = None
+        self._discovery_sock = None
+        self._discovery_thread = None
+        self._discovery_stop = threading.Event()
         self._pending: queue.Queue[IncomingShare] = queue.Queue()
         self._requests: dict[str, IncomingShare] = {}
         self._lock = threading.Lock()
         self._remote_gesture: dict | None = None
+        self._grabbed_item: dict | None = None
 
     @property
     def running(self) -> bool:
         return self._server is not None
 
-    def start(self) -> tuple[str, int, str]:
+    def start(self, *, allow_port_fallback: bool = False) -> tuple[str, int, str]:
         if self.running:
             return self.address, self.port, self.code
 
         # Create the destination when receiving is enabled so the UI can point
         # to a folder that already exists on this laptop.
         self.receive_directory.mkdir(parents=True, exist_ok=True)
+        self._cleanup_stale_staged_files()
 
         receiver = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
-            server_version = "GestureFlowAIShare/0.1"
+            server_version = "GestureFlowAIShare/0.2"
 
             def log_message(self, _format, *_args):
                 return
 
-            def _reply(self, status: int, message: str):
+            def _reply(self, status: int, message: str, *, drain_body: bool = False):
                 payload = message.encode("utf-8", errors="replace")
-                self.send_response(status)
-                self.send_header("Content-Type", "text/plain; charset=utf-8")
-                self.send_header("Content-Length", str(len(payload)))
-                self.end_headers()
-                self.wfile.write(payload)
+                try:
+                    self.send_response(status)
+                    self.send_header("Content-Type", "text/plain; charset=utf-8")
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    self.wfile.write(payload)
+                    self.wfile.flush()
+                    if drain_body:
+                        try:
+                            self.connection.shutdown(socket.SHUT_WR)
+                        except OSError:
+                            pass
+                        self._drain_small_body(limit=512 * 1024)
+                except OSError:
+                    pass
+
+            def _drain_small_body(self, limit: int = 512 * 1024) -> None:
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                except ValueError:
+                    return
+                remaining = min(max(0, length), limit)
+                if remaining <= 0:
+                    return
+                try:
+                    self.connection.settimeout(0.15)
+                    while remaining > 0:
+                        chunk = self.rfile.read(min(65536, remaining))
+                        if not chunk:
+                            break
+                        remaining -= len(chunk)
+                except OSError:
+                    pass
 
             def do_GET(self):
-                if self.path != "/health":
-                    self._reply(404, "Not found")
-                    return
+                if self.path == "/health":
                     self._reply(200, "GestureFlow AI receiver ready")
+                    return
+                if self.path == "/grab":
+                    with receiver._lock:
+                        grab = dict(receiver._grabbed_item) if receiver._grabbed_item else None
+                    if grab is None:
+                        self._reply(404, "No grabbed file is currently held on this device")
+                        return
+                    supplied_code = self.headers.get("X-Share-Code", "").strip()
+                    if not hmac.compare_digest(supplied_code, grab["code"]):
+                        self._reply(401, "Pickup code was not accepted")
+                        return
+                    src_path = Path(grab["path"])
+                    if not src_path.is_file():
+                        self._reply(404, "Grabbed file is no longer available")
+                        return
+                    try:
+                        size = src_path.stat().st_size
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/octet-stream")
+                        self.send_header("Content-Length", str(size))
+                        self.send_header("X-File-Name", quote(grab["filename"], safe=""))
+                        self.send_header("Connection", "close")
+                        self.end_headers()
+                        with src_path.open("rb") as src:
+                            while chunk := src.read(1024 * 1024):
+                                self.wfile.write(chunk)
+                        self.wfile.flush()
+                    except OSError:
+                        pass
+                    return
+                self._reply(404, "Not found")
 
             def do_POST(self):
                 if self.path == "/gesture":
@@ -118,27 +281,28 @@ class DeviceShareReceiver:
                         }
                     self._reply(200, "Gesture status received")
                     return
+
                 if self.path != "/share":
                     self._reply(404, "Not found")
                     return
                 supplied_code = self.headers.get("X-Share-Code", "")
                 if not hmac.compare_digest(supplied_code, receiver.code):
-                    self._reply(401, "Pairing code was not accepted")
+                    self._reply(401, "Pairing code was not accepted", drain_body=True)
                     return
                 try:
                     size = int(self.headers.get("Content-Length", "0"))
                 except ValueError:
-                    self._reply(400, "Invalid file size")
+                    self._reply(400, "Invalid file size", drain_body=True)
                     return
                 if size <= 0 or size > MAX_FILE_BYTES:
-                    self._reply(413, "File must be between 1 byte and 100 MB")
+                    self._reply(413, "File must be between 1 byte and 100 MB", drain_body=True)
                     return
 
                 raw_name = unquote(self.headers.get("X-File-Name", "shared-file"))
-                filename = Path(raw_name.replace("\\", "/")).name
-                filename = "".join(ch for ch in filename if ch.isprintable()).strip()
-                if not filename or filename in {".", ".."}:
-                    self._reply(400, "Invalid filename")
+                try:
+                    filename = sanitize_filename(raw_name)
+                except ValueError:
+                    self._reply(400, "Invalid filename", drain_body=True)
                     return
 
                 staged = receiver.receive_directory / f".incoming-{secrets.token_hex(12)}.part"
@@ -166,28 +330,111 @@ class DeviceShareReceiver:
                 with receiver._lock:
                     receiver._requests[request.request_id] = request
                 receiver._pending.put(request)
-                if not request.decision.wait(timeout=120) or not request.accepted:
+
+                if not request.decision.wait(timeout=APPROVAL_TIMEOUT_SECONDS) or not request.accepted:
                     staged.unlink(missing_ok=True)
                     with receiver._lock:
                         receiver._requests.pop(request.request_id, None)
+                    if not request.decision.is_set():
+                        request.expired_or_stopped = True
                     if request.save_error:
                         self._reply(500, f"Could not save the received file: {request.save_error}")
+                    elif request.expired_or_stopped:
+                        self._reply(403, "Transfer timed out or receiver stopped")
                     else:
-                        self._reply(403, "Transfer declined or timed out")
+                        self._reply(403, "Transfer declined on receiving device")
                     return
+
                 with receiver._lock:
                     receiver._requests.pop(request.request_id, None)
                 saved_name = request.saved_path.name if request.saved_path else filename
                 self._reply(200, f"Saved on receiver: {saved_name}")
 
         self.code = f"{secrets.randbelow(100_000_000):08d}"
-        self._server = http.server.ThreadingHTTPServer(("0.0.0.0", SHARE_PORT), Handler)
-        self._server.daemon_threads = True
+        ports_to_try = [self._requested_port]
+        if allow_port_fallback and self._requested_port != 0:
+            ports_to_try.extend(range(self._requested_port + 1, self._requested_port + 11))
+
+        last_exc: OSError | None = None
+        for candidate_port in ports_to_try:
+            try:
+                self._server = _ReusableHTTPServer(("0.0.0.0", candidate_port), Handler)
+                break
+            except OSError as exc:
+                last_exc = exc
+        if self._server is None:
+            self.code = ""
+            assert last_exc is not None
+            raise last_exc
+
         self.port = int(self._server.server_address[1])
         self.address = _local_address()
-        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+        self._thread = threading.Thread(
+            target=self._server.serve_forever,
+            name="GestureFlowShareHTTP",
+            daemon=True,
+        )
         self._thread.start()
+        if self._enable_discovery:
+            self._start_discovery_responder()
         return self.address, self.port, self.code
+
+    def _start_discovery_responder(self) -> None:
+        self._discovery_stop.clear()
+        try:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind(("0.0.0.0", DISCOVERY_PORT))
+            sock.settimeout(0.4)
+            self._discovery_sock = sock
+        except OSError:
+            self._discovery_sock = None
+            return
+
+        hostname = socket.gethostname() or "GestureFlow Device"
+
+        def _serve_discovery() -> None:
+            while not self._discovery_stop.is_set():
+                try:
+                    data, addr = sock.recvfrom(512)
+                except TimeoutError:
+                    continue
+                except OSError:
+                    break
+                if data.strip() == DISCOVERY_MAGIC and self.running:
+                    with self._lock:
+                        grab = dict(self._grabbed_item) if self._grabbed_item else None
+                    payload = {
+                        "app": "GestureFlow AI",
+                        "name": hostname,
+                        "host": _address_for_peer(addr[0]),
+                        "port": self.port,
+                    }
+                    if grab is not None:
+                        payload["grab"] = {
+                            "filename": grab["filename"],
+                            "size": grab["size"],
+                            "title": grab.get("title", grab["filename"]),
+                        }
+                    reply = json.dumps(payload).encode("utf-8")
+                    try:
+                        sock.sendto(reply, addr)
+                    except OSError:
+                        pass
+
+        self._discovery_thread = threading.Thread(
+            target=_serve_discovery,
+            name="GestureFlowShareDiscovery",
+            daemon=True,
+        )
+        self._discovery_thread.start()
+
+    def _cleanup_stale_staged_files(self) -> None:
+        try:
+            for item in self.receive_directory.glob(".incoming-*.part"):
+                item.unlink(missing_ok=True)
+        except OSError:
+            pass
 
     def next_request(self) -> IncomingShare | None:
         try:
@@ -229,77 +476,301 @@ class DeviceShareReceiver:
             request.decision.set()
             return True
 
+    def hold_grabbed_file(
+        self,
+        path: str | Path,
+        *,
+        title: str = "",
+        pickup_code: str | None = None,
+    ) -> tuple[str, int, str, str]:
+        """Stage a grabbed file for pickup by another laptop on LAN with a code."""
+        file_path = Path(path).expanduser().resolve(strict=True)
+        if not file_path.is_file():
+            raise ValueError("Select or open a valid file to grab")
+        size = file_path.stat().st_size
+        if size <= 0 or size > MAX_FILE_BYTES:
+            raise ValueError("Grabbed file must be between 1 byte and 100 MB")
+        safe_name = sanitize_filename(file_path.name)
+
+        if not self.running:
+            self.start(allow_port_fallback=True)
+        code = (
+            pickup_code.strip()
+            if pickup_code and pickup_code.strip()
+            else f"{secrets.randbelow(1_000_000):06d}"
+        )
+        with self._lock:
+            self._grabbed_item = {
+                "path": str(file_path),
+                "filename": safe_name,
+                "size": size,
+                "title": title.strip() or safe_name,
+                "code": code,
+            }
+        return self.address, self.port, code, safe_name
+
+    def clear_grabbed_file(self) -> None:
+        with self._lock:
+            self._grabbed_item = None
+
+    def current_grabbed_info(self) -> dict | None:
+        with self._lock:
+            return dict(self._grabbed_item) if self._grabbed_item else None
+
     def stop(self) -> None:
+        self._discovery_stop.set()
+        sock, self._discovery_sock = self._discovery_sock, None
+        if sock is not None:
+            try:
+                sock.close()
+            except OSError:
+                pass
+        if self._discovery_thread is not None and self._discovery_thread.is_alive():
+            self._discovery_thread.join(timeout=1.0)
+        self._discovery_thread = None
+
+        with self._lock:
+            pending = list(self._requests.values())
+            self._remote_gesture = None
+            self._grabbed_item = None
+        for request in pending:
+            request.accepted = False
+            request.expired_or_stopped = True
+            request.decision.set()
+
+        while True:
+            try:
+                self._pending.get_nowait()
+            except queue.Empty:
+                break
+
         server, self._server = self._server, None
         self.code = ""
         self.address = ""
         self.port = 0
-        with self._lock:
-            self._remote_gesture = None
         if server is not None:
             server.shutdown()
             server.server_close()
+        self._thread = None
+        self._cleanup_stale_staged_files()
 
 
-def send_file(host: str, port: int, code: str, path: str | Path, timeout: int = 150) -> str:
+def check_receiver(host: str, port: int | str, timeout: float = 3.0) -> tuple[bool, str]:
+    """Check whether a GestureFlow AI receiver is reachable via /health."""
+    normalized_host, port_num = _normalize_target(host, port)
+    connection = http.client.HTTPConnection(normalized_host, port_num, timeout=timeout)
+    try:
+        connection.request("GET", "/health")
+        response = connection.getresponse()
+        message = response.read(512).decode("utf-8", errors="replace").strip()
+        if response.status == 200:
+            return True, message or f"Receiver ready at {normalized_host}:{port_num}"
+        return False, message or f"Receiver returned HTTP {response.status}"
+    except Exception as exc:
+        return False, _friendly_network_error(normalized_host, port_num, exc)
+    finally:
+        connection.close()
+
+
+def discover_receivers(timeout: float = 1.2) -> list[dict]:
+    """Broadcast a lightweight LAN discovery probe across active interfaces."""
+    devices: dict[tuple[str, int], dict] = {}
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        sock.settimeout(0.25)
+        targets = {"255.255.255.255", "127.0.0.1"}
+        for local_ip in _all_local_addresses():
+            if "." in local_ip and not local_ip.startswith("127."):
+                parts = local_ip.split(".")
+                if len(parts) == 4:
+                    targets.add(f"{parts[0]}.{parts[1]}.{parts[2]}.255")
+        for target in targets:
+            try:
+                sock.sendto(DISCOVERY_MAGIC, (target, DISCOVERY_PORT))
+            except OSError:
+                continue
+
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                data, addr = sock.recvfrom(2048)
+            except TimeoutError:
+                continue
+            except OSError:
+                break
+            try:
+                info = json.loads(data.decode("utf-8"))
+                if info.get("app") != "GestureFlow AI":
+                    continue
+                host = str(info.get("host") or addr[0])
+                if host == "127.0.0.1" and addr[0] != "127.0.0.1":
+                    host = addr[0]
+                port = int(info.get("port", SHARE_PORT))
+                name = str(info.get("name") or host)
+                entry: dict = {"name": name, "host": host, "port": port}
+                if isinstance(info.get("grab"), dict):
+                    entry["grab"] = info["grab"]
+                devices[(host, port)] = entry
+            except (ValueError, UnicodeError, json.JSONDecodeError):
+                continue
+    finally:
+        sock.close()
+    return sorted(devices.values(), key=lambda item: (item["name"], item["host"], item["port"]))
+
+
+def send_file(host: str, port: int | str, code: str, path: str | Path, timeout: int = 150) -> str:
     """Send one user-selected file and wait for the receiving user's decision."""
-    import http.client
-    from urllib.parse import quote
-
     file_path = Path(path).expanduser().resolve(strict=True)
     if not file_path.is_file():
         raise ValueError("Select a file to share")
     size = file_path.stat().st_size
     if size <= 0 or size > MAX_FILE_BYTES:
         raise ValueError("Choose a file between 1 byte and 100 MB")
-    normalized_host = host.strip()
-    if not normalized_host or any(char in normalized_host for char in "/\\@"):
-        raise ValueError("Enter the receiving device's local IP address")
-    if not 1 <= int(port) <= 65535:
-        raise ValueError("Invalid receiver port")
-    connection = http.client.HTTPConnection(normalized_host, int(port), timeout=timeout)
+    normalized_host, port_num = _normalize_target(host, port)
+    clean_code = code.strip()
+    if not clean_code:
+        raise ValueError("Enter the pairing code shown on the receiving device")
+
+    connection = http.client.HTTPConnection(normalized_host, port_num, timeout=timeout)
     try:
+        connection.connect()
+        _enable_keepalive(connection.sock)
         connection.putrequest("POST", "/share")
-        connection.putheader("Host", f"{normalized_host}:{int(port)}")
+        connection.putheader("Host", f"{normalized_host}:{port_num}")
         connection.putheader("Content-Length", str(size))
         connection.putheader("Content-Type", "application/octet-stream")
-        connection.putheader("X-Share-Code", code.strip())
+        connection.putheader("X-Share-Code", clean_code)
         connection.putheader("X-File-Name", quote(file_path.name, safe=""))
         connection.endheaders()
-        with file_path.open("rb") as source:
-            while chunk := source.read(1024 * 1024):
-                connection.send(chunk)
-        response = connection.getresponse()
-        message = response.read(1024).decode("utf-8", errors="replace")
+        write_error: OSError | None = None
+        try:
+            with file_path.open("rb") as source:
+                while chunk := source.read(1024 * 1024):
+                    connection.send(chunk)
+        except OSError as exc:
+            # If the server rejected headers (e.g. 401 pairing code) and closed
+            # early, read its HTTP status/message before treating this as a drop.
+            write_error = exc
+
+        try:
+            response = connection.getresponse()
+            message = response.read(1024).decode("utf-8", errors="replace")
+        except Exception as exc:
+            raise RuntimeError(
+                _friendly_network_error(normalized_host, port_num, write_error or exc)
+            ) from exc
+
         if response.status != 200:
             raise RuntimeError(message or f"Receiver returned HTTP {response.status}")
+        if write_error is not None:
+            raise RuntimeError(_friendly_network_error(normalized_host, port_num, write_error))
         return message
+    except RuntimeError:
+        raise
+    except Exception as exc:
+        raise RuntimeError(_friendly_network_error(normalized_host, port_num, exc)) from exc
     finally:
         connection.close()
 
 
-def send_gesture_state(host: str, port: int, code: str, state: str,
-                       filename: str, timeout: int = 5) -> None:
+def send_gesture_state(
+    host: str,
+    port: int | str,
+    code: str,
+    state: str,
+    filename: str,
+    timeout: float = 1.5,
+) -> None:
     """Notify a paired receiver that a selected file is being held or released."""
-    import http.client
-
     if state not in {"holding", "released", "cancelled"}:
         raise ValueError("Invalid handoff state")
-    normalized_host = host.strip()
-    if not normalized_host or any(char in normalized_host for char in "/\\@"):
-        raise ValueError("Enter the receiving device's local IP address")
+    normalized_host, port_num = _normalize_target(host, port)
+    clean_code = code.strip()
+    if not clean_code:
+        raise ValueError("Enter the pairing code shown on the receiving device")
+
     body = json.dumps({"state": state, "filename": Path(filename).name}).encode("utf-8")
-    connection = http.client.HTTPConnection(normalized_host, int(port), timeout=timeout)
+    connection = http.client.HTTPConnection(normalized_host, port_num, timeout=timeout)
     try:
         connection.request(
-            "POST", "/gesture", body=body,
-            headers={"Content-Type": "application/json", "Content-Length": str(len(body)),
-                     "X-Share-Code": code.strip()},
+            "POST",
+            "/gesture",
+            body=body,
+            headers={
+                "Content-Type": "application/json",
+                "Content-Length": str(len(body)),
+                "X-Share-Code": clean_code,
+            },
         )
         response = connection.getresponse()
         message = response.read(1024).decode("utf-8", errors="replace")
         if response.status != 200:
             raise RuntimeError(message or f"Receiver returned HTTP {response.status}")
+    except RuntimeError:
+        raise
+    except Exception as exc:
+        raise RuntimeError(_friendly_network_error(normalized_host, port_num, exc)) from exc
+    finally:
+        connection.close()
+
+
+def pull_grabbed_file(
+    host: str,
+    port: int | str,
+    code: str,
+    destination_dir: str | Path,
+    *,
+    timeout: int = 120,
+) -> Path:
+    """Pull a grabbed file from another device over LAN using its pickup code."""
+    normalized_host, port_num = _normalize_target(host, port)
+    clean_code = code.strip()
+    if not clean_code:
+        raise ValueError("Enter the pickup code shown on the grabbing laptop")
+
+    dest_root = Path(destination_dir).expanduser()
+    dest_root.mkdir(parents=True, exist_ok=True)
+    staged = dest_root / f".incoming-{secrets.token_hex(12)}.part"
+
+    connection = http.client.HTTPConnection(normalized_host, port_num, timeout=timeout)
+    try:
+        connection.connect()
+        _enable_keepalive(connection.sock)
+        connection.request("GET", "/grab", headers={"X-Share-Code": clean_code})
+        response = connection.getresponse()
+        if response.status != 200:
+            msg = response.read(1024).decode("utf-8", errors="replace").strip()
+            raise RuntimeError(msg or f"Remote device returned HTTP {response.status}")
+
+        raw_name = unquote(response.getheader("X-File-Name", "grabbed-file"))
+        safe_name = sanitize_filename(raw_name)
+        try:
+            expected_size = int(response.getheader("Content-Length", "0"))
+        except ValueError:
+            expected_size = 0
+        if expected_size > MAX_FILE_BYTES:
+            raise RuntimeError("Grabbed file exceeds 100 MB limit")
+
+        written = 0
+        with staged.open("xb") as out:
+            while chunk := response.read(1024 * 1024):
+                written += len(chunk)
+                if written > MAX_FILE_BYTES:
+                    raise RuntimeError("Grabbed file exceeds 100 MB limit")
+                out.write(chunk)
+        if written <= 0 or (expected_size > 0 and written != expected_size):
+            raise RuntimeError("Incomplete file download during Air-Grab transfer")
+
+        final_dest = _available_destination(dest_root / safe_name)
+        os.replace(staged, final_dest)
+        return final_dest
+    except RuntimeError:
+        staged.unlink(missing_ok=True)
+        raise
+    except Exception as exc:
+        staged.unlink(missing_ok=True)
+        raise RuntimeError(_friendly_network_error(normalized_host, port_num, exc)) from exc
     finally:
         connection.close()
 
@@ -314,12 +785,71 @@ def _available_destination(path: Path) -> Path:
     raise OSError("Too many files with this name already exist")
 
 
-def _local_address() -> str:
+def _address_rank(ip: str) -> tuple[int, str]:
+    """Rank LAN IPv4 addresses so real Wi-Fi/Ethernet subnets beat virtual NICs."""
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return (99, ip)
+    if addr.is_loopback or addr.is_link_local or not isinstance(addr, ipaddress.IPv4Address):
+        return (90, ip)
+    if ip.startswith("192.168.56."):  # VirtualBox Host-Only adapter
+        return (50, ip)
+    if ip.startswith("192.168."):
+        return (0, ip)
+    if ip.startswith("10."):
+        return (1, ip)
+    if addr.is_private:
+        return (2, ip)
+    return (10, ip)
+
+
+def _all_local_addresses() -> list[str]:
+    ips: set[str] = set()
     probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         probe.connect(("192.0.2.1", 80))
-        return str(probe.getsockname()[0])
+        ip = str(probe.getsockname()[0])
+        if ip and not ip.startswith("127."):
+            ips.add(ip)
     except OSError:
-        return "127.0.0.1"
+        pass
     finally:
         probe.close()
+
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = str(info[4][0])
+            try:
+                addr = ipaddress.ip_address(ip)
+            except ValueError:
+                continue
+            if not addr.is_loopback and not addr.is_link_local:
+                ips.add(ip)
+    except OSError:
+        pass
+    return sorted(ips, key=_address_rank)
+
+
+def _address_for_peer(peer_ip: str) -> str:
+    """Return the exact local NIC IP address that routes to ``peer_ip``."""
+    if not peer_ip or peer_ip.startswith("127."):
+        return _local_address()
+    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        probe.connect((peer_ip, 9))
+        ip = str(probe.getsockname()[0])
+        if ip and not ip.startswith("127."):
+            return ip
+    except OSError:
+        pass
+    finally:
+        probe.close()
+    return _local_address()
+
+
+def _local_address() -> str:
+    candidates = _all_local_addresses()
+    if candidates:
+        return candidates[0]
+    return "127.0.0.1"

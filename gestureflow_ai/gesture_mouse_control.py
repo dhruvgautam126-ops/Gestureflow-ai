@@ -5,7 +5,6 @@ from __future__ import annotations
 import ctypes
 import math
 import os
-import sys
 import time
 from ctypes import wintypes
 
@@ -13,25 +12,29 @@ import numpy as np
 
 
 class GestureMouseController:
-    """Map one tracked hand to the Windows or macOS desktop cursor and mouse.
+    """Map one tracked hand to the Windows desktop cursor, scroll, and clicks.
 
-    An index-and-thumb pointing pose moves the cursor from the index fingertip.
-    A recognized pinch grabs and drags; an open palm releases and enables
-    wrist-twist scrolling while no mouse button is held.
-    Thumbs-up left-clicks and a closed fist right-clicks. Input is active only after the user
-    enables it in the app, and the held button is released if the hand is lost.
+    POINTING aims with the index fingertip; PINCH grabs and drags; OPEN HAND
+    releases drag and smoothly scrolls (1-Slide/Page step or Continuous Smooth);
+    THUMBS UP left-clicks; THREE FINGERS right-clicks; PEACE middle-clicks;
+    ROCK ON double-clicks; SHAKA toggles play/pause; OK SIGN mutes volume;
+    CLOSED FIST safely locks/pauses the cursor without accidental clicks.
     """
 
-    PINCH_DOWN_RATIO = 0.38
-    PINCH_UP_RATIO = 0.62
+    PINCH_DOWN_RATIO = 0.40
+    PINCH_UP_RATIO = 0.58
     CONFIRM_FRAMES = 2
+    CLICK_CONFIRM_FRAMES = 2
     LOST_HAND_RELEASE_SECONDS = 0.30
     HAND_RESELECT_SECONDS = 0.8
-    TWIST_STEP_RADIANS = math.radians(18)
-    TWIST_NOISE_RADIANS = math.radians(1.5)
-    CURSOR_SMOOTHING = 0.36
+    SCROLL_STEP_NORM = 0.14
+    SCROLL_DEADZONE = 0.0045
+    PAGE_SCROLL_TRIGGER = 0.068
+    PAGE_SCROLL_COOLDOWN = 0.55
+    SMOOTH_SCROLL_INTERVAL = 0.075
+    CURSOR_SMOOTHING = 0.46
     CURSOR_GAIN = 1.65
-    HAND_DEADZONE = 0.003
+    HAND_DEADZONE = 0.0018
 
     def __init__(self, window, protected_widgets=(), on_click=None, on_button=None, on_active=None):
         self.window = window
@@ -46,41 +49,66 @@ class GestureMouseController:
         self._track_id: int | None = None
         self._last_hand_seen = 0.0
         self._cursor: tuple[float, float] | None = None
+        self._target_cursor: tuple[float, float] | None = None
+        self._last_glide_at: float = 0.0
         self._pointer_hand_position: tuple[float, float] | None = None
         self._pointer_mode: str | None = None
         self._grab_origin_wrist: tuple[float, float] | None = None
         self._grab_origin_cursor: tuple[float, float] | None = None
-        self._last_twist_angle: float | None = None
-        self._twist_accumulator = 0.0
+        self._last_scroll_y: float | None = None
+        self._scroll_accumulator = 0.0
+        self._scroll_vel_y = 0.0
+        self._last_scroll_emit_at = 0.0
+        self._last_scroll_dir = 0
         self._scroll_mode = False
         self._previous_gesture = "UNKNOWN"
+        self._pending_click_gesture = "UNKNOWN"
+        self._pending_click_hits = 0
+        self._fired_click_gesture = "UNKNOWN"
         self._last_source_seq: int | None = None
-        self._mac_input = None
-        self.start_error = ""
+        self.cursor_gain = float(self.CURSOR_GAIN)
+        self.cursor_smoothing = float(self.CURSOR_SMOOTHING)
+        self.scroll_speed = 1.0
+        self.scroll_mode = "page"  # "page" (1-slide/page step) or "smooth" (continuous)
+        self.middle_click_gesture = "PEACE"
+
+    def set_tuning(
+        self,
+        *,
+        cursor_gain: float | None = None,
+        cursor_smoothing: float | None = None,
+        scroll_speed: float | None = None,
+        scroll_mode: str | None = None,
+        middle_click_gesture: str | None = None,
+    ) -> None:
+        if cursor_gain is not None:
+            self.cursor_gain = float(max(0.5, min(4.0, cursor_gain)))
+        if cursor_smoothing is not None:
+            self.cursor_smoothing = float(max(0.10, min(1.0, cursor_smoothing)))
+        if scroll_speed is not None:
+            self.scroll_speed = float(max(0.3, min(3.5, scroll_speed)))
+        if scroll_mode is not None:
+            mode = str(scroll_mode).strip().lower()
+            if mode in ("page", "smooth"):
+                self.scroll_mode = mode
+                self._scroll_accumulator = 0.0
+                self._scroll_vel_y = 0.0
+                self._last_scroll_emit_at = 0.0
+                self._last_scroll_dir = 0
+        if middle_click_gesture is not None:
+            self.middle_click_gesture = str(middle_click_gesture).upper().replace("_", " ")
+
+    def trigger_middle_click(self) -> None:
+        """Issue a Windows middle mouse click at the current cursor position."""
+        if os.name != "nt":
+            return
+        self._click_button("middle")
+        point = self._read_cursor_position()
+        if point is not None:
+            self._notify_click((round(point[0]), round(point[1])))
 
     def start(self) -> bool:
-        self.start_error = ""
-        if os.name == "nt":
-            self._mac_input = None
-        elif sys.platform == "darwin":
-            try:
-                from gestureflow_ai.mac_desktop_input import MacDesktopInput
-
-                self._mac_input = MacDesktopInput()
-                if not self._mac_input.accessibility_allowed():
-                    self.start_error = (
-                        "Allow GestureFlow AI (or the Terminal running it) in "
-                        "System Settings > Privacy & Security > Accessibility, "
-                        "then restart the app."
-                    )
-                    self._mac_input = None
-                    return False
-            except Exception as exc:
-                self.start_error = f"macOS desktop input could not start: {exc}"
-                self._mac_input = None
-                return False
-        else:
-            self.start_error = "Desktop gesture control is supported on Windows and macOS."
+        if os.name != "nt":
             return False
         self.active = True
         self._reset_tracking(release=True)
@@ -111,7 +139,8 @@ class GestureMouseController:
 
         if source_seq is not None:
             if source_seq == self._last_source_seq:
-                return "Hand is steady; waiting for the next camera frame."
+                self._glide_cursor(now)
+                return self._status_text(self._previous_gesture)
             self._last_source_seq = source_seq
 
         candidate, track = hand
@@ -126,7 +155,7 @@ class GestureMouseController:
         stable_gesture = stable_gesture.upper().replace("_", " ")
         candidate_gesture = str(getattr(candidate, "gesture", "UNKNOWN") or "UNKNOWN")
         candidate_gesture = candidate_gesture.upper().replace("_", " ")
-        # These precise poses override a stale smoothed fist label.
+        # Precise pointer/pinch poses bypass temporal history for snappy aiming.
         gesture = (
             candidate_gesture
             if candidate_gesture in {"POINTING", "PINCH"}
@@ -164,20 +193,32 @@ class GestureMouseController:
         open_palm = stable_gesture == "OPEN HAND"
         grab_signal = gesture == "PINCH" and pinch_active
         release_signal = open_palm or pinch_ratio >= self.PINCH_UP_RATIO
-        gesture_holds_cursor = gesture in {"CLOSED FIST", "THUMBS UP", "PINCH"}
+        gesture_holds_cursor = gesture in {
+            "CLOSED FIST",
+            "THUMBS UP",
+            "PEACE",
+            "THREE FINGERS",
+            "ROCK ON",
+            "SHAKA",
+            "OK SIGN",
+            "PINCH",
+            "OPEN HAND",
+        }
 
         if self._cursor is None:
             self._cursor = self._read_cursor_position()
+            self._target_cursor = self._cursor
         if self._cursor is None:
             return "Could not read the current cursor position."
+        if self._target_cursor is None:
+            self._target_cursor = self._cursor
         first_hand_frame = self._pointer_hand_position is None
         pointer_mode_changed = self._pointer_mode != pointer_mode
         if first_hand_frame or pointer_mode_changed:
-            # Anchor the hand at the current OS cursor when first seen. This
-            # preserves the cursor position when switching between palm and
-            # fingertip aiming instead of causing a jump.
+            # Anchor at the current cursor when switching poses so pointer never jumps.
             self._pointer_hand_position = (anchor_x, anchor_y)
             self._pointer_mode = pointer_mode
+            self._target_cursor = self._cursor
         else:
             hand_dx = anchor_x - self._pointer_hand_position[0]
             hand_dy = anchor_y - self._pointer_hand_position[1]
@@ -188,8 +229,8 @@ class GestureMouseController:
             ):
                 _, _, screen_width, screen_height = self._virtual_screen()
                 self._move_cursor(
-                    round(self._cursor[0] + hand_dx * screen_width * self.CURSOR_GAIN),
-                    round(self._cursor[1] + hand_dy * screen_height * self.CURSOR_GAIN),
+                    self._target_cursor[0] + hand_dx * screen_width * self.cursor_gain,
+                    self._target_cursor[1] + hand_dy * screen_height * self.cursor_gain,
                 )
         screen_point = (round(self._cursor[0]), round(self._cursor[1]))
 
@@ -227,55 +268,81 @@ class GestureMouseController:
                     round(self._grab_origin_cursor[1] + dy * height),
                 )
 
-        # Scroll only with an open palm and no held mouse button. Keeping this
-        # separate from pinch-drag prevents the OS from selecting items while
-        # the wheel is moving.
+        # Scroll only with an open palm and no held mouse button.
         if self._pressed:
             self._reset_scroll_state()
         elif open_palm and pinch_ratio >= self.PINCH_UP_RATIO:
             if not self._scroll_mode:
-                self._last_twist_angle = self._palm_angle(points)
-                self._twist_accumulator = 0.0
+                self._last_scroll_y = self._palm_anchor(points)[1]
+                self._scroll_accumulator = 0.0
+                self._scroll_vel_y = 0.0
+                self._last_scroll_emit_at = 0.0
+                self._last_scroll_dir = 0
                 self._scroll_mode = True
             else:
-                self._apply_twist_scroll(points)
+                self._apply_vertical_scroll(points, now)
         else:
             self._reset_scroll_state()
 
         if first_hand_frame:
-            # Do not click merely because a click pose was already held on activation.
             self._previous_gesture = click_gesture
-        elif (
-            click_gesture == "THUMBS UP"
-            and self._previous_gesture != "THUMBS UP"
-            and not self._pressed
-            and gesture != "PINCH"
-        ):
-            if not self._is_protected_target(*screen_point):
-                self._click(left=True)
-                self._notify_click(screen_point)
-        elif (
-            click_gesture == "CLOSED FIST"
-            and self._previous_gesture != "CLOSED FIST"
-            and not self._pressed
-            and gesture != "PINCH"
-        ):
-            if not self._is_protected_target(*screen_point):
-                self._click(left=False)
-                self._notify_click(screen_point)
-        self._previous_gesture = click_gesture
+            self._fired_click_gesture = click_gesture
+            self._pending_click_gesture = click_gesture
+            self._pending_click_hits = 0
+        else:
+            if click_gesture == self._pending_click_gesture:
+                self._pending_click_hits += 1
+            else:
+                self._pending_click_gesture = click_gesture
+                self._pending_click_hits = 1
 
+            if (
+                self._pending_click_hits >= self.CLICK_CONFIRM_FRAMES
+                and click_gesture != self._fired_click_gesture
+                and not self._pressed
+                and gesture != "PINCH"
+            ):
+                self._fired_click_gesture = click_gesture
+                if not self._is_protected_target(*screen_point):
+                    if click_gesture == self.middle_click_gesture:
+                        self._click_button("middle")
+                        self._notify_click(screen_point)
+                    elif click_gesture == "THUMBS UP":
+                        self._click(left=True)
+                        self._notify_click(screen_point)
+                    elif click_gesture == "THREE FINGERS":
+                        self._click(left=False)
+                        self._notify_click(screen_point)
+                    elif click_gesture == "ROCK ON":
+                        self._click(left=True)
+                        self._click(left=True)
+                        self._notify_click(screen_point)
+                    elif click_gesture == "OK SIGN":
+                        self._press_media_key(0xAD)  # VK_VOLUME_MUTE
+                        self._notify_click(screen_point)
+                    elif click_gesture == "SHAKA":
+                        self._press_media_key(0xB3)  # VK_MEDIA_PLAY_PAUSE
+                        self._notify_click(screen_point)
+        self._previous_gesture = gesture
+        return self._status_text(gesture)
+
+    def _status_text(self, gesture: str) -> str:
         if self._pressed:
-            return "Left button held: move to drag; open hand to release."
+            return "Dragging · Open hand to release"
         if self._scroll_mode:
-            return "Open hand: twist your wrist to scroll; no button is held."
+            mode_label = "1-Slide step" if self.scroll_mode == "page" else "Smooth scroll"
+            return f"Open hand ({mode_label}) · Move palm up or down"
         if gesture == "POINTING":
-            return "Pointing: aim with the index fingertip; pinch to grab and drag."
+            return "Pointing · Aim cursor · Pinch to drag"
         if gesture == "PINCH":
-            return "Pinch detected: hold to grab and drag; open your hand to release."
-        if gesture in {"OPEN HAND", "CLOSED FIST", "THUMBS UP"}:
-            return f"Detected {gesture}; point with index and thumb open to aim."
-        return "Point with index and thumb open to aim; pinch to hold and drag."
+            return "Pinch · Hold to drag · Open hand to release"
+        if gesture == "CLOSED FIST":
+            return "Cursor locked safely · Extend index to resume"
+        if gesture == self.middle_click_gesture:
+            return f"{gesture} · Middle click"
+        if gesture in {"THUMBS UP", "THREE FINGERS", "PEACE", "ROCK ON", "SHAKA", "OK SIGN"}:
+            return f"{gesture} active · Extend index to aim"
+        return "Extend index finger to aim · Pinch to drag"
 
     @staticmethod
     def _palm_anchor(points: np.ndarray) -> tuple[float, float]:
@@ -319,9 +386,8 @@ class GestureMouseController:
         self._track_id = selected[1].track_id
         return selected
 
-    def _virtual_screen(self) -> tuple[int, int, int, int]:
-        if self._mac_input is not None:
-            return self._mac_input.virtual_screen()
+    @staticmethod
+    def _virtual_screen() -> tuple[int, int, int, int]:
         user32 = ctypes_user32()
         return (
             user32.GetSystemMetrics(76),
@@ -330,9 +396,8 @@ class GestureMouseController:
             max(1, user32.GetSystemMetrics(79)),
         )
 
-    def _read_cursor_position(self) -> tuple[float, float] | None:
-        if self._mac_input is not None:
-            return self._mac_input.cursor_position()
+    @staticmethod
+    def _read_cursor_position() -> tuple[float, float] | None:
         try:
             point = wintypes.POINT()
             user32 = ctypes_user32()
@@ -344,21 +409,46 @@ class GestureMouseController:
             pass
         return None
 
-    def _move_cursor(self, x: int, y: int) -> None:
+    def _move_cursor(self, x: float, y: float) -> None:
         left, top, width, height = self._virtual_screen()
-        x = min(left + width - 1, max(left, x))
-        y = min(top + height - 1, max(top, y))
+        x = min(float(left + width - 1), max(float(left), float(x)))
+        y = min(float(top + height - 1), max(float(top), float(y)))
+        self._target_cursor = (x, y)
         if self._cursor is None:
-            smooth_x, smooth_y = float(x), float(y)
+            smooth_x, smooth_y = x, y
         else:
-            alpha = self.CURSOR_SMOOTHING
+            # Velocity-adaptive smoothing scaled by user response slider.
+            dist = math.hypot(x - self._cursor[0], y - self._cursor[1])
+            alpha = min(1.0, max(0.12, self.cursor_smoothing + dist / 340.0))
             smooth_x = self._cursor[0] + alpha * (x - self._cursor[0])
             smooth_y = self._cursor[1] + alpha * (y - self._cursor[1])
         self._cursor = smooth_x, smooth_y
-        if self._mac_input is not None:
-            self._mac_input.move_cursor(round(smooth_x), round(smooth_y))
-        else:
+        self._last_glide_at = time.monotonic()
+        try:
             ctypes_user32().SetCursorPos(round(smooth_x), round(smooth_y))
+        except Exception:
+            pass
+
+    def _glide_cursor(self, now: float) -> None:
+        """Interpolate cursor smoothly at 60 Hz between AI detection frames."""
+        if self._cursor is None or self._target_cursor is None:
+            return
+        tx, ty = self._target_cursor
+        cx, cy = self._cursor
+        dx, dy = tx - cx, ty - cy
+        if math.hypot(dx, dy) < 0.45:
+            return
+        dt = max(0.004, min(0.05, now - self._last_glide_at)) if self._last_glide_at else 0.016
+        self._last_glide_at = now
+        alpha = min(0.65, max(0.18, self.cursor_smoothing * (dt / 0.022)))
+        nx = cx + alpha * dx
+        ny = cy + alpha * dy
+        if (round(nx), round(ny)) != (round(cx), round(cy)):
+            try:
+                ctypes_user32().SetCursorPos(round(nx), round(ny))
+            except Exception:
+                pass
+        self._cursor = (nx, ny)
 
     def _is_protected_target(self, x: int, y: int) -> bool:
         for widget in self.protected_widgets:
@@ -371,10 +461,8 @@ class GestureMouseController:
                 continue
         return False
 
-    def _mouse_button(self, *, down: bool) -> None:
-        if self._mac_input is not None:
-            self._mac_input.mouse_button(down=down)
-            return
+    @staticmethod
+    def _mouse_button(*, down: bool) -> None:
         flags = 0x0002 if down else 0x0004
         ctypes_user32().mouse_event(flags, 0, 0, 0, 0)
 
@@ -390,8 +478,10 @@ class GestureMouseController:
 
     def _reset_scroll_state(self) -> None:
         self._scroll_mode = False
-        self._last_twist_angle = None
-        self._twist_accumulator = 0.0
+        self._last_scroll_y = None
+        self._scroll_accumulator = 0.0
+        self._scroll_vel_y = 0.0
+        self._last_scroll_dir = 0
 
     def _notify_button(self, pressed: bool) -> None:
         if self.on_button:
@@ -415,53 +505,99 @@ class GestureMouseController:
                 pass
 
     def _click(self, *, left: bool) -> None:
-        if self._mac_input is not None:
-            self._mac_input.click(left=left)
-            return
-        user32 = ctypes_user32()
-        down, up = (0x0002, 0x0004) if left else (0x0008, 0x0010)
-        user32.mouse_event(down, 0, 0, 0, 0)
-        user32.mouse_event(up, 0, 0, 0, 0)
+        self._click_button("left" if left else "right")
 
-    def _apply_twist_scroll(self, points: np.ndarray) -> None:
-        angle = self._palm_angle(points)
-        if angle is None:
-            self._last_twist_angle = None
-            self._twist_accumulator = 0.0
-            return
-        if self._last_twist_angle is None:
-            self._last_twist_angle = angle
-            return
-        delta = (angle - self._last_twist_angle + math.pi) % (2 * math.pi) - math.pi
-        self._last_twist_angle = angle
-        magnitude = abs(delta) - self.TWIST_NOISE_RADIANS
-        if magnitude <= 0:
-            return
-        filtered_delta = math.copysign(magnitude, delta)
-        # Convert wrist rotation to smooth wheel units. Tiny values are held
-        # until enough motion accumulates; one frame can never trigger a jump.
-        self._twist_accumulator += (
-            filtered_delta * 120.0 / self.TWIST_STEP_RADIANS
-        )
-        wheel_units = int(self._twist_accumulator)
-        if abs(wheel_units) >= 6:
-            if self._mac_input is not None:
-                applied_units = max(-10, min(10, wheel_units))
-                self._mac_input.scroll(applied_units)
-                wheel_units = applied_units
-            else:
-                wheel_units = max(-120, min(120, wheel_units))
-                wheel_delta = ctypes.c_uint32(wheel_units).value
-                ctypes_user32().mouse_event(0x0800, 0, 0, wheel_delta, 0)
-            self._twist_accumulator -= wheel_units
+    def _click_button(self, button: str) -> None:
+        user32 = ctypes_user32()
+        down, up = {
+            "left": (0x0002, 0x0004),
+            "right": (0x0008, 0x0010),
+            "middle": (0x0020, 0x0040),
+        }[button]
+        try:
+            user32.mouse_event(down, 0, 0, 0, 0)
+            user32.mouse_event(up, 0, 0, 0, 0)
+        except Exception:
+            pass
 
     @staticmethod
-    def _palm_angle(points: np.ndarray) -> float | None:
-        dx = float(points[5, 0] - points[17, 0])
-        dy = float(points[5, 1] - points[17, 1])
-        if not np.isfinite(dx + dy) or math.hypot(dx, dy) < 1e-4:
-            return None
-        return math.atan2(dy, dx)
+    def _press_media_key(vk_code: int) -> None:
+        user32 = ctypes_user32()
+        try:
+            user32.keybd_event(vk_code, 0, 0, 0)
+            user32.keybd_event(vk_code, 0, 0x0002, 0)
+        except Exception:
+            pass
+
+    def _apply_vertical_scroll(self, points: np.ndarray, now: float | None = None) -> None:
+        palm_y = self._palm_anchor(points)[1]
+        if not np.isfinite(palm_y):
+            self._last_scroll_y = None
+            self._scroll_accumulator = 0.0
+            self._scroll_vel_y = 0.0
+            return
+        if self._last_scroll_y is None:
+            self._last_scroll_y = palm_y
+            return
+        ts = time.monotonic() if now is None else now
+        # Image y=0 is top: moving the palm upward decreases y, so upward motion
+        # becomes positive delta (+120 wheel ticks = scroll UP on Windows).
+        delta_up = self._last_scroll_y - palm_y
+        self._last_scroll_y = palm_y
+        magnitude = abs(delta_up) - self.SCROLL_DEADZONE
+        if magnitude <= 0:
+            if self.scroll_mode == "page":
+                self._scroll_accumulator *= 0.78
+            else:
+                self._scroll_vel_y *= 0.65
+            return
+        filtered_delta = math.copysign(magnitude, delta_up)
+
+        if self.scroll_mode == "page":
+            # Reset accumulated stroke immediately on direction reversal.
+            if self._scroll_accumulator != 0.0 and (
+                (filtered_delta > 0) != (self._scroll_accumulator > 0)
+            ):
+                self._scroll_accumulator = 0.0
+            self._scroll_accumulator += filtered_delta
+            trigger = max(0.032, self.PAGE_SCROLL_TRIGGER / self.scroll_speed)
+            cooldown = max(0.25, self.PAGE_SCROLL_COOLDOWN / self.scroll_speed)
+            if abs(self._scroll_accumulator) >= trigger:
+                direction = 1 if self._scroll_accumulator > 0 else -1
+                same_dir_blocked = (
+                    direction == self._last_scroll_dir
+                    and (ts - self._last_scroll_emit_at) < cooldown
+                )
+                self._scroll_accumulator = 0.0
+                if not same_dir_blocked:
+                    wheel_units = 120 * direction
+                    wheel_delta = ctypes.c_uint32(wheel_units).value
+                    try:
+                        ctypes_user32().mouse_event(0x0800, 0, 0, wheel_delta, 0)
+                    except Exception:
+                        pass
+                    self._last_scroll_dir = direction
+                    self._last_scroll_emit_at = ts
+            return
+
+        # Continuous Smooth mode with EMA velocity smoothing & pacing.
+        self._scroll_vel_y = 0.45 * filtered_delta + 0.55 * self._scroll_vel_y
+        self._scroll_accumulator += (
+            self._scroll_vel_y * 120.0 * self.scroll_speed / self.SCROLL_STEP_NORM
+        )
+        wheel_units = int(self._scroll_accumulator)
+        if abs(wheel_units) >= 24 and (
+            (ts - self._last_scroll_emit_at) >= self.SMOOTH_SCROLL_INTERVAL
+            or self._last_scroll_emit_at == 0.0
+        ):
+            wheel_units = max(-96, min(96, wheel_units))
+            wheel_delta = ctypes.c_uint32(wheel_units).value
+            try:
+                ctypes_user32().mouse_event(0x0800, 0, 0, wheel_delta, 0)
+            except Exception:
+                pass
+            self._scroll_accumulator -= wheel_units
+            self._last_scroll_emit_at = ts
 
     def _reset_tracking(self, *, release: bool, keep_track: bool = False) -> None:
         if release:
@@ -470,13 +606,23 @@ class GestureMouseController:
         self._release_hits = 0
         self._pointer_hand_position = None
         self._pointer_mode = None
+        self._target_cursor = self._cursor
         self._previous_gesture = "UNKNOWN"
+        self._pending_click_gesture = "UNKNOWN"
+        self._pending_click_hits = 0
+        self._fired_click_gesture = "UNKNOWN"
         self._last_source_seq = None
         if not keep_track:
             self._track_id = None
 
 
+_USER32_CACHE = None
+
+
 def ctypes_user32():
+    global _USER32_CACHE
+    if _USER32_CACHE is not None:
+        return _USER32_CACHE
     user32 = ctypes.windll.user32
     user32.GetSystemMetrics.argtypes = [ctypes.c_int]
     user32.GetSystemMetrics.restype = ctypes.c_int
@@ -490,4 +636,12 @@ def ctypes_user32():
         ctypes.c_size_t,
     ]
     user32.mouse_event.restype = None
+    user32.keybd_event.argtypes = [
+        wintypes.BYTE,
+        wintypes.BYTE,
+        wintypes.DWORD,
+        ctypes.c_size_t,
+    ]
+    user32.keybd_event.restype = None
+    _USER32_CACHE = user32
     return user32

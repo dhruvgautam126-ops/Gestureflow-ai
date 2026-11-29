@@ -1,0 +1,467 @@
+"""Unit and UI integration tests for paths, smoothing, 9 hand signs, sliders, and UI."""
+
+from __future__ import annotations
+
+import ctypes
+import tkinter as tk
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import numpy as np
+
+from gestureflow_ai.camera.noise_cleaner import CameraNoiseCleaner
+from gestureflow_ai.coordinator import FrameCoordinator
+from gestureflow_ai.gesture_mouse_control import GestureMouseController
+from gestureflow_ai.hand_gesture_advanced import (
+    _HandCandidate,
+    _HandTrack,
+    _apply_hand_candidate,
+    _gesture_label_for_hand,
+    _index_thumb_gesture,
+)
+from gestureflow_ai.paths import get_app_root, get_resource_path
+from gestureflow_ai.ui.device_share_window import DeviceShareWindow
+from gestureflow_ai.ui.liquid_glass_window import LiquidGlassWindow, configure_glass_style
+from tests.test_frame_coordinator import FakeCamera, make_packet
+
+
+class TestPathsAndPipeline(unittest.TestCase):
+    def test_bundled_hand_model_resolves(self) -> None:
+        self.assertTrue(get_app_root().is_dir())
+        model = get_resource_path("models", "gesture", "gesture_recognizer.task")
+        self.assertTrue(model.is_file())
+
+    def test_compose_if_newer_skips_redundant_copy(self) -> None:
+        coord = FrameCoordinator(FakeCamera())
+        coord._frame_history.append(make_packet(1))
+
+        frame1, _res1, synced1, seq1 = coord.compose_if_newer(
+            prefer_latest_frame=True, last_frame_seq=None
+        )
+        self.assertIsNotNone(frame1)
+        self.assertTrue(synced1)
+        self.assertEqual(seq1, 1)
+
+        frame2, _res2, synced2, seq2 = coord.compose_if_newer(
+            prefer_latest_frame=True, last_frame_seq=seq1
+        )
+        self.assertIsNone(frame2)
+        self.assertTrue(synced2)
+        self.assertEqual(seq2, 1)
+
+        coord._frame_history.append(make_packet(2))
+        frame3, _res3, _synced3, seq3 = coord.compose_if_newer(
+            prefer_latest_frame=True, last_frame_seq=seq1
+        )
+        self.assertIsNotNone(frame3)
+        self.assertEqual(seq3, 2)
+
+    def test_noise_cleaner_returns_copy_without_mutating_source(self) -> None:
+        cleaner = CameraNoiseCleaner()
+        src = np.full((64, 64, 3), 120, dtype=np.uint8)
+        src[10:20, 10:20] = 200
+        snapshot = src.copy()
+        cleaned = cleaner.apply(src)
+        self.assertTrue(np.array_equal(src, snapshot))
+        self.assertEqual(cleaned.shape, src.shape)
+        self.assertIsNot(cleaned, src)
+
+    def test_landmark_smoothing_reduces_single_frame_jitter(self) -> None:
+        pts0 = np.full((21, 3), 0.50, dtype=np.float32)
+        pts1 = np.full((21, 3), 0.52, dtype=np.float32)
+        track = _HandTrack(
+            track_id=1,
+            bbox=(100, 100, 200, 200),
+            wrist=np.asarray([150.0, 150.0], dtype=np.float32),
+            velocity=np.zeros(2, dtype=np.float32),
+            landmark_signature=np.ones(30, dtype=np.float32),
+            handedness="RIGHT",
+            handedness_score=0.9,
+            last_seen_at=10.0,
+        )
+        cand0 = _HandCandidate(
+            image_points=pts0.copy(),
+            world_points=np.ones((21, 3), dtype=np.float32),
+            landmark_signature=np.ones(30, dtype=np.float32),
+            bbox=(100, 100, 200, 200),
+            wrist=np.asarray([150.0, 150.0], dtype=np.float32),
+            handedness="RIGHT",
+            handedness_score=0.9,
+            quality=0.9,
+            gesture="POINTING",
+        )
+        _apply_hand_candidate(track, cand0, [], 10.03)
+        cand1 = _HandCandidate(
+            image_points=pts1.copy(),
+            world_points=np.ones((21, 3), dtype=np.float32) * 1.02,
+            landmark_signature=np.ones(30, dtype=np.float32),
+            bbox=(100, 100, 200, 200),
+            wrist=np.asarray([152.0, 152.0], dtype=np.float32),
+            handedness="RIGHT",
+            handedness_score=0.9,
+            quality=0.9,
+            gesture="POINTING",
+        )
+        _apply_hand_candidate(track, cand1, [], 10.06)
+        smoothed_x = float(cand1.image_points[8, 0])
+        self.assertGreater(smoothed_x, 0.50)
+        self.assertLess(smoothed_x, 0.52)
+
+    def test_extra_hand_signs_and_ok_sign_geometry(self) -> None:
+        for raw, expected in (
+            ("Victory", "PEACE"),
+            ("ILoveYou", "ROCK ON"),
+            ("Pointing_Up", "POINTING"),
+            ("Open_Palm", "OPEN HAND"),
+            ("Thumb_Up", "THUMBS UP"),
+            ("Closed_Fist", "CLOSED FIST"),
+        ):
+            res = SimpleNamespace(gestures=[[SimpleNamespace(category_name=raw, score=0.9)]])
+            self.assertEqual(_gesture_label_for_hand(res, 0), expected)
+
+        # Synthetic 3D hand rig helper
+        def _rig(extended_fingers: set[int], *, pinch: bool = False, thumb_out: bool = False):
+            w = np.zeros((21, 3), dtype=np.float32)
+            w[0] = [0.0, 0.0, 0.0]
+            w[5] = [-0.045, 0.10, 0.0]
+            w[9] = [-0.01, 0.105, 0.0]
+            w[13] = [0.025, 0.10, 0.0]
+            w[17] = [0.055, 0.09, 0.0]  # palm_width ~ 0.10
+            if thumb_out:
+                w[1], w[2], w[3], w[4] = [-0.04, 0.03, 0.0], [-0.07, 0.06, 0.0], [-0.10, 0.09, 0.0], [-0.13, 0.12, 0.0]
+            elif pinch:
+                w[1], w[2], w[3], w[4] = [-0.03, 0.04, 0.0], [-0.05, 0.09, 0.0], [-0.04, 0.14, 0.0], [-0.03, 0.18, 0.0]
+            else:
+                w[1], w[2], w[3], w[4] = [-0.02, 0.04, 0.0], [-0.02, 0.07, 0.0], [-0.01, 0.09, 0.0], [0.0, 0.09, 0.0]
+
+            for f_idx, (mcp, pip, dip, tip, x) in enumerate((
+                (5, 6, 7, 8, -0.025 if pinch else -0.045),
+                (9, 10, 11, 12, -0.01),
+                (13, 14, 15, 16, 0.025),
+                (17, 18, 19, 20, 0.065),
+            )):
+                if f_idx in extended_fingers:
+                    w[pip] = [x, 0.155, 0.0]
+                    w[dip] = [x, 0.205, 0.0]
+                    w[tip] = [x, 0.245, 0.0]
+                else:
+                    w[pip] = [x, 0.12, 0.04]
+                    w[dip] = [x, 0.09, 0.05]
+                    w[tip] = [x, 0.07, 0.04]
+            if pinch:
+                w[8] = [-0.02, 0.18, 0.0]
+            return w
+
+        image = np.full((21, 3), 0.5, dtype=np.float32)
+        self.assertEqual(_index_thumb_gesture(image, _rig({1, 2, 3}, pinch=True)), "OK SIGN")
+        self.assertEqual(_index_thumb_gesture(image, _rig({0, 1, 2})), "THREE FINGERS")
+        self.assertEqual(_index_thumb_gesture(image, _rig({0, 3})), "ROCK ON")
+        self.assertEqual(_index_thumb_gesture(image, _rig({3}, thumb_out=True)), "SHAKA")
+
+        # Verify trained 3D MLP pose classifier loads and recognizes distinct classes.
+        from gestureflow_ai.pose_classifier import predict_trained_pose
+
+        for expected, rig_args in (
+            ("OPEN HAND", ({0, 1, 2, 3}, False, True)),
+            ("PEACE", ({0, 1}, False, False)),
+            ("THREE FINGERS", ({0, 1, 2}, False, False)),
+            ("ROCK ON", ({0, 3}, False, False)),
+            ("SHAKA", ({3}, False, True)),
+            ("OK SIGN", ({1, 2, 3}, True, False)),
+        ):
+            ext_set, p_flag, t_flag = rig_args
+            pred, conf = predict_trained_pose(
+                image, _rig(ext_set, pinch=p_flag, thumb_out=t_flag), min_confidence=0.65
+            )
+            self.assertEqual(pred, expected)
+            self.assertGreaterEqual(conf, 0.65)
+
+
+class _DummyUser32:
+    def __init__(self) -> None:
+        self.events: list[tuple[int, int]] = []
+        self.keys: list[tuple[int, int]] = []
+        self.cursor = [500, 400]
+
+    def GetSystemMetrics(self, idx: int) -> int:
+        return {76: 0, 77: 0, 78: 1366, 79: 768}.get(idx, 0)
+
+    def GetCursorPos(self, ptr) -> int:
+        ptr._obj.x = self.cursor[0]
+        ptr._obj.y = self.cursor[1]
+        return 1
+
+    def SetCursorPos(self, x: int, y: int) -> int:
+        self.cursor = [x, y]
+        return 1
+
+    def mouse_event(self, flags: int, _dx: int, _dy: int, data: int, _extra: int) -> None:
+        signed = ctypes.c_int32(data).value
+        self.events.append((flags, signed))
+
+    def keybd_event(self, vk: int, _scan: int, flags: int, _extra: int) -> None:
+        self.keys.append((vk, flags))
+
+
+class TestVerticalPalmScrollAndNewActions(unittest.TestCase):
+    @staticmethod
+    def _hand(gesture: str, y: float = 0.5):
+        pts = np.full((21, 3), 0.5, dtype=np.float32)
+        pts[:, 1] = y
+        world = np.zeros((21, 3), dtype=np.float32)
+        world[5] = [0.0, 0.0, 0.0]
+        world[17] = [0.1, 0.0, 0.0]
+        world[4] = [0.0, 0.0, 0.0]
+        world[8] = [0.1, 0.0, 0.0]
+        candidate = SimpleNamespace(
+            image_points=pts,
+            world_points=world,
+            quality=0.95,
+            gesture=gesture,
+        )
+        track = SimpleNamespace(
+            track_id=1,
+            stable_gesture=gesture,
+            handedness="RIGHT",
+            handedness_score=0.9,
+        )
+        return (candidate,), (track,)
+
+    def test_open_palm_up_scrolls_up_and_down_scrolls_down(self) -> None:
+        dummy = _DummyUser32()
+        with patch("gestureflow_ai.gesture_mouse_control.ctypes_user32", return_value=dummy):
+            ctrl = GestureMouseController(window=None)
+            ctrl.active = True
+            ctrl._cursor = (500.0, 400.0)
+
+            c1, t1 = self._hand("OPEN HAND", 0.60)
+            msg1 = ctrl.update(c1, t1, source_seq=1)
+            self.assertIn("move palm up or down", msg1.lower())
+            self.assertEqual(dummy.events, [])
+
+            # First deliberate upward stroke emits strictly ONE clean 1-slide (+120) step.
+            c2, t2 = self._hand("OPEN HAND", 0.52)
+            ctrl.update(c2, t2, source_seq=2)
+            wheel_up = [val for flags, val in dummy.events if flags == 0x0800]
+            self.assertEqual(wheel_up, [120])
+
+            # Continuing upward immediately inside cooldown must NOT blast extra slides.
+            dummy.events.clear()
+            c2b, t2b = self._hand("OPEN HAND", 0.43)
+            ctrl.update(c2b, t2b, source_seq=3)
+            self.assertEqual(dummy.events, [])
+
+            # Reversing downward triggers ONE clean slide down (-120).
+            c3, t3 = self._hand("OPEN HAND", 0.54)
+            ctrl.update(c3, t3, source_seq=4)
+            wheel_down = [val for flags, val in dummy.events if flags == 0x0800]
+            self.assertEqual(wheel_down, [-120])
+            self.assertEqual(dummy.cursor, [500, 400])
+
+            # Continuous Smooth scroll mode works gently too.
+            ctrl.set_tuning(scroll_mode="smooth")
+            dummy.events.clear()
+            ctrl.update(*self._hand("OPEN HAND", 0.44), source_seq=5)
+            smooth_up = [val for flags, val in dummy.events if flags == 0x0800]
+            self.assertTrue(smooth_up and all(val > 0 for val in smooth_up))
+
+    def test_new_gesture_actions_and_flicker_debounce(self) -> None:
+        dummy = _DummyUser32()
+        with patch("gestureflow_ai.gesture_mouse_control.ctypes_user32", return_value=dummy):
+            ctrl = GestureMouseController(window=None)
+            ctrl.active = True
+            ctrl._cursor = (500.0, 400.0)
+
+            # Frame 1 anchors pose
+            ctrl.update(*self._hand("POINTING"), source_seq=1)
+
+            # Single-frame flicker must NOT trigger an accidental click.
+            ctrl.update(*self._hand("PEACE"), source_seq=2)
+            self.assertEqual(dummy.events, [])
+
+            # Second consecutive PEACE frame confirms -> middle click (0x0020 down, 0x0040 up)
+            ctrl.update(*self._hand("PEACE"), source_seq=3)
+            self.assertEqual([f for f, _ in dummy.events], [0x0020, 0x0040])
+
+            # THREE FINGERS (2 frames) -> right click (0x0008, 0x0010)
+            dummy.events.clear()
+            ctrl.update(*self._hand("THREE FINGERS"), source_seq=4)
+            ctrl.update(*self._hand("THREE FINGERS"), source_seq=5)
+            self.assertEqual([f for f, _ in dummy.events], [0x0008, 0x0010])
+
+            # ROCK ON (2 frames) -> double left click (2x left down+up)
+            dummy.events.clear()
+            ctrl.update(*self._hand("ROCK ON"), source_seq=6)
+            ctrl.update(*self._hand("ROCK ON"), source_seq=7)
+            self.assertEqual([f for f, _ in dummy.events], [0x0002, 0x0004, 0x0002, 0x0004])
+
+            # CLOSED FIST (2 frames) -> safe pause/lock (NO accidental clicks)
+            dummy.events.clear()
+            ctrl.update(*self._hand("CLOSED FIST"), source_seq=8)
+            msg = ctrl.update(*self._hand("CLOSED FIST"), source_seq=9)
+            self.assertEqual(dummy.events, [])
+            self.assertIn("locked", msg.lower())
+
+            # SHAKA (2 frames) -> media play/pause (VK 0xB3)
+            ctrl.update(*self._hand("SHAKA"), source_seq=10)
+            ctrl.update(*self._hand("SHAKA"), source_seq=11)
+            self.assertEqual(dummy.keys, [(0xB3, 0), (0xB3, 0x0002)])
+
+            # OK SIGN (2 frames) -> mute (VK 0xAD)
+            dummy.keys.clear()
+            ctrl.update(*self._hand("OK SIGN"), source_seq=12)
+            ctrl.update(*self._hand("OK SIGN"), source_seq=13)
+            self.assertEqual(dummy.keys, [(0xAD, 0), (0xAD, 0x0002)])
+
+            # Explicit trigger_middle_click button action
+            dummy.events.clear()
+            ctrl.trigger_middle_click()
+            self.assertEqual([f for f, _ in dummy.events], [0x0020, 0x0040])
+
+
+class TestLiquidGlassAndShareUI(unittest.TestCase):
+    def test_monochrome_ui_sliders_middle_click_tabs_and_clean_shutdown(self) -> None:
+        root = tk.Tk()
+        root.geometry("1320x700+20+20")
+        configure_glass_style(root)
+        win = LiquidGlassWindow(root)
+        win.pack(fill="both", expand=True)
+        root.update()
+
+        sidebar = win._hand_card
+        self.assertIsNotNone(sidebar._glass_photo)
+        # Ensure header subtitle under GestureFlow AI fits cleanly without vertical clipping.
+        self.assertLessEqual(
+            win._brand_frame.winfo_reqheight(),
+            win._header_card.body.winfo_height(),
+        )
+        win._open_expo_guide()
+        self.assertEqual(win._expo_guide_window.title(), "GestureFlow AI · Guide")
+        win._expo_guide_window.destroy()
+
+        for key in ("tune", "gestures", "specs"):
+            win._select_info_tab(key)
+            root.update()
+            self.assertEqual(win._active_info_tab, key)
+            self.assertLessEqual(
+                sidebar.body.winfo_reqheight(),
+                sidebar.winfo_height() - 10,
+            )
+
+        # Verify scroll mode selector + all 4 sliders update underlying tuning cleanly.
+        win.scroll_mode_selector.set("smooth", notify=True)
+        self.assertEqual(win.gesture_mouse.scroll_mode, "smooth")
+        win.cursor_speed_slider.set(2.5, notify=True)
+        win.cursor_response_slider.set(70.0, notify=True)
+        win.scroll_speed_slider.set(1.8, notify=True)
+        win.ai_smooth_slider.set(40.0, notify=True)
+        self.assertAlmostEqual(win.gesture_mouse.cursor_gain, 2.5)
+        self.assertAlmostEqual(win.gesture_mouse.cursor_smoothing, 0.70)
+        self.assertAlmostEqual(win.gesture_mouse.scroll_speed, 1.8)
+        self.assertAlmostEqual(win.hand_detection.get_landmark_smoothing(), 0.40)
+
+        # Verify middle click segmented selector & button work cleanly.
+        win.middle_click_selector.set("OK SIGN", notify=True)
+        self.assertEqual(win.middle_click_var.get(), "OK SIGN")
+        self.assertEqual(win.gesture_mouse.middle_click_gesture, "OK SIGN")
+        with patch.object(win.gesture_mouse, "trigger_middle_click") as mock_mid:
+            win._trigger_middle_click_action()
+            mock_mid.assert_called_once()
+
+        # Verify Expo mode toggles cleanly without crashing.
+        win._toggle_expo_mode()
+        self.assertTrue(win._expo_fullscreen)
+        win._exit_expo_mode()
+        self.assertFalse(win._expo_fullscreen)
+
+        win._reset_tuning_defaults()
+        self.assertEqual(win.gesture_mouse.scroll_mode, "page")
+        self.assertAlmostEqual(win.gesture_mouse.cursor_gain, 1.65)
+        self.assertAlmostEqual(win.cursor_response_slider.get(), 46.0)
+        self.assertAlmostEqual(win.gesture_mouse.cursor_smoothing, 0.46)
+        self.assertEqual(win.gesture_mouse.middle_click_gesture, "PEACE")
+
+        pts = np.full((21, 3), 0.5, dtype=np.float32)
+        candidate = SimpleNamespace(
+            image_points=pts,
+            bbox=(100, 100, 220, 220),
+            gesture="PEACE",
+        )
+        track = SimpleNamespace(
+            track_id=1,
+            stable_gesture="PEACE",
+            person_id=None,
+            associated_side="RIGHT",
+        )
+        frame = np.zeros((240, 320, 3), dtype=np.uint8)
+        for mirror in (True, False):
+            win.mirror_preview = mirror
+            out = win._draw_hand_overlays(frame, (candidate,), (track,), copy_frame=True)
+            self.assertEqual(out.shape, frame.shape)
+            self.assertGreater(int(out.sum()), 0)
+
+        # Verify rounded-corner _show_frame works cleanly.
+        win._show_frame(np.full((240, 320, 3), 180, dtype=np.uint8))
+        self.assertIsNotNone(win._corner_mask)
+
+        # Verify closing main view switches into Mini floating video window and restores cleanly.
+        win._enter_mini_mode()
+        root.update_idletasks()
+        root.update()
+        self.assertTrue(win._mini_mode)
+        self.assertIsNotNone(win._mini_window)
+        self.assertIs(win._active_preview_label(), win._mini_window.preview_label)
+        self.assertEqual(win._mini_window.winfo_viewable(), 1)
+        win._show_placeholder()
+        win._show_frame(np.full((240, 320, 3), 180, dtype=np.uint8))
+        self.assertIs(win._photo_target, win._mini_window.preview_label)
+
+        win._exit_mini_mode()
+        root.update_idletasks()
+        root.update()
+        self.assertFalse(win._mini_mode)
+        self.assertIs(win._active_preview_label(), win.preview_label)
+
+        share = DeviceShareWindow(root)
+        share._armed_target = ("127.0.0.1", 8765, "12345678", __file__)
+        share._gesture_armed = True
+        share._gesture_mode = "push"
+        share._gesture_waiting_for_open = True
+        share.port.set("invalid-while-armed")
+        share.process_hand_gestures(
+            (SimpleNamespace(quality=0.9),),
+            (SimpleNamespace(track_id=1, stable_gesture="OPEN HAND"),),
+            source_seq=10,
+        )
+        self.assertFalse(share._gesture_waiting_for_open)
+
+        # Verify Air-Grab fist grab mode generates a pickup code & paste mode pulls cleanly.
+        share.selected_file.set(__file__)
+        share._gesture_mode = "grab"
+        share._armed_target = ("", 0, "", "")
+        share._gesture_armed = True
+        share._gesture_track_id = None
+        share._gesture_waiting_for_open = True
+        with patch("gestureflow_ai.ui.device_share_window.inspect_active_foreground_target", return_value=None):
+            share.process_hand_gestures(
+                (SimpleNamespace(quality=0.9),),
+                (SimpleNamespace(track_id=1, stable_gesture="OPEN HAND"),),
+                source_seq=11,
+            )
+            self.assertFalse(share._gesture_waiting_for_open)
+            share.process_hand_gestures(
+                (SimpleNamespace(quality=0.9),),
+                (SimpleNamespace(track_id=1, stable_gesture="CLOSED FIST"),),
+                source_seq=12,
+            )
+        self.assertIsNotNone(share.receiver.current_grabbed_info())
+
+        win._device_share_window = share
+
+        win._on_close()
+        self.assertTrue(win._closing)
+
+
+if __name__ == "__main__":
+    unittest.main()

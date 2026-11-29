@@ -1,6 +1,5 @@
 import os
 import ctypes
-import sys
 import tkinter as tk
 from tkinter import ttk
 from typing import Optional
@@ -28,7 +27,6 @@ DANGER = "#b42318"
 DANGER_HOVER = "#8a1a13"
 HAND_CANDIDATE_COLOR = (0, 255, 0)
 HAND_TRACK_COLOR = (0, 200, 255)
-UI_FONT = "Helvetica Neue" if sys.platform == "darwin" else "Segoe UI"
 
 
 def _enable_windows_dpi() -> None:
@@ -36,9 +34,12 @@ def _enable_windows_dpi() -> None:
     import sys
     if sys.platform == "win32":
         try:
-            ctypes.shcore.SetProcessDpiAwareness(1)
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)
         except Exception:
-            ctypes.windll.user32.SetProcessDPIAware()
+            try:
+                ctypes.windll.user32.SetProcessDPIAware()
+            except Exception:
+                pass
 OFF_MESSAGE = "Camera is off"
 REQUESTED_WIDTH = 1280
 REQUESTED_HEIGHT = 720
@@ -104,14 +105,9 @@ def _fit_font(draw: ImageDraw.ImageDraw, text: str, max_width: int, size: int) -
 
 
 def _font(size: int) -> ImageFont.ImageFont:
-    """Load a native system font at the given size, falling back to default."""
-    if sys.platform == "darwin":
-        path = "/System/Library/Fonts/HelveticaNeue.ttc"
-    elif sys.platform == "win32":
-        windows = os.environ.get("WINDIR", r"C:\Windows")
-        path = os.path.join(windows, "Fonts", "segoeui.ttf")
-    else:
-        path = "DejaVuSans.ttf"
+    """Load a Segoe UI font at the given size, falling back to default."""
+    windows = os.environ.get("WINDIR", r"C:\Windows")
+    path = os.path.join(windows, "Fonts", "segoeui.ttf")
     try:
         return ImageFont.truetype(path, size)
     except OSError:
@@ -139,12 +135,32 @@ class MainWindow(ttk.Frame):
         self.camera = CameraService()
         self.coordinator = FrameCoordinator(self.camera)
         self._closing = False
+        self._camera_active_for_tick = False
+        self._tick_after_id: Optional[str] = None
         self._placeholder: Optional[ImageTk.PhotoImage] = None
         self._placeholder_size: Optional[tuple[int, int]] = None
         self._photo: Optional[ImageTk.PhotoImage] = None
         self._photo_size: Optional[tuple[int, int]] = None
+        self._photo_target: Optional[tk.Widget] = None
+        self._rgb_canvas: Optional[np.ndarray] = None
+        self._rgb_canvas_size: Optional[tuple[int, int]] = None
+        self._corner_mask: Optional[np.ndarray] = None
+        self._corner_mask_key: Optional[tuple[int, int, int]] = None
+        self._frame_corner_radius: int = 0
+        self._video_bg_rgb: tuple[int, int, int] = (10, 15, 20)
         self.preview_noise_cleaner_enabled = False
+        self.mirror_preview = False
         self.camera_noise_cleaner = CameraNoiseCleaner()
+        self._last_rendered_frame_seq: Optional[int] = None
+        self._last_rendered_hand_seq: Optional[int] = None
+        self._last_rendered_noise: Optional[bool] = None
+        self._last_rendered_mirror: Optional[bool] = None
+        self._last_rendered_size: Optional[tuple[int, int]] = None
+        self._display_fps: float = 0.0
+        self._last_display_tick: float = 0.0
+        self._frames_rendered: int = 0
+        self._session_started_at: float = 0.0
+        self._ui_cache: dict[str, object] = {}
 
         # GestureFlow AI runs the hand and gesture worker only.
         self.hand_detection = AdvancedHandDetectionWorker(
@@ -165,7 +181,7 @@ class MainWindow(ttk.Frame):
             on_active=self.water_cursor.set_active,
         )
         self._enable_dpi_awareness()
-        self.after(50, self._tick)
+        self._tick_after_id = self.after(16, self._tick)
 
     def _enable_dpi_awareness(self) -> None:
         _enable_windows_dpi()
@@ -179,22 +195,22 @@ class MainWindow(ttk.Frame):
         header.grid(row=0, column=0, sticky="ew", padx=12, pady=(12, 6))
         header.columnconfigure(1, weight=1)
 
-        ttk.Label(header, text="GestureFlow AI", font=(UI_FONT, 16, "bold")).grid(row=0, column=0, sticky="w")
+        ttk.Label(header, text="GestureFlow AI", font=("Segoe UI", 16, "bold")).grid(row=0, column=0, sticky="w")
 
         status_frame = ttk.Frame(header)
         status_frame.grid(row=0, column=1, sticky="e")
         status_frame.columnconfigure((0, 2, 4), weight=1)
 
-        ttk.Label(status_frame, text="State:", font=(UI_FONT, 9)).grid(row=0, column=0, sticky="e", padx=(0, 4))
-        self.state_value = ttk.Label(status_frame, text="OFF", font=(UI_FONT, 9, "bold"), foreground=MUTED)
+        ttk.Label(status_frame, text="State:", font=("Segoe UI", 9)).grid(row=0, column=0, sticky="e", padx=(0, 4))
+        self.state_value = ttk.Label(status_frame, text="OFF", font=("Segoe UI", 9, "bold"), foreground=MUTED)
         self.state_value.grid(row=0, column=1, sticky="w", padx=(0, 16))
 
-        ttk.Label(status_frame, text="Resolution:", font=(UI_FONT, 9)).grid(row=0, column=2, sticky="e", padx=(0, 4))
-        self.resolution_value = ttk.Label(status_frame, text="—", font=(UI_FONT, 9))
+        ttk.Label(status_frame, text="Resolution:", font=("Segoe UI", 9)).grid(row=0, column=2, sticky="e", padx=(0, 4))
+        self.resolution_value = ttk.Label(status_frame, text="—", font=("Segoe UI", 9))
         self.resolution_value.grid(row=0, column=3, sticky="w", padx=(0, 16))
 
-        ttk.Label(status_frame, text="FPS:", font=(UI_FONT, 9)).grid(row=0, column=4, sticky="e", padx=(0, 4))
-        self.fps_value = ttk.Label(status_frame, text="—", font=(UI_FONT, 9))
+        ttk.Label(status_frame, text="FPS:", font=("Segoe UI", 9)).grid(row=0, column=4, sticky="e", padx=(0, 4))
+        self.fps_value = ttk.Label(status_frame, text="—", font=("Segoe UI", 9))
         self.fps_value.grid(row=0, column=5, sticky="w")
 
         # --- Video preview ---
@@ -210,7 +226,7 @@ class MainWindow(ttk.Frame):
         notice_frame = ttk.Frame(self)
         notice_frame.grid(row=2, column=0, sticky="ew", padx=12, pady=(0, 6))
         notice_frame.columnconfigure(0, weight=1)
-        self.notice_value = ttk.Label(notice_frame, text="", font=(UI_FONT, 9), foreground=MUTED, anchor="center")
+        self.notice_value = ttk.Label(notice_frame, text="", font=("Segoe UI", 9), foreground=MUTED, anchor="center")
         self.notice_value.grid(row=0, column=0, sticky="ew")
 
         # --- Control panel ---
@@ -236,7 +252,7 @@ class MainWindow(ttk.Frame):
         hand_frame.grid(row=0, column=1, sticky="nsew", padx=6)
         hand_frame.columnconfigure(0, weight=1)
 
-        self.hand_info = ttk.Label(hand_frame, text="Turn the camera on before starting hand detection.", font=(UI_FONT, 9), foreground=MUTED, anchor="center", wraplength=180)
+        self.hand_info = ttk.Label(hand_frame, text="Turn the camera on before starting hand detection.", font=("Segoe UI", 9), foreground=MUTED, anchor="center", wraplength=180)
         self.hand_info.grid(row=0, column=0, pady=(0, 6), sticky="ew")
 
         hand_btn_row = ttk.Frame(hand_frame)
@@ -257,8 +273,8 @@ class MainWindow(ttk.Frame):
         self.gesture_control_button.grid(row=2, column=0, sticky="ew", pady=(6, 0))
         self.gesture_guide = ttk.Label(
             hand_frame,
-            text="POINTING: index + thumb open; aim with index tip\nPINCH: hold/drag  ·  OPEN HAND: release + wrist-twist scroll\nTHUMBS UP: left-click  ·  CLOSED FIST: right-click",
-            font=(UI_FONT, 8),
+            text="POINTING: index + thumb open; aim with index tip\nPINCH: hold/drag  ·  OPEN HAND: release + move palm up/down scroll\nTHUMBS UP: left-click  ·  CLOSED FIST: right-click",
+            font=("Segoe UI", 8),
             foreground=MUTED,
             anchor="center",
             justify="center",
@@ -268,7 +284,7 @@ class MainWindow(ttk.Frame):
         self.gesture_control_info = ttk.Label(
             hand_frame,
             text="Enable gesture control to use the cursor across your desktop.",
-            font=(UI_FONT, 8),
+            font=("Segoe UI", 8),
             foreground=MUTED,
             anchor="center",
             wraplength=240,
@@ -304,11 +320,11 @@ class MainWindow(ttk.Frame):
             self.gesture_control_button.configure(text="Disable Desktop Gesture Control")
             self.gesture_control_info.configure(
                 text="Active across the desktop · show one clear hand to begin.",
-                foreground="#1b7f3a",
+                foreground="#65e6b3" if hasattr(self, "water_backdrop") else "#1b7f3a",
             )
         else:
             self.gesture_control_info.configure(
-                text=self.gesture_mouse.start_error or "Could not start desktop gesture control.",
+                text="Gesture control currently requires Windows.",
                 foreground=DANGER,
             )
 
@@ -367,37 +383,124 @@ class MainWindow(ttk.Frame):
 
     def _on_close(self) -> None:
         self._closing = True
+        if self._tick_after_id is not None:
+            try:
+                self.after_cancel(self._tick_after_id)
+            except tk.TclError:
+                pass
+            self._tick_after_id = None
+        share_win = getattr(self, "_device_share_window", None)
+        if share_win is not None:
+            try:
+                if share_win.winfo_exists():
+                    share_win._close()
+            except Exception:
+                pass
+            self._device_share_window = None
+        water_surface = getattr(self, "water_backdrop", None)
+        if water_surface is not None and hasattr(water_surface, "stop"):
+            try:
+                water_surface.stop()
+            except Exception:
+                pass
+        if hasattr(self, "water_cursor"):
+            try:
+                self.water_cursor.destroy()
+            except Exception:
+                pass
         self.gesture_mouse.stop()
         self.hand_detection.shutdown(timeout=1.0)
         self.coordinator.stop()
         self.camera.shutdown(timeout=2.0)
         self.parent.destroy()
 
+    def _configure_cached(self, key: str, widget, **kwargs) -> None:
+        if self._ui_cache.get(key) != kwargs:
+            widget.configure(**kwargs)
+            self._ui_cache[key] = kwargs
+
     def _tick(self) -> None:
+        import time as _time
+
+        self._tick_after_id = None
+        started = _time.perf_counter()
         try:
             self._refresh()
         except Exception as exc:
-            self.hand_info.configure(text=f"UI error: {exc}", foreground="#b42318")
+            self._configure_cached(
+                "hand_info",
+                self.hand_info,
+                text=f"UI error: {exc}",
+                foreground="#b42318",
+            )
         finally:
             if not self._closing:
-                self.after(33, self._tick)
+                elapsed_ms = (_time.perf_counter() - started) * 1000.0
+                # Poll at ~60 Hz while camera is active for smooth video pacing,
+                # and drop to lightweight idle polling while camera is off.
+                target_ms = 16 if self._camera_active_for_tick else 60
+                delay = max(4, int(target_ms - elapsed_ms))
+                self._tick_after_id = self.after(delay, self._tick)
 
     def _refresh(self) -> None:
+        import time as _time
+
         status = self.camera.snapshot()
+        self._camera_active_for_tick = status.state in ("starting", "on")
+        preview_size = self._preview_size()
+        force_redraw = (
+            preview_size != self._last_rendered_size
+            or self.preview_noise_cleaner_enabled != self._last_rendered_noise
+            or self.mirror_preview != self._last_rendered_mirror
+        )
+
         # Keep the camera preview on the newest capture frame while hand
-        # inference runs at a lower rate to avoid overloading the machine.
-        frame, results, synced = self.coordinator.compose(prefer_latest_frame=True)
+        # inference runs asynchronously to avoid overloading the machine.
+        frame, results, _synced, frame_seq = self.coordinator.compose_if_newer(
+            prefer_latest_frame=True,
+            last_frame_seq=None if force_redraw else self._last_rendered_frame_seq,
+        )
 
         # GestureFlow AI composes only the hand detector with the camera frame.
         hand_result = results.get(DetectorKind.HAND)
+        hand_seq = hand_result.source_seq if hand_result else None
+
+        # If a new detection result arrived while the camera is still on the
+        # previous frame, fetch a fresh copy so landmarks update immediately.
+        if (
+            frame is None
+            and status.state == "on"
+            and frame_seq is not None
+            and hand_seq != self._last_rendered_hand_seq
+        ):
+            frame, results, _synced, frame_seq = self.coordinator.compose_if_newer(
+                prefer_latest_frame=True,
+                last_frame_seq=None,
+            )
+            hand_result = results.get(DetectorKind.HAND)
+            hand_seq = hand_result.source_seq if hand_result else None
+
         self._process_device_share_gestures(hand_result)
 
         if self.gesture_mouse.active:
             if status.state != "on" or not self.coordinator.is_enabled(DetectorKind.HAND):
                 self.gesture_mouse.stop()
-                self.gesture_control_button.configure(text="Enable Gesture Control")
-                self.gesture_control_info.configure(
-                    text="Gesture control stopped because the camera or hand detection is off.",
+                if not hasattr(self, "water_backdrop"):
+                    self._configure_cached(
+                        "gesture_ctrl_btn",
+                        self.gesture_control_button,
+                        text="Enable Desktop Gesture Control",
+                    )
+                cache_key = (
+                    "gesture_badge"
+                    if hasattr(self, "gesture_badge")
+                    and self.gesture_control_info is self.gesture_badge
+                    else "gesture_ctrl_info"
+                )
+                self._configure_cached(
+                    cache_key,
+                    self.gesture_control_info,
+                    text="Mouse off  ·  Camera off",
                     foreground=MUTED,
                 )
             else:
@@ -406,15 +509,34 @@ class MainWindow(ttk.Frame):
                 message = self.gesture_mouse.update(
                     candidates or (),
                     tracks or (),
-                    source_seq=hand_result.source_seq if hand_result else None,
+                    source_seq=hand_seq,
                 )
-                color = "#1b7f3a" if message.startswith("Grab active") else ACCENT
-                self.gesture_control_info.configure(text=message, foreground=color)
+                active_color = "#65e6b3" if hasattr(self, "water_backdrop") else "#1b7f3a"
+                color = active_color if message.startswith("Dragging") else ACCENT
+                cache_key = (
+                    "gesture_badge"
+                    if hasattr(self, "gesture_badge")
+                    and self.gesture_control_info is self.gesture_badge
+                    else "gesture_ctrl_info"
+                )
+                self._configure_cached(
+                    cache_key,
+                    self.gesture_control_info,
+                    text=message,
+                    foreground=color,
+                )
 
         # Stop workers if camera is off
         if status.state != "on":
             if self.coordinator.is_enabled(DetectorKind.HAND):
                 self.coordinator.disable(DetectorKind.HAND)
+            self._last_rendered_frame_seq = None
+            self._last_rendered_hand_seq = None
+            self._display_fps = 0.0
+            self._last_display_tick = 0.0
+            self._session_started_at = 0.0
+        elif self._session_started_at == 0.0:
+            self._session_started_at = _time.monotonic()
 
         # Update display status
         self._update_hand_display(hand_result)
@@ -425,21 +547,58 @@ class MainWindow(ttk.Frame):
             status.height,
             status.fps,
         )
-        if status.state == "on" and frame is not None:
-            display = (
-                self.camera_noise_cleaner.apply(frame)
-                if self.preview_noise_cleaner_enabled else frame
-            )
-            if hand_result and hand_result.hand_candidates is not None:
-                try:
-                    candidates = hand_result.hand_candidates or ()
-                    tracks = hand_result.hand_visible_tracks or ()
-                    display = self._draw_hand_overlays(
-                        display, candidates, tracks, copy_frame=False
-                    )
-                except Exception:
-                    pass
-            self._show_frame(display)
+        if status.state == "on":
+            if frame is not None:
+                is_new_frame = frame_seq != self._last_rendered_frame_seq
+                if is_new_frame:
+                    now_tick = _time.perf_counter()
+                    if self._last_display_tick > 0:
+                        dt = now_tick - self._last_display_tick
+                        if dt > 0:
+                            inst_fps = 1.0 / dt
+                            self._display_fps = (
+                                inst_fps
+                                if self._display_fps == 0.0
+                                else (self._display_fps * 0.85 + inst_fps * 0.15)
+                            )
+                    self._last_display_tick = now_tick
+                    self._frames_rendered += 1
+
+                display = frame
+                if getattr(self, "_overlays_use_normalized", False):
+                    # Downscale to preview size BEFORE flipping & drawing overlays
+                    # so mirror/denoise process 3x-15x fewer pixels per frame.
+                    src_h, src_w = display.shape[:2]
+                    pw, ph = preview_size
+                    if src_w > pw or src_h > ph:
+                        scale = min(pw / src_w, ph / src_h)
+                        fit_w = max(1, min(pw, int(src_w * scale)))
+                        fit_h = max(1, min(ph, int(src_h * scale)))
+                        if (fit_w, fit_h) != (src_w, src_h):
+                            display = cv2.resize(
+                                display,
+                                (fit_w, fit_h),
+                                interpolation=cv2.INTER_LINEAR,
+                            )
+                if self.mirror_preview:
+                    display = cv2.flip(display, 1)
+                if self.preview_noise_cleaner_enabled:
+                    display = self.camera_noise_cleaner.apply(display)
+                if hand_result and hand_result.hand_candidates is not None:
+                    try:
+                        candidates = hand_result.hand_candidates or ()
+                        tracks = hand_result.hand_visible_tracks or ()
+                        display = self._draw_hand_overlays(
+                            display, candidates, tracks, copy_frame=False
+                        )
+                    except Exception:
+                        pass
+                self._show_frame(display)
+                self._last_rendered_frame_seq = frame_seq
+                self._last_rendered_hand_seq = hand_seq
+                self._last_rendered_noise = self.preview_noise_cleaner_enabled
+                self._last_rendered_mirror = self.mirror_preview
+                self._last_rendered_size = preview_size
             return
         self._show_placeholder()
 
@@ -484,15 +643,21 @@ class MainWindow(ttk.Frame):
             color = "#1b7f3a" if len(candidates) > 0 else MUTED
             can_start = False
             can_stop = True
-        self.hand_info.configure(text=text, foreground=color)
+        self._configure_cached("hand_info", self.hand_info, text=text, foreground=color)
 
-        self.start_hand_button.configure(
-            state="normal" if can_start else "disabled"
+        self._configure_cached(
+            "start_hand_btn",
+            self.start_hand_button,
+            state="normal" if can_start else "disabled",
         )
-        self.stop_hand_button.configure(
-            state="normal" if can_stop else "disabled"
+        self._configure_cached(
+            "stop_hand_btn",
+            self.stop_hand_button,
+            state="normal" if can_stop else "disabled",
         )
-        self.gesture_control_button.configure(
+        self._configure_cached(
+            "gesture_ctrl_btn",
+            self.gesture_control_button,
             state="normal" if camera_on else "disabled",
             text="Disable Desktop Gesture Control" if self.gesture_mouse.active else "Enable Desktop Gesture Control",
         )
@@ -510,21 +675,25 @@ class MainWindow(ttk.Frame):
     ) -> None:
         camera_source_box = getattr(self, "camera_source_box", None)
         if camera_source_box is not None:
-            camera_source_box.configure(
-                state="readonly" if state in ("off", "error") else "disabled"
+            self._configure_cached(
+                "camera_source_box",
+                camera_source_box,
+                state="readonly" if state in ("off", "error") else "disabled",
             )
-        self.state_value.configure(
+        self._configure_cached(
+            "state_value",
+            self.state_value,
             text={"off": "OFF", "starting": "STARTING", "on": "ON", "stopping": "STOPPING", "error": "ERROR"}.get(state, state.upper()),
-            foreground={ "off": MUTED, "starting": ACCENT, "on": "#1b7f3a", "stopping": "#e8a838", "error": DANGER }.get(state, TEXT),
+            foreground={"off": MUTED, "starting": ACCENT, "on": "#65e6b3" if hasattr(self, "water_backdrop") else "#1b7f3a", "stopping": "#e8a838", "error": DANGER}.get(state, TEXT),
         )
         if state == "on" and width > 0 and height > 0:
-            self.resolution_value.configure(text=f"{width} × {height}")
+            self._configure_cached("resolution_value", self.resolution_value, text=f"{width} × {height}")
         else:
-            self.resolution_value.configure(text="—")
+            self._configure_cached("resolution_value", self.resolution_value, text="—")
         if state == "on" and fps > 0:
-            self.fps_value.configure(text=f"{fps:.0f} FPS")
+            self._configure_cached("fps_value", self.fps_value, text=f"{fps:.0f} FPS")
         else:
-            self.fps_value.configure(text="—")
+            self._configure_cached("fps_value", self.fps_value, text="—")
 
         requested = f"Requested {REQUESTED_WIDTH} × {REQUESTED_HEIGHT} at {REQUESTED_FPS} FPS."
         if state == "error" and message:
@@ -533,56 +702,95 @@ class MainWindow(ttk.Frame):
             notice = message
         else:
             notice = requested
-        self.notice_value.configure(text=notice)
+        self._configure_cached("notice_value", self.notice_value, text=notice)
 
         if state == "starting":
-            self.toggle_button.configure(state="disabled", text="Opening Camera…")
+            self._configure_cached("toggle_button", self.toggle_button, state="disabled", text="Opening Camera…")
         elif state == "stopping":
-            self.toggle_button.configure(state="disabled", text="Turning Camera OFF")
+            self._configure_cached("toggle_button", self.toggle_button, state="disabled", text="Turning Camera OFF")
         elif state == "on":
-            self.toggle_button.configure(state="normal", text="Turn Camera OFF")
+            self._configure_cached("toggle_button", self.toggle_button, state="normal", text="Turn Camera OFF")
         else:
-            self.toggle_button.configure(state="normal", text="Turn Camera ON")
+            self._configure_cached("toggle_button", self.toggle_button, state="normal", text="Turn Camera ON")
+
+    def _active_preview_label(self):
+        return self.preview_label
 
     def _preview_size(self) -> tuple[int, int]:
-        width = self.preview_label.winfo_width()
-        height = self.preview_label.winfo_height()
-        if width < 200 or height < 120:
+        target = self._active_preview_label()
+        width = target.winfo_width()
+        height = target.winfo_height()
+        if width < 160 or height < 90:
+            if target is not self.preview_label:
+                return 340, 176
             return 800, 450
         return width, height
 
     def _show_placeholder(self) -> None:
+        target = self._active_preview_label()
         size = self._preview_size()
         if self._placeholder is None or self._placeholder_size != size:
             image = _placeholder_image(size[0], size[1])
             self._placeholder = ImageTk.PhotoImage(image)
             self._placeholder_size = size
-        if self._photo is not self._placeholder:
-            self.preview_label.configure(image=self._placeholder)
+        if self._photo is not self._placeholder or self._photo_target is not target:
+            target.configure(image=self._placeholder)
+            self._photo_target = target
         self._photo = self._placeholder
         self._photo_size = size
 
     def _show_frame(self, frame) -> None:
+        target = self._active_preview_label()
         width, height = self._preview_size()
         source_height, source_width = frame.shape[:2]
         scale = min(width / source_width, height / source_height)
-        display_width = max(1, int(source_width * scale))
-        display_height = max(1, int(source_height * scale))
+        display_width = max(1, min(width, int(source_width * scale)))
+        display_height = max(1, min(height, int(source_height * scale)))
         if (display_width, display_height) != (source_width, source_height):
             frame = cv2.resize(
                 frame,
                 (display_width, display_height),
-                interpolation=cv2.INTER_AREA if scale < 1.0 else cv2.INTER_LINEAR,
+                interpolation=cv2.INTER_LINEAR,
             )
         rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-        image = Image.fromarray(rgb)
-        fitted = Image.new("RGB", (width, height), VIDEO_BG)
-        fitted.paste(image, ((width - display_width) // 2, (height - display_height) // 2))
         size = (width, height)
-        if self._photo is None or self._photo is self._placeholder or self._photo_size != size:
+        if self._rgb_canvas is None or self._rgb_canvas_size != size:
+            self._rgb_canvas = np.empty((height, width, 3), dtype=np.uint8)
+            self._rgb_canvas[:, :] = self._video_bg_rgb
+            self._rgb_canvas_size = size
+            self._last_fit_box = None
+        fit_box = (display_width, display_height)
+        if fit_box != size and getattr(self, "_last_fit_box", None) != fit_box:
+            self._rgb_canvas[:, :] = self._video_bg_rgb
+        self._last_fit_box = fit_box
+        x0 = max(0, (width - display_width) // 2)
+        y0 = max(0, (height - display_height) // 2)
+        self._rgb_canvas[y0:y0 + display_height, x0:x0 + display_width] = rgb
+        if self._frame_corner_radius > 0:
+            mask_key = (display_width, display_height, self._frame_corner_radius)
+            if self._corner_mask_key != mask_key:
+                mask_img = Image.new("L", (display_width, display_height), 0)
+                ImageDraw.Draw(mask_img).rounded_rectangle(
+                    (0, 0, max(1, display_width - 1), max(1, display_height - 1)),
+                    radius=self._frame_corner_radius,
+                    fill=255,
+                )
+                self._corner_mask = np.asarray(mask_img, dtype=np.uint8) == 0
+                self._corner_mask_key = mask_key
+            if self._corner_mask is not None:
+                region = self._rgb_canvas[y0:y0 + display_height, x0:x0 + display_width]
+                region[self._corner_mask] = self._video_bg_rgb
+        fitted = Image.fromarray(self._rgb_canvas)
+        if (
+            self._photo is None
+            or self._photo is self._placeholder
+            or self._photo_size != size
+            or self._photo_target is not target
+        ):
             self._photo = ImageTk.PhotoImage(fitted)
-            self.preview_label.configure(image=self._photo)
+            target.configure(image=self._photo)
             self._photo_size = size
+            self._photo_target = target
         else:
             # Reuse the Tk image object between frames to reduce allocations
             # and avoid small preview flashes while the live feed is updating.

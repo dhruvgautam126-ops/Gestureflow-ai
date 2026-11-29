@@ -1,0 +1,60 @@
+# -*- mode: python ; coding: utf-8 -*-
+"""PyInstaller specification for standalone GestureFlow AI Windows distribution."""
+
+from pathlib import Path
+from PyInstaller.utils.hooks import collect_all
+
+project_root = Path(SPECPATH).resolve().parent
+mp_datas, mp_binaries, mp_hiddenimports = collect_all("mediapipe")
+
+datas = [
+    (str(project_root / "models" / "gesture" / "gesture_recognizer.task"), "models/gesture"),
+    (str(project_root / "models" / "gesture" / "pose_classifier.npz"), "models/gesture"),
+    (str(project_root / "models" / "gesture" / "README.md"), "models/gesture"),
+    (str(project_root / "LICENSES"), "LICENSES"),
+    (str(project_root / "README.md"), "."),
+    (str(project_root / "GUIDE.md"), "."),
+] + mp_datas
+
+a = Analysis(
+    [str(project_root / "gestureflow_ai" / "__main__.py")],
+    pathex=[str(project_root)],
+    binaries=mp_binaries,
+    datas=datas,
+    hiddenimports=mp_hiddenimports + [
+        "gestureflow_ai.pose_classifier",
+        "gestureflow_ai.air_grab",
+        "gestureflow_ai.ui.liquid_glass_window",
+        "gestureflow_ai.ui.device_share_window",
+        "gestureflow_ai.ui.water_effects",
+        "PIL._tkinter_finder",
+    ],
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=[],
+    noarchive=False,
+)
+pyz = PYZ(a.pure)
+
+exe = EXE(
+    pyz,
+    a.scripts,
+    [],
+    exclude_binaries=True,
+    name="GestureFlowAI",
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=True,
+    console=False,
+)
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.datas,
+    strip=False,
+    upx=True,
+    upx_exclude=[],
+    name="GestureFlowAI",
+)

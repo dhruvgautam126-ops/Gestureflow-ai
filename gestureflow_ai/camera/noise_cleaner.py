@@ -26,9 +26,9 @@ class CameraNoiseCleaner:
             return frame.copy()
 
         small_size = (max(1, round(width * self.scale)), max(1, round(height * self.scale)))
-        small = cv2.resize(frame, small_size, interpolation=cv2.INTER_AREA)
-        filtered = cv2.bilateralFilter(small, d=5, sigmaColor=28, sigmaSpace=5)
+        small = cv2.resize(frame, small_size, interpolation=cv2.INTER_LINEAR)
+        filtered = cv2.bilateralFilter(small, d=5, sigmaColor=24, sigmaSpace=4)
         cleaned = cv2.resize(filtered, (width, height), interpolation=cv2.INTER_LINEAR)
         if self.blend < 1.0:
-            cleaned = cv2.addWeighted(cleaned, self.blend, frame, 1.0 - self.blend, 0.0)
+            cv2.addWeighted(cleaned, self.blend, frame, 1.0 - self.blend, 0.0, dst=cleaned)
         return cleaned

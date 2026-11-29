@@ -119,18 +119,46 @@ class FrameCoordinator:
         In that mode, ``synced`` is false when the preview frame and results
         came from different camera packets.
         """
+        frame, res_dict, synced, _seq = self._compose_internal(
+            prefer_latest_frame=prefer_latest_frame
+        )
+        return frame, res_dict, synced
+
+    def compose_if_newer(
+        self,
+        *,
+        prefer_latest_frame: bool = False,
+        last_frame_seq: int | None = None,
+    ) -> tuple:
+        """Compose only copying the frame if ``frame_seq != last_frame_seq``."""
+        return self._compose_internal(
+            prefer_latest_frame=prefer_latest_frame,
+            skip_frame_copy_if_seq=last_frame_seq,
+        )
+
+    def _compose_internal(
+        self,
+        *,
+        prefer_latest_frame: bool = False,
+        skip_frame_copy_if_seq: int | None = None,
+    ) -> tuple:
         with self._lock:
             if not self._frame_history:
-                return None, {k: None for k in DetectorKind}, True
+                return None, {k: None for k in DetectorKind}, True, None
 
             enabled_kinds = [k for k, v in self._enabled.items() if v]
             frame_seqs = {pkt.seq: pkt for pkt in self._frame_history}
             if not frame_seqs:
-                return None, {k: None for k in DetectorKind}, True
+                return None, {k: None for k in DetectorKind}, True, None
 
             if not enabled_kinds:
                 latest_pkt = self._frame_history[-1]
-                return latest_pkt.frame.copy(), {k: None for k in DetectorKind}, True
+                frame = (
+                    None
+                    if skip_frame_copy_if_seq == latest_pkt.seq
+                    else latest_pkt.frame.copy()
+                )
+                return frame, {k: None for k in DetectorKind}, True, latest_pkt.seq
 
             common_seqs = set(frame_seqs.keys())
             for kind in enabled_kinds:
@@ -147,7 +175,12 @@ class FrameCoordinator:
                     k: (self._results[k] if k in enabled_kinds else None)
                     for k in DetectorKind
                 }
-                return latest_pkt.frame.copy(), res_dict, False
+                frame = (
+                    None
+                    if skip_frame_copy_if_seq == latest_pkt.seq
+                    else latest_pkt.frame.copy()
+                )
+                return frame, res_dict, False, latest_pkt.seq
 
             target_seq = max(common_seqs)
             target_pkt = frame_seqs[target_seq]
@@ -173,10 +206,16 @@ class FrameCoordinator:
                 if prefer_latest_frame
                 else target_pkt
             )
+            frame = (
+                None
+                if skip_frame_copy_if_seq == preview_pkt.seq
+                else preview_pkt.frame.copy()
+            )
             return (
-                preview_pkt.frame.copy(),
+                frame,
                 res_dict,
                 preview_pkt.seq == target_pkt.seq,
+                preview_pkt.seq,
             )
 
     def get_latest_result(self, kind: DetectorKind) -> WorkerResult | None:
