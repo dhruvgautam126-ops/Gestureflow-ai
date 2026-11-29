@@ -39,6 +39,7 @@ See also [`GUIDE.md`](GUIDE.md) for a quick feature & gesture walkthrough.
   python -m http.server 8000
   # Open http://localhost:8000/web/index.html in Chrome, Edge, or Safari
   ```
+- **Optional Full Desktop Cursor From Website:** Launch **`Run_Desktop_Bridge.bat`** (or `python -m gestureflow_ai --bridge`), click **🖥️ Desktop** in the website navbar, paste the Session Token, and connect to drive the full Windows OS cursor from the browser camera.
 
 ---
 
@@ -113,6 +114,7 @@ GestureFlow AI/
 ├── web/                     # Pure-browser 3D Jellyfish + MediaPipe Hands web experience
 ├── GUIDE.md                 # Feature & Air-Grab workflow quick guide
 ├── Install_GestureFlow_AI.bat
+├── Run_Desktop_Bridge.bat   # Optional localhost bridge for browser -> Windows OS cursor
 ├── Run_GestureFlow_AI.bat
 ├── requirements.txt         # Runtime Python dependencies
 ├── requirements-macos.txt   # macOS Apple Silicon pinned runtime dependencies

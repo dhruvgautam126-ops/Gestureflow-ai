@@ -229,7 +229,7 @@
 @media (max-width: 900px) {
   .tech-stack-panel { right: 12px; bottom: 12px; }
   .tech-stack-drawer { max-width: calc(100vw - 24px); }
-  .xpress-bubble { left: 12px; bottom: 12px; }
+  .xpress-bubble { left: 10px; bottom: 44px; transform: scale(0.76); transform-origin: bottom left; }
 }
 
 @media (prefers-reduced-motion: reduce) {

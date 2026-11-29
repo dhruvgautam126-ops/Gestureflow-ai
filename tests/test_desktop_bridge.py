@@ -1,0 +1,111 @@
+"""Tests for the authenticated localhost Desktop Cursor Bridge."""
+
+from __future__ import annotations
+
+import json
+import threading
+import urllib.error
+import urllib.request
+from unittest.mock import MagicMock
+
+from gestureflow_ai.desktop_bridge import (
+    DesktopBridgeState,
+    build_hand_pair_from_payload,
+    is_allowed_origin,
+    start_bridge_server,
+)
+
+
+def _sample_landmarks(x_offset: float = 0.0) -> list[dict[str, float]]:
+    return [{"x": min(0.99, 0.35 + x_offset + i * 0.005), "y": 0.40 + i * 0.004, "z": 0.0} for i in range(21)]
+
+
+class TestDesktopBridgeSecurityAndMapping:
+    def test_origin_whitelist_and_token_verification(self):
+        assert is_allowed_origin(None)
+        assert is_allowed_origin("http://localhost:8000")
+        assert is_allowed_origin("http://127.0.0.1:5500")
+        assert is_allowed_origin("https://dhruvgautam126-ops.github.io")
+        assert not is_allowed_origin("https://evil.example.com")
+        assert not is_allowed_origin("javascript:alert(1)")
+
+        state = DesktopBridgeState(token="SECRET99", controller=MagicMock())
+        assert state.verify_token("SECRET99")
+        assert not state.verify_token("WRONG")
+        assert not state.verify_token(None)
+
+    def test_build_hand_pair_mirrors_x_and_maps_gesture_aliases(self):
+        cands, tracks, seq = build_hand_pair_from_payload(
+            {
+                "landmarks": _sample_landmarks(),
+                "gesture": "VICTORY",
+                "handedness": "Right",
+                "mirror": True,
+                "seq": 42,
+            }
+        )
+        assert seq == 42
+        assert len(cands) == 1 and len(tracks) == 1
+        assert abs(float(cands[0].image_points[0, 0]) - (1.0 - 0.35)) < 1e-4
+        assert cands[0].gesture == "PEACE"
+        assert tracks[0].stable_gesture == "PEACE"
+
+    def test_http_bridge_enforces_token_and_routes_landmarks(self):
+        mock_ctrl = MagicMock()
+        mock_ctrl.active = True
+        mock_ctrl._pointer_state_mode = "pointing"
+        mock_ctrl.start.return_value = True
+        mock_ctrl.update.return_value = "Pointing · Aim cursor"
+
+        server, state = start_bridge_server(port=0, token="AB12CD34", controller=mock_ctrl, auto_start=False)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+
+        try:
+            # 1. Health endpoint works with PNA headers
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/v1/health", timeout=3) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                assert data["ok"] is True
+                assert resp.headers.get("Access-Control-Allow-Private-Network") == "true"
+
+            # 2. Unauthorized POST rejected with 401
+            req_unauth = urllib.request.Request(
+                f"http://127.0.0.1:{port}/v1/landmarks",
+                data=json.dumps({"landmarks": _sample_landmarks()}).encode("utf-8"),
+                headers={"Content-Type": "application/json", "Origin": "https://dhruvgautam126-ops.github.io"},
+                method="POST",
+            )
+            try:
+                urllib.request.urlopen(req_unauth, timeout=3)
+                raise AssertionError("Expected 401 when X-GestureFlow-Token missing")
+            except urllib.error.HTTPError as exc:
+                assert exc.code == 401
+
+            # 3. Authenticated POST drives controller.update
+            req_ok = urllib.request.Request(
+                f"http://127.0.0.1:{port}/v1/landmarks",
+                data=json.dumps(
+                    {
+                        "landmarks": _sample_landmarks(),
+                        "gesture": "POINTING",
+                        "mirror": True,
+                        "seq": 7,
+                    }
+                ).encode("utf-8"),
+                headers={
+                    "Content-Type": "application/json",
+                    "Origin": "https://dhruvgautam126-ops.github.io",
+                    "X-GestureFlow-Token": "AB12CD34",
+                },
+                method="POST",
+            )
+            with urllib.request.urlopen(req_ok, timeout=3) as resp:
+                body = json.loads(resp.read().decode("utf-8"))
+                assert body["ok"] is True
+                assert body["status"] == "Pointing · Aim cursor"
+            assert mock_ctrl.update.called
+        finally:
+            state.stop()
+            server.shutdown()
+            server.server_close()

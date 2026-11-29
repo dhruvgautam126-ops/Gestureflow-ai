@@ -1,7 +1,8 @@
 /**
- * GestureFlow AI — Virtual Cursor & Water Ripples
- * Precision stabilized browser cursor with ballistic response, pre-pinch
- * stabilization, dwell ring SVG sync, real DOM hover/drag synthesis, and ripples.
+ * GestureFlow AI — Virtual Cursor & Water Ripples (GPU-Composited + Mobile Pointer)
+ * - Zero layout-reflow cursor movement via CSS translate3d()
+ * - Compact mobile/tablet touch & hand pointer support
+ * - Ballistic stabilization, pre-pinch damping, dwell ring sync & DOM drag synthesis
  */
 class VirtualCursor {
   constructor() {
@@ -12,7 +13,6 @@ class VirtualCursor {
       document.querySelector(".dwell-progress");
     this.cursorLabel = document.getElementById("cursor-label");
 
-    // Matches SVG circle r=18 in index.html (circumference ≈ 113.097)
     const r = this.dwellCircle ? Number(this.dwellCircle.getAttribute("r")) || 18 : 18;
     this.circumference = 2 * Math.PI * r;
     if (this.dwellCircle) {
@@ -20,12 +20,14 @@ class VirtualCursor {
       this.dwellCircle.style.strokeDashoffset = this.circumference.toFixed(2);
     }
 
-    // Cursor state
+    // Cursor coordinates
     this.x = window.innerWidth / 2;
     this.y = window.innerHeight / 2;
     this.targetX = this.x;
     this.targetY = this.y;
     this.visible = false;
+    this.isTouchPointer = false;
+    this.touchHideTimer = null;
 
     // Stabilization & smoothing parameters
     this.smoothing = 0.72;
@@ -46,25 +48,28 @@ class VirtualCursor {
     this.pinchStartedAt = 0;
     this.pinchRatio = 1.0;
     this.currentGesture = "NONE";
-    this.followRate = 14.0;
+    this.followRate = 18.0;
 
-    // DOM hover / drag synthesis
+    // DOM hit-test throttling
     this.dragTarget = null;
     this.dragStartX = 0;
     this.dragStartY = 0;
     this.lastHoverEl = null;
     this.lastDispatchedX = this.x;
     this.lastDispatchedY = this.y;
+    this.lastHitTestAt = 0;
     this.clickFlashTimer = null;
 
-    // Ripple & wake particle canvas
+    // Ripple canvas
     this.canvas = document.getElementById("water-ripples-canvas");
     this.ctx = this.canvas ? this.canvas.getContext("2d") : null;
     this.ripples = [];
+    this.hadRipples = false;
     this.lastWakeAt = 0;
     this.lastFrameTime = performance.now();
 
     this.initRipples();
+    this.initMobileTouchPointer();
 
     this.update = this.update.bind(this);
     requestAnimationFrame(this.update);
@@ -91,7 +96,71 @@ class VirtualCursor {
     });
   }
 
+  /**
+   * Compact responsive pointer feedback when interacting on mobile / tablet touchscreens
+   */
+  initMobileTouchPointer() {
+    const isTouchEnv = () =>
+      window.innerWidth <= 900 ||
+      "ontouchstart" in window ||
+      (window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
+
+    const onTouch = (tx, ty) => {
+      if (!isTouchEnv() || window.handTrackingActive) return;
+      this.isTouchPointer = true;
+      this.followRate = 32.0;
+      this.targetX = tx;
+      this.targetY = ty;
+      if (!this.visible) {
+        this.x = tx;
+        this.y = ty;
+      }
+      if (this.cursorLabel) this.cursorLabel.textContent = "👆 TOUCH";
+      if (this.cursorEl) {
+        this.cursorEl.classList.add("mode-touch");
+        this.cursorEl.classList.remove("mode-pointing", "mode-pinch", "mode-scroll", "mode-locked");
+      }
+      this.show();
+      clearTimeout(this.touchHideTimer);
+      this.touchHideTimer = setTimeout(() => {
+        if (this.isTouchPointer && !window.handTrackingActive) {
+          this.hide();
+          this.isTouchPointer = false;
+        }
+      }, 1500);
+    };
+
+    window.addEventListener(
+      "touchstart",
+      (e) => {
+        if (e.touches && e.touches[0]) {
+          onTouch(e.touches[0].clientX, e.touches[0].clientY);
+          this.createRipple(e.touches[0].clientX, e.touches[0].clientY, {
+            radius: 6,
+            maxRadius: 52,
+            speed: 3.2,
+            color: "#00e5ff",
+            alpha: 0.5,
+          });
+        }
+      },
+      { passive: true }
+    );
+
+    window.addEventListener(
+      "touchmove",
+      (e) => {
+        if (e.touches && e.touches[0]) {
+          onTouch(e.touches[0].clientX, e.touches[0].clientY);
+        }
+      },
+      { passive: true }
+    );
+  }
+
   setHandTarget(normX, normY, isMirrored = true, pinchRatio = 1.0) {
+    this.isTouchPointer = false;
+    if (this.cursorEl) this.cursorEl.classList.remove("mode-touch");
     this.show();
 
     const mx = isMirrored ? 1.0 - normX : normX;
@@ -110,9 +179,9 @@ class VirtualCursor {
     const distNorm = Math.hypot(dxNorm, dyNorm);
 
     const prePinchDamp = !this.isPinching && pinchRatio < 0.62;
-    const deadzone = prePinchDamp ? 0.0058 : 0.0020;
+    const deadzone = prePinchDamp ? 0.0056 : 0.0018;
 
-    let stepRate = 16.0;
+    let stepRate = 18.0;
     if (distNorm > deadzone) {
       const ratio = (distNorm - deadzone) / distNorm;
       const effDx = dxNorm * ratio;
@@ -122,21 +191,21 @@ class VirtualCursor {
       let gainScale = 1.0;
       if (prePinchDamp) {
         gainScale = 0.44;
-        stepRate = 6.5;
+        stepRate = 7.5;
       } else if (speedNorm < 0.010) {
-        gainScale = 0.72;
-        stepRate = 10.5;
+        gainScale = 0.74;
+        stepRate = 13.0;
       } else if (speedNorm > 0.030) {
-        gainScale = Math.min(1.38, 1.0 + (speedNorm - 0.030) * 6.5);
-        stepRate = 24.0;
+        gainScale = Math.min(1.40, 1.0 + (speedNorm - 0.030) * 6.5);
+        stepRate = 28.0;
       } else {
-        stepRate = 16.5;
+        stepRate = 19.0;
       }
 
       this.filteredNormX = Math.max(0.0, Math.min(1.0, this.filteredNormX + effDx * gainScale));
       this.filteredNormY = Math.max(0.0, Math.min(1.0, this.filteredNormY + effDy * gainScale));
     } else if (prePinchDamp) {
-      stepRate = 6.0;
+      stepRate = 7.0;
     }
     this.followRate = stepRate;
 
@@ -155,7 +224,6 @@ class VirtualCursor {
   updateFromHand(landmarks, evalResult, isMirrored = true, now = performance.now()) {
     if (!landmarks || landmarks.length < 21) return;
 
-    // Hybrid index tip + PIP knuckle anchor eliminates trigger flexion jitter
     const tip = landmarks[8];
     const pip = landmarks[6];
     const anchorX = tip.x * 0.72 + pip.x * 0.28;
@@ -309,8 +377,7 @@ class VirtualCursor {
       return;
     }
     const clamped = Math.max(0, Math.min(1, progress));
-    const offset = this.circumference * (1 - clamped);
-    this.dwellCircle.style.strokeDashoffset = offset;
+    this.dwellCircle.style.strokeDashoffset = this.circumference * (1 - clamped);
   }
 
   dispatchClick(type = "left", x = null, y = null) {
@@ -386,23 +453,25 @@ class VirtualCursor {
     const dt = Math.max(0.001, Math.min(0.05, (now - this.lastFrameTime) / 1000));
     this.lastFrameTime = now;
 
-    const alpha = 1.0 - Math.exp(-this.followRate * dt);
-    const prevX = this.x;
-    const prevY = this.y;
-    this.x += (this.targetX - this.x) * alpha;
-    this.y += (this.targetY - this.y) * alpha;
+    if (this.visible) {
+      const alpha = 1.0 - Math.exp(-this.followRate * dt);
+      const prevX = this.x;
+      const prevY = this.y;
+      this.x += (this.targetX - this.x) * alpha;
+      this.y += (this.targetY - this.y) * alpha;
 
-    const frameSpeed = Math.hypot(this.x - prevX, this.y - prevY);
+      const frameSpeed = Math.hypot(this.x - prevX, this.y - prevY);
 
-    if (this.cursorEl && this.visible) {
-      this.cursorEl.style.left = `${this.x}px`;
-      this.cursorEl.style.top = `${this.y}px`;
+      if (this.cursorEl) {
+        // GPU-composited transform avoids triggering CSS layout reflow every frame
+        this.cursorEl.style.transform = `translate3d(${this.x.toFixed(2)}px, ${this.y.toFixed(2)}px, 0) translate(-50%, -50%)`;
+      }
 
       if (window.petDog && typeof window.petDog.setTarget === "function") {
         window.petDog.setTarget(this.x, this.y);
       }
 
-      if (frameSpeed > 14 && now - this.lastWakeAt > 65) {
+      if (frameSpeed > 14 && now - this.lastWakeAt > 75 && !this.isTouchPointer) {
         this.lastWakeAt = now;
         this.createRipple(this.x, this.y, {
           radius: 5,
@@ -414,32 +483,36 @@ class VirtualCursor {
         });
       }
 
-      const dispatchDist = Math.hypot(this.x - this.lastDispatchedX, this.y - this.lastDispatchedY);
-      if (dispatchDist > 0.6 || this.wasPinching) {
-        this.lastDispatchedX = this.x;
-        this.lastDispatchedY = this.y;
-        const hoverEl = document.elementFromPoint(this.x, this.y) || document.body;
+      if (!this.isTouchPointer) {
+        const dispatchDist = Math.hypot(this.x - this.lastDispatchedX, this.y - this.lastDispatchedY);
+        const canHitTest = now - this.lastHitTestAt >= 28 || this.wasPinching;
+        if ((dispatchDist > 2.2 || this.wasPinching) && canHitTest) {
+          this.lastHitTestAt = now;
+          this.lastDispatchedX = this.x;
+          this.lastDispatchedY = this.y;
+          const hoverEl = document.elementFromPoint(this.x, this.y) || document.body;
 
-        const interactive = hoverEl && hoverEl.closest
-          ? hoverEl.closest("button, .btn, .win-btn, .pet-dog, .tech-stack-toggle, .tech-badge, .chip, select")
-          : null;
-        if (interactive !== this.lastHoverEl) {
-          if (this.lastHoverEl) this.lastHoverEl.classList.remove("virtual-hover");
-          this.lastHoverEl = interactive;
-          if (this.lastHoverEl) this.lastHoverEl.classList.add("virtual-hover");
-        }
+          const interactive = hoverEl && hoverEl.closest
+            ? hoverEl.closest("button, .btn, .win-btn, .pet-dog, .tech-stack-toggle, .tech-badge, .chip, select")
+            : null;
+          if (interactive !== this.lastHoverEl) {
+            if (this.lastHoverEl) this.lastHoverEl.classList.remove("virtual-hover");
+            this.lastHoverEl = interactive;
+            if (this.lastHoverEl) this.lastHoverEl.classList.add("virtual-hover");
+          }
 
-        if (hoverEl) {
-          hoverEl.dispatchEvent(
-            new MouseEvent("mousemove", {
-              bubbles: true,
-              cancelable: false,
-              view: window,
-              clientX: this.x,
-              clientY: this.y,
-              buttons: this.wasPinching ? 1 : 0,
-            })
-          );
+          if (hoverEl) {
+            hoverEl.dispatchEvent(
+              new MouseEvent("mousemove", {
+                bubbles: true,
+                cancelable: false,
+                view: window,
+                clientX: this.x,
+                clientY: this.y,
+                buttons: this.wasPinching ? 1 : 0,
+              })
+            );
+          }
         }
       }
     }
@@ -449,6 +522,14 @@ class VirtualCursor {
 
   renderRipples() {
     if (!this.ctx || !this.canvas) return;
+    if (this.ripples.length === 0) {
+      if (this.hadRipples) {
+        this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+        this.hadRipples = false;
+      }
+      return;
+    }
+    this.hadRipples = true;
 
     this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
 

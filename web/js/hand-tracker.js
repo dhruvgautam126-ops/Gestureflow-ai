@@ -1,7 +1,9 @@
 /**
- * GestureFlow AI — Hand Tracker & Camera Pipeline
- * Connects to webcam/phone camera, runs MediaPipe Hands at 2-hand balance,
- * resizes overlay canvas accurately on loadedmetadata, and renders cyan reticle landmarks.
+ * GestureFlow AI — High-FPS Mobile & Desktop Hand Tracker Pipeline
+ * - Uses Lite WASM modelComplexity=0 on mobile/fast mode for snappy 30-60 FPS
+ * - Tracks 1 primary hand cleanly to cut WASM compute in half
+ * - Replaces slow Canvas 2D shadowBlur with fast two-pass layered glow
+ * - Supports requestVideoFrameCallback to avoid reprocessing identical frames
  */
 
 class HandTracker {
@@ -18,12 +20,17 @@ class HandTracker {
 
     this.ctx = this.canvas ? this.canvas.getContext("2d") : null;
 
+    this.isMobileDevice =
+      window.innerWidth <= 900 ||
+      /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || "");
+
     this.stream = null;
     this.hands = null;
     this.cameraUtils = null;
     this.isActive = false;
     this.isMirror = true;
     this.sendingFrame = false;
+    this.vfcHandle = null;
 
     this.selectedDeviceId = null;
     this.onResultsCallback = null;
@@ -57,10 +64,11 @@ class HandTracker {
       });
 
       this.hands.setOptions({
-        maxNumHands: 2,
-        modelComplexity: 1,
+        maxNumHands: 1,
+        // Lite model runs ~2x faster on phones and midrange laptops with smooth tracking
+        modelComplexity: 0,
         minDetectionConfidence: 0.45,
-        minTrackingConfidence: 0.40,
+        minTrackingConfidence: 0.42,
       });
 
       this.hands.onResults((results) => {
@@ -121,10 +129,14 @@ class HandTracker {
       this.initMediaPipe();
     }
 
+    const reqW = this.isMobileDevice ? 480 : 640;
+    const reqH = this.isMobileDevice ? 360 : 480;
+
     const constraints = {
       video: {
-        width: { ideal: 640 },
-        height: { ideal: 480 },
+        width: { ideal: reqW },
+        height: { ideal: reqH },
+        frameRate: { ideal: 30, max: 60 },
         facingMode: "user",
       },
       audio: false,
@@ -141,40 +153,64 @@ class HandTracker {
       await this.video.play();
 
       this.isActive = true;
+      window.handTrackingActive = true;
       if (this.cameraPlaceholder) this.cameraPlaceholder.style.display = "none";
       this.updateResolutionLabel();
       this.populateCameraDevices();
 
-      if (window.Camera) {
-        this.cameraUtils = new window.Camera(this.video, {
-          onFrame: async () => {
-            if (!this.hands || !this.isActive || this.sendingFrame) return;
-            if (this.video.readyState < 2) return;
-            this.sendingFrame = true;
-            try {
-              await this.hands.send({ image: this.video });
-            } catch (err) {
-              console.warn("Hand frame skipped:", err);
-            } finally {
-              this.sendingFrame = false;
-            }
-          },
-          width: 640,
-          height: 480,
-        });
-        this.cameraUtils.start();
-      } else {
-        this.runCustomFrameLoop();
-      }
-
+      this.startFramePump();
       return true;
     } catch (err) {
       console.error("Camera access error:", err);
       this.showPlaceholderMessage(
         "Camera Permission Needed",
-        "Allow browser camera access or connect a webcam, then click Allow Camera again."
+        "Allow browser camera access or connect a webcam, then tap Allow Camera again."
       );
       return false;
+    }
+  }
+
+  startFramePump() {
+    const processFrame = async () => {
+      if (!this.isActive || !this.hands) return;
+      if (this.video.readyState >= 2 && !this.sendingFrame) {
+        this.sendingFrame = true;
+        try {
+          await this.hands.send({ image: this.video });
+        } catch (err) {
+          console.warn("Hand frame skipped:", err);
+        } finally {
+          this.sendingFrame = false;
+        }
+      }
+      if (!this.isActive) return;
+      if (typeof this.video.requestVideoFrameCallback === "function") {
+        this.vfcHandle = this.video.requestVideoFrameCallback(processFrame);
+      } else {
+        requestAnimationFrame(processFrame);
+      }
+    };
+
+    if (typeof this.video.requestVideoFrameCallback === "function") {
+      this.vfcHandle = this.video.requestVideoFrameCallback(processFrame);
+    } else if (window.Camera) {
+      this.cameraUtils = new window.Camera(this.video, {
+        onFrame: async () => {
+          if (!this.hands || !this.isActive || this.sendingFrame || this.video.readyState < 2) return;
+          this.sendingFrame = true;
+          try {
+            await this.hands.send({ image: this.video });
+          } catch (_) {
+          } finally {
+            this.sendingFrame = false;
+          }
+        },
+        width: this.isMobileDevice ? 480 : 640,
+        height: this.isMobileDevice ? 360 : 480,
+      });
+      this.cameraUtils.start();
+    } else {
+      requestAnimationFrame(processFrame);
     }
   }
 
@@ -184,27 +220,14 @@ class HandTracker {
     if (this.cameraPlaceholder) this.cameraPlaceholder.style.display = "flex";
   }
 
-  runCustomFrameLoop() {
-    const loop = async () => {
-      if (!this.isActive) return;
-      if (this.video.readyState >= 2 && this.hands && !this.sendingFrame) {
-        this.sendingFrame = true;
-        try {
-          await this.hands.send({ image: this.video });
-        } catch (err) {
-          console.warn("Custom loop frame error:", err);
-        } finally {
-          this.sendingFrame = false;
-        }
-      }
-      requestAnimationFrame(loop);
-    };
-    requestAnimationFrame(loop);
-  }
-
   stopCamera() {
     this.isActive = false;
+    window.handTrackingActive = false;
     this.sendingFrame = false;
+    if (this.vfcHandle && typeof this.video?.cancelVideoFrameCallback === "function") {
+      try { this.video.cancelVideoFrameCallback(this.vfcHandle); } catch (_) {}
+      this.vfcHandle = null;
+    }
     if (this.cameraUtils && this.cameraUtils.stop) {
       try { this.cameraUtils.stop(); } catch (_) {}
     }
@@ -220,7 +243,7 @@ class HandTracker {
     }
     this.showPlaceholderMessage(
       "Physical Camera Required",
-      'Click "Start Camera" to enable native browser gesture control.'
+      'Tap "Start Camera" to enable native browser gesture control.'
     );
     if (this.handsDetectedEl) this.handsDetectedEl.textContent = "🙌 0 Hands Detected";
   }
@@ -276,57 +299,53 @@ class HandTracker {
     }
 
     hands.forEach((landmarks) => {
-      ctx.lineWidth = 2.6;
-      ctx.strokeStyle = "rgba(0, 229, 255, 0.78)";
-      ctx.shadowColor = "#00f0ff";
-      ctx.shadowBlur = 8;
+      // Fast dual-pass Canvas 2D stroke avoids costly CPU shadowBlur
+      ctx.beginPath();
+      for (let i = 0; i < this.connections.length; i++) {
+        const [p1, p2] = this.connections[i];
+        ctx.moveTo(landmarks[p1].x * w, landmarks[p1].y * h);
+        ctx.lineTo(landmarks[p2].x * w, landmarks[p2].y * h);
+      }
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = "rgba(0, 229, 255, 0.22)";
+      ctx.stroke();
 
-      this.connections.forEach(([p1, p2]) => {
-        const pt1 = landmarks[p1];
-        const pt2 = landmarks[p2];
-        ctx.beginPath();
-        ctx.moveTo(pt1.x * w, pt1.y * h);
-        ctx.lineTo(pt2.x * w, pt2.y * h);
-        ctx.stroke();
-      });
+      ctx.lineWidth = 2.2;
+      ctx.strokeStyle = "rgba(0, 229, 255, 0.88)";
+      ctx.stroke();
 
-      ctx.shadowBlur = 0;
-      landmarks.forEach((pt, jIdx) => {
-        const px = pt.x * w;
-        const py = pt.y * h;
+      for (let jIdx = 0; jIdx < landmarks.length; jIdx++) {
+        const px = landmarks[jIdx].x * w;
+        const py = landmarks[jIdx].y * h;
 
         if (jIdx === 8) {
-          // Index fingertip optical targeting halo
           ctx.beginPath();
-          ctx.arc(px, py, 8.5, 0, Math.PI * 2);
+          ctx.arc(px, py, 8, 0, Math.PI * 2);
           ctx.strokeStyle = "#55ffbb";
           ctx.lineWidth = 1.8;
           ctx.stroke();
 
           ctx.fillStyle = "#00f0ff";
           ctx.beginPath();
-          ctx.arc(px, py, 4.2, 0, Math.PI * 2);
+          ctx.arc(px, py, 4, 0, Math.PI * 2);
           ctx.fill();
         } else if (jIdx === 4) {
           ctx.fillStyle = "#b84dff";
           ctx.beginPath();
-          ctx.arc(px, py, 5, 0, Math.PI * 2);
+          ctx.arc(px, py, 4.5, 0, Math.PI * 2);
           ctx.fill();
-          ctx.strokeStyle = "#ffffff";
-          ctx.lineWidth = 1.2;
-          ctx.stroke();
         } else if (jIdx === 12 || jIdx === 16 || jIdx === 20) {
           ctx.fillStyle = "#00e5ff";
           ctx.beginPath();
-          ctx.arc(px, py, 4, 0, Math.PI * 2);
+          ctx.arc(px, py, 3.6, 0, Math.PI * 2);
           ctx.fill();
         } else {
           ctx.fillStyle = "rgba(255, 255, 255, 0.85)";
           ctx.beginPath();
-          ctx.arc(px, py, 2.5, 0, Math.PI * 2);
+          ctx.arc(px, py, 2.2, 0, Math.PI * 2);
           ctx.fill();
         }
-      });
+      }
     });
 
     ctx.restore();

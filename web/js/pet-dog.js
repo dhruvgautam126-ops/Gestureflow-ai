@@ -153,17 +153,22 @@ class PetDogCompanion {
       }
     }
 
-    // Position container
-    this.container.style.left = `${this.x}px`;
-    this.container.style.top = `${this.y}px`;
+    // GPU-composited container positioning (zero CSS layout reflow)
+    this.container.style.transform = `translate3d(${this.x.toFixed(1)}px, ${this.y.toFixed(1)}px, 0) translate(-50%, -50%)`;
 
-    const sprite = document.getElementById("dog-sprite");
-    if (sprite) {
-      const scaleX = this.facingRight ? 1 : -1;
-      sprite.style.transform = `scaleX(${scaleX})`;
+    if (this.facingRight !== this.lastRenderedFacing) {
+      this.lastRenderedFacing = this.facingRight;
+      const sprite = document.getElementById("dog-sprite");
+      if (sprite) {
+        sprite.style.transform = `scaleX(${this.facingRight ? 1 : -1})`;
+      }
     }
 
-    this.drawDog();
+    // Throttle stationary redraws slightly to save battery on phones
+    if (this.state === "FOLLOWING" || (Math.floor(this.breathePhase * 3) !== this.lastBreatheTick)) {
+      this.lastBreatheTick = Math.floor(this.breathePhase * 3);
+      this.drawDog();
+    }
   }
 
   /**

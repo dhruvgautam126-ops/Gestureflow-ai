@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
   <title>🌊 GestureFlow AI — In-Browser Hand Gesture &amp; 3D Jellyfish</title>
 
@@ -12,13 +12,13 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="css/style.css?v=4">
-  <link rel="stylesheet" href="css/brand-additions.css?v=4">
+  <link rel="stylesheet" href="css/style.css?v=5">
+  <link rel="stylesheet" href="css/brand-additions.css?v=5">
 
   <!-- Local Self-Contained Libraries -->
-  <script src="js/three.min.js?v=4"></script>
-  <script src="js/camera_utils.js?v=4"></script>
-  <script src="js/hands.js?v=4"></script>
+  <script src="js/three.min.js?v=5"></script>
+  <script src="js/camera_utils.js?v=5"></script>
+  <script src="js/hands.js?v=5"></script>
 </head>
 <body class="theme-liquid-glass">
 
@@ -109,12 +109,17 @@
           <path d="M23 7l-7 5 7 5V7z"/>
           <rect x="1" y="5" width="15" height="14" rx="2" ry="2"/>
         </svg>
-        <span id="btn-camera-text">Start Camera</span>
+        <span id="btn-camera-text"><span class="hide-xs">Start </span>Camera</span>
+      </button>
+
+      <!-- Full Desktop Cursor Bridge -->
+      <button id="btn-desktop-modal" class="btn btn-secondary glass-btn-text" title="Control Full Windows Desktop Cursor">
+        <span id="btn-desktop-label">🖥️ <span class="hide-xs">Desktop</span></span>
       </button>
 
       <!-- Connect Other Devices / Share -->
       <button id="btn-devices-modal" class="btn btn-secondary glass-btn-text" title="Use on Mobile, Tablet &amp; Other Devices">
-        <span>📱 Other Devices</span>
+        <span>📱 <span class="hide-xs">Other Devices</span></span>
       </button>
 
       <!-- Sound Mute/Unmute -->
@@ -309,14 +314,65 @@
     <div class="bubble-text">Made with ❤️ Xpress<br>✨ · GestureFlow AI · ✨</div>
   </div>
 
+  <!-- ======================================================== -->
+  <!-- 7. FULL DESKTOP CURSOR ACCESS BRIDGE MODAL               -->
+  <!-- ======================================================== -->
+  <div class="modal-backdrop hidden" id="desktop-modal">
+    <div class="modal-card glass-card">
+      <div class="modal-header">
+        <div class="modal-title">
+          <span class="modal-icon">🖥️</span>
+          <h3>Full Windows Desktop Cursor Access</h3>
+        </div>
+        <button class="btn-close" id="btn-close-desktop" title="Close">×</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-subtitle">
+          Browsers isolate web tabs from moving your OS mouse across other apps. Use either method below for full Windows cursor control:
+        </p>
+
+        <div class="device-access-box">
+          <div class="access-row">
+            <span class="access-label">🌉 Bridge Status:</span>
+            <span class="bridge-status-pill" id="bridge-status-text">Disconnected</span>
+          </div>
+          <div class="bridge-connect-row">
+            <input type="text" id="bridge-token-input" class="bridge-token-input" placeholder="Paste 8-char Token from Run_Desktop_Bridge.bat" maxlength="24" autocomplete="off">
+            <button class="btn btn-primary btn-sm" id="btn-bridge-connect">🔗 Connect Desktop</button>
+            <button class="btn btn-danger btn-sm hidden" id="btn-bridge-disconnect">🛑 Disconnect</button>
+          </div>
+          <div class="access-instruction">
+            <strong>⚡ Option A — Control Desktop From This Website:</strong>
+            <ol>
+              <li>Download or open the GestureFlow AI folder on Windows.</li>
+              <li>Double-click <code>Run_Desktop_Bridge.bat</code> (or run <code>python -m gestureflow_ai --bridge</code>).</li>
+              <li>Copy the <strong>Session Token</strong> shown in the bridge terminal, paste above, and click <strong>Connect Desktop</strong>.</li>
+            </ol>
+          </div>
+        </div>
+
+        <div class="device-access-box">
+          <div class="access-instruction">
+            <strong>🚀 Option B — Standalone Native Desktop App (Lowest Latency):</strong>
+            <p style="margin-top:4px;">Double-click <code>Run_GestureFlow_AI.bat</code> (or run <code>python -m gestureflow_ai</code>) for direct native Windows cursor injection, the 10-sign calibrated 3D pose engine, Mini Floating Video Window, and Wi-Fi Air-Grab file sharing.</p>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-primary" id="btn-desktop-done">✅ Done</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Scripts -->
-  <script src="js/brand-script.js?v=4"></script>
-  <script src="js/audio-engine.js?v=4"></script>
-  <script src="js/jellyfish3d.js?v=4"></script>
-  <script src="js/pet-dog.js?v=4"></script>
-  <script src="js/gesture-engine.js?v=4"></script>
-  <script src="js/hand-tracker.js?v=4"></script>
-  <script src="js/virtual-cursor.js?v=4"></script>
-  <script src="js/app.js?v=4"></script>
+  <script src="js/brand-script.js?v=5"></script>
+  <script src="js/audio-engine.js?v=5"></script>
+  <script src="js/jellyfish3d.js?v=5"></script>
+  <script src="js/pet-dog.js?v=5"></script>
+  <script src="js/gesture-engine.js?v=5"></script>
+  <script src="js/hand-tracker.js?v=5"></script>
+  <script src="js/virtual-cursor.js?v=5"></script>
+  <script src="js/desktop-bridge.js?v=5"></script>
+  <script src="js/app.js?v=5"></script>
 </body>
 </html>

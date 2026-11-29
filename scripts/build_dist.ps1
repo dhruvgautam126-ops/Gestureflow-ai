@@ -20,10 +20,11 @@ New-Item -ItemType Directory -Path $PortableDir -Force | Out-Null
 
 $TopFiles = @(
     'README.md',
-    'CBSE_EXPO_GUIDE.md',
+    'GUIDE.md',
     'requirements.txt',
     'SECURITY.md',
     'Run_GestureFlow_AI.bat',
+    'Run_Desktop_Bridge.bat',
     'Install_GestureFlow_AI.bat'
 )
 foreach ($file in $TopFiles) {

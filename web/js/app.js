@@ -1,6 +1,6 @@
 /**
  * GestureFlow AI — Main Application Orchestrator
- * Connects HandTracker, GestureEngine, VirtualCursor, Jellyfish3D & PetDogCompanion.
+ * Optimized for smooth desktop + phone performance & optional Localhost Desktop Bridge.
  */
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -16,21 +16,25 @@ document.addEventListener("DOMContentLoaded", () => {
 
   const gestures = new window.GestureEngine();
   const tracker = new window.HandTracker();
+  const bridge = window.DesktopBridgeClient ? new window.DesktopBridgeClient() : null;
+  window.desktopBridge = bridge;
 
   let isTrackingPaused = false;
   let dwellBadgeUntil = 0;
+  let lastHudKey = "";
+  let lastPinchDisplayed = "";
 
-  // 1. Platform / Device Badge with clean emojis
+  // 1. Platform / Device Badge
   function detectPlatform() {
     const ua = navigator.userAgent || "";
-    const isMobile = /iPhone|Android|webOS|BlackBerry|IEMobile|Opera Mini/i.test(ua);
     const isTablet = /iPad|Android/i.test(ua) && !/Mobile/i.test(ua);
+    const isMobile = /iPhone|Android|webOS|BlackBerry|IEMobile|Opera Mini/i.test(ua) && !isTablet;
     const isMac = /Macintosh|Mac OS X/i.test(ua);
     const isWin = /Windows/i.test(ua);
 
     let label = "🖥️ Desktop PC";
-    if (isTablet) label = "📲 Tablet Device";
-    else if (isMobile) label = "📱 Mobile Device";
+    if (isTablet) label = "📲 Tablet";
+    else if (isMobile) label = "📱 Mobile";
     else if (isMac) label = "🍎 macOS";
     else if (isWin) label = "💻 Windows PC";
 
@@ -44,7 +48,7 @@ document.addEventListener("DOMContentLoaded", () => {
   }
   detectPlatform();
 
-  // 2. Real-time FPS Counter
+  // 2. Lightweight Real-Time FPS Counter
   let frameCount = 0;
   let lastTime = performance.now();
   const fpsEl = document.getElementById("fps-counter");
@@ -65,6 +69,7 @@ document.addEventListener("DOMContentLoaded", () => {
   // 3. Hand Tracking Pipeline
   tracker.onResultsCallback = (results) => {
     const hands = results.multiHandLandmarks;
+    const worldHands = results.multiHandWorldLandmarks;
 
     if (!hands || hands.length === 0) {
       updateGestureHUD(
@@ -75,10 +80,12 @@ document.addEventListener("DOMContentLoaded", () => {
       );
       gestures.resetDwell();
       cursor.hide();
+      if (bridge && bridge.connected) bridge.notifyNoHand();
       return;
     }
 
     const landmarks = hands[0];
+    const worldLandmarks = worldHands && worldHands[0] ? worldHands[0] : null;
     const handedness =
       results.multiHandedness && results.multiHandedness[0]
         ? results.multiHandedness[0].label
@@ -90,9 +97,10 @@ document.addEventListener("DOMContentLoaded", () => {
     if (isTrackingPaused) {
       cursor.hide();
       gestures.resetDwell();
+      if (bridge && bridge.connected) bridge.notifyNoHand();
       updateGestureHUD(
         "TRACKING PAUSED",
-        "Show 🤟 again or move hand away to resume",
+        "Show 🤟 again to resume",
         "⏸️",
         evalResult.pinchRatio,
         "I LOVE YOU"
@@ -102,7 +110,11 @@ document.addEventListener("DOMContentLoaded", () => {
 
     cursor.updateFromHand(landmarks, evalResult, tracker.isMirror, now);
 
-    // Only allow dwell progression during steady pointing without pinch
+    // Forward landmarks to local Desktop Bridge if user connected it
+    if (bridge && bridge.connected) {
+      bridge.sendLandmarks(landmarks, worldLandmarks, evalResult.gesture, handedness, tracker.isMirror);
+    }
+
     const canDwell = evalResult.gesture === "POINTING" && !evalResult.isPinching;
     gestures.updateDwell(cursor.x, cursor.y, now * 0.001, canDwell);
 
@@ -116,41 +128,49 @@ document.addEventListener("DOMContentLoaded", () => {
       POINTING: { icon: "☝️", desc: "Aim with index tip to move cursor" },
       PINCH: { icon: "🤏", desc: "Hold to drag or tap-pinch to click" },
       "THUMBS UP": { icon: "👍", desc: "Left-click target element" },
-      "CLOSED FIST": { icon: "✊", desc: "Right-click / context menu" },
+      "CLOSED FIST": { icon: "✊", desc: "Right-click / lock cursor on desktop" },
       "OPEN HAND": { icon: "🖐️", desc: "Move hand up/down to scroll & glide" },
       VICTORY: { icon: "✌️", desc: "Double-click action" },
       "THUMBS DOWN": { icon: "👎", desc: "Close popup or navigate back" },
       "I LOVE YOU": { icon: "🤟", desc: "Pause / Resume tracking" },
       UNKNOWN: { icon: "✋", desc: "Form a clear gesture" },
     };
-    return map[gesture] || { icon: "✋", desc: "Form a clear gesture" };
+    return map[gesture] || { icon: "✋", desc: "Form a gesture" };
   }
 
   function updateGestureHUD(name, desc, icon, pinchRatio, activeChipName = name) {
+    const pinchStr = pinchRatio.toFixed(2);
+    if (pinchStr !== lastPinchDisplayed) {
+      lastPinchDisplayed = pinchStr;
+      const pinchValEl = document.getElementById("pinch-value");
+      const pinchFillEl = document.getElementById("pinch-fill");
+      if (pinchValEl) pinchValEl.textContent = pinchStr;
+      if (pinchFillEl) {
+        const fillPct = Math.max(0, Math.min(100, (1.0 - Math.min(1.0, pinchRatio)) * 100));
+        pinchFillEl.style.width = `${fillPct.toFixed(0)}%`;
+      }
+    }
+
+    const hudKey = `${name}|${desc}|${icon}|${activeChipName}`;
+    if (hudKey === lastHudKey) return;
+    lastHudKey = hudKey;
+
     const nameEl = document.getElementById("gesture-name");
     const descEl = document.getElementById("gesture-action");
     const orbEl = document.getElementById("gesture-orb");
-    const pinchValEl = document.getElementById("pinch-value");
-    const pinchFillEl = document.getElementById("pinch-fill");
 
     if (nameEl) nameEl.textContent = name;
     if (descEl) descEl.textContent = desc;
     if (orbEl) orbEl.textContent = icon;
-
-    if (pinchValEl) pinchValEl.textContent = pinchRatio.toFixed(2);
-    if (pinchFillEl) {
-      const fillPct = Math.max(0, Math.min(100, (1.0 - Math.min(1.0, pinchRatio)) * 100));
-      pinchFillEl.style.width = `${fillPct}%`;
-    }
 
     document.querySelectorAll(".chip").forEach((chip) => {
       chip.classList.toggle("active", chip.dataset.gesture === activeChipName);
     });
   }
 
-  // 4. Gesture Action Callbacks
+  // 4. Gesture Action Callbacks (paused automatically when Desktop Bridge is driving OS cursor)
   gestures.onClickAction = (type) => {
-    if (isTrackingPaused) return;
+    if (isTrackingPaused || (bridge && bridge.connected)) return;
     if (type === "dwell") {
       dwellBadgeUntil = performance.now() + 900;
       cursor.dispatchClick("left");
@@ -164,10 +184,13 @@ document.addEventListener("DOMContentLoaded", () => {
     if (action === "TOGGLE_PAUSE") {
       isTrackingPaused = !isTrackingPaused;
       if (audio) audio.playGestureTone("pause");
-    } else if (action === "BACK" && !isTrackingPaused) {
+    } else if (action === "BACK" && !isTrackingPaused && !(bridge && bridge.connected)) {
       const devicesModal = document.getElementById("devices-modal");
+      const desktopModal = document.getElementById("desktop-modal");
       const techDrawer = document.getElementById("tech-stack-drawer");
-      if (devicesModal && !devicesModal.classList.contains("hidden")) {
+      if (desktopModal && !desktopModal.classList.contains("hidden")) {
+        desktopModal.classList.add("hidden");
+      } else if (devicesModal && !devicesModal.classList.contains("hidden")) {
         devicesModal.classList.add("hidden");
       } else if (techDrawer && !techDrawer.hasAttribute("hidden")) {
         techDrawer.setAttribute("hidden", "");
@@ -180,7 +203,7 @@ document.addEventListener("DOMContentLoaded", () => {
   };
 
   gestures.onScrollAction = (deltaY) => {
-    if (isTrackingPaused) return;
+    if (isTrackingPaused || (bridge && bridge.connected)) return;
     const modalBody = document.querySelector(".modal-backdrop:not(.hidden) .modal-card");
     if (modalBody && modalBody.scrollHeight > modalBody.clientHeight) {
       modalBody.scrollBy({ top: deltaY, behavior: "auto" });
@@ -202,14 +225,15 @@ document.addEventListener("DOMContentLoaded", () => {
   async function handleCamToggle() {
     const started = await tracker.toggleCamera();
     if (started) {
-      if (btnCamText) btnCamText.textContent = "🛑 Stop Camera";
+      if (btnCamText) btnCamText.innerHTML = '🛑 <span class="hide-xs">Stop Camera</span><span class="show-xs-inline">Stop</span>';
       if (btnToggleCam) btnToggleCam.classList.add("btn-danger");
       cursor.show();
       if (audio) audio.playWaterDrop(520);
     } else {
-      if (btnCamText) btnCamText.textContent = "Start Camera";
+      if (btnCamText) btnCamText.innerHTML = '<span class="hide-xs">Start </span>Camera';
       if (btnToggleCam) btnToggleCam.classList.remove("btn-danger");
       cursor.hide();
+      if (bridge && bridge.connected) bridge.notifyNoHand();
     }
   }
 
@@ -222,14 +246,9 @@ document.addEventListener("DOMContentLoaded", () => {
   if (btnToggleAudio) {
     btnToggleAudio.addEventListener("click", () => {
       const isMuted = audio.toggleMute();
-      if (isMuted) {
-        iconSoundOn.classList.add("hidden");
-        iconSoundOff.classList.remove("hidden");
-      } else {
-        iconSoundOn.classList.remove("hidden");
-        iconSoundOff.classList.add("hidden");
-        audio.playWaterDrop(620);
-      }
+      iconSoundOn.classList.toggle("hidden", isMuted);
+      iconSoundOff.classList.toggle("hidden", !isMuted);
+      if (!isMuted) audio.playWaterDrop(620);
     });
   }
 
@@ -244,35 +263,77 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  // 6. Connect Other Devices Modal
-  const btnDevices = document.getElementById("btn-devices-modal");
-  const devicesModal = document.getElementById("devices-modal");
-  const btnCloseDevices = document.getElementById("btn-close-devices");
-  const btnDevicesDone = document.getElementById("btn-devices-done");
-  const btnCopyUrl = document.getElementById("btn-copy-url");
-
-  if (btnDevices && devicesModal) {
-    const showModal = () => {
-      devicesModal.classList.remove("hidden");
+  // 6. Modals (Other Devices + Full Desktop Access Bridge)
+  function wireModal(triggerId, modalId, closeIds = []) {
+    const trigger = document.getElementById(triggerId);
+    const modal = document.getElementById(modalId);
+    if (!trigger || !modal) return null;
+    const show = () => {
+      modal.classList.remove("hidden");
       if (audio) audio.playWaterDrop(580);
     };
-    const hideModal = () => devicesModal.classList.add("hidden");
-
-    btnDevices.addEventListener("click", showModal);
-    if (btnCloseDevices) btnCloseDevices.addEventListener("click", hideModal);
-    if (btnDevicesDone) btnDevicesDone.addEventListener("click", hideModal);
-    devicesModal.addEventListener("click", (e) => {
-      if (e.target === devicesModal) hideModal();
+    const hide = () => modal.classList.add("hidden");
+    trigger.addEventListener("click", show);
+    closeIds.forEach((cid) => {
+      const el = document.getElementById(cid);
+      if (el) el.addEventListener("click", hide);
     });
+    modal.addEventListener("click", (e) => {
+      if (e.target === modal) hide();
+    });
+    return { show, hide, modal, trigger };
+  }
 
-    if (btnCopyUrl) {
-      btnCopyUrl.addEventListener("click", () => {
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(window.location.href).catch(() => {});
+  wireModal("btn-devices-modal", "devices-modal", ["btn-close-devices", "btn-devices-done"]);
+  const desktopModalCtrl = wireModal("btn-desktop-modal", "desktop-modal", ["btn-close-desktop", "btn-desktop-done"]);
+
+  const btnCopyUrl = document.getElementById("btn-copy-url");
+  if (btnCopyUrl) {
+    btnCopyUrl.addEventListener("click", () => {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(window.location.href).catch(() => {});
+      }
+      btnCopyUrl.textContent = "Copied! ✅";
+      setTimeout(() => (btnCopyUrl.textContent = "📋 Copy"), 2000);
+    });
+  }
+
+  // Desktop Bridge Modal Wiring
+  if (bridge && desktopModalCtrl) {
+    const btnDeskTrigger = desktopModalCtrl.trigger;
+    const statusBadge = document.getElementById("bridge-status-text");
+    const tokenInput = document.getElementById("bridge-token-input");
+    const btnConnect = document.getElementById("btn-bridge-connect");
+    const btnDisconnect = document.getElementById("btn-bridge-disconnect");
+
+    bridge.onStatusChange = (text, isConnected) => {
+      if (statusBadge) {
+        statusBadge.textContent = text;
+        statusBadge.classList.toggle("connected", Boolean(isConnected));
+      }
+      if (btnDeskTrigger) {
+        btnDeskTrigger.classList.toggle("bridge-active", Boolean(isConnected));
+        const label = document.getElementById("btn-desktop-label");
+        if (label) {
+          label.innerHTML = isConnected
+            ? '🖥️ <span class="hide-xs">Desktop Live</span>'
+            : '🖥️ <span class="hide-xs">Desktop</span>';
         }
-        btnCopyUrl.textContent = "Copied! ✅";
-        setTimeout(() => (btnCopyUrl.textContent = "Copy"), 2000);
+      }
+      if (btnConnect) btnConnect.classList.toggle("hidden", Boolean(isConnected));
+      if (btnDisconnect) btnDisconnect.classList.toggle("hidden", !isConnected);
+    };
+
+    if (btnConnect) {
+      btnConnect.addEventListener("click", async () => {
+        const ok = await bridge.connect(tokenInput ? tokenInput.value : "");
+        if (ok && !tracker.isActive) {
+          await handleCamToggle();
+        }
       });
+    }
+    if (btnDisconnect) {
+      btnDisconnect.addEventListener("click", () => bridge.disconnect());
     }
   }
 

@@ -55,3 +55,10 @@ python -m http.server 8000
 ```
 
 > Camera permissions in modern browsers require `https://` or `http://localhost` / `http://127.0.0.1`.
+
+---
+
+## 📱 Mobile, Tablet & Full Desktop Bridge
+- Responsive phone & tablet layout with GPU-deformed bell/plankton shaders, fast `modelComplexity: 0` WASM tracking, `touch-action: none` 360° swipe canvas, and a compact **`28×28px` touch & hand pointer**.
+- Use the camera dropdown selector inside the tracker header when switching front/rear lenses.
+- **Full Windows Desktop Access:** Click **🖥️ Desktop** in the header and connect to the authenticated localhost bridge (`Run_Desktop_Bridge.bat` / `python -m gestureflow_ai --bridge`) using its Session Token, or run `Run_GestureFlow_AI.bat` directly.
