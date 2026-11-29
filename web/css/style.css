@@ -5,26 +5,26 @@
 
 :root {
   /* Flowing RGB dynamic custom properties (updated in real-time by jellyfish3d.js) */
-  --jelly-rgb-primary: #ffffff;
-  --jelly-rgb-secondary: #ffffff;
-  --jelly-rgb-glow: rgba(255, 255, 255, 0.45);
-  --jelly-ambient-bg: rgba(255, 255, 255, 0.12);
+  --jelly-rgb-primary: #00e5ff;
+  --jelly-rgb-secondary: #9d4edd;
+  --jelly-rgb-glow: rgba(0, 229, 255, 0.42);
+  --jelly-ambient-bg: rgba(0, 229, 255, 0.12);
 
   /* Deep Liquid Glass Palette */
-  --bg-deep: #000000;
-  --surface-card: rgba(255, 255, 255, 0.06);
-  --surface-card-hover: rgba(255,255,255,0.08);
-  --border-glass: rgba(255, 255, 255, 0.22);
-  --border-glass-bright: rgba(255, 255, 255, 0.42);
+  --bg-deep: #01040a;
+  --surface-card: rgba(6, 15, 30, 0.62);
+  --surface-card-hover: rgba(12, 28, 52, 0.72);
+  --border-glass: rgba(140, 220, 255, 0.22);
+  --border-glass-bright: rgba(0, 229, 255, 0.55);
 
   /* Text & Accents */
   --text-main: #ffffff;
-  --text-muted: #a8a8a8;
-  --text-dim: #777777;
-  --accent-cyan: #ffffff;
-  --accent-green: #ffffff;
-  --accent-orange: #ffffff;
-  --accent-red: #ffffff;
+  --text-muted: #b4cde2;
+  --text-dim: #7390ac;
+  --accent-cyan: #00e5ff;
+  --accent-green: #55ffbb;
+  --accent-orange: #ffb703;
+  --accent-red: #ff4d6d;
 
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-mono: 'JetBrains Mono', monospace;
@@ -319,11 +319,12 @@ html, body {
 
 .cursor-dwell-fill {
   fill: none;
-  stroke: #ffffff;
+  stroke: var(--jelly-rgb-primary);
   stroke-width: 2.5;
   stroke-linecap: round;
   stroke-dasharray: 113.1;
   stroke-dashoffset: 113.1;
+  filter: drop-shadow(0 0 6px var(--jelly-rgb-primary));
   transition: stroke-dashoffset 0.05s linear;
 }
 
@@ -526,8 +527,19 @@ html, body {
 }
 
 .btn-primary:hover {
-  background: linear-gradient(135deg, #cccccc 0%, #888888 100%);
-  box-shadow: 0 6px 20px rgba(66, 183, 214, 0.55);
+  background: linear-gradient(135deg, #ffffff 0%, #8deaff 100%);
+  box-shadow: 0 6px 22px rgba(0, 229, 255, 0.55);
+}
+
+.btn-danger {
+  background: linear-gradient(135deg, #ff4d6d 0%, #c9184a 100%) !important;
+  color: #ffffff !important;
+  border: 1px solid rgba(255, 130, 155, 0.8) !important;
+  box-shadow: 0 4px 16px rgba(255, 77, 109, 0.4) !important;
+}
+
+.btn-danger:hover {
+  background: linear-gradient(135deg, #ff6b86 0%, #e01e5a 100%) !important;
 }
 
 .btn-secondary {
@@ -557,6 +569,10 @@ html, body {
   color: #ffffff;
 }
 
+.hidden:not(.modal-backdrop):not(.virtual-cursor) {
+  display: none !important;
+}
+
 .btn-icon {
   width: 17px;
   height: 17px;
@@ -579,9 +595,9 @@ html, body {
 
 .camera-floating-window {
   position: fixed;
-  bottom: 24px;
+  bottom: 76px;
   right: 24px;
-  width: 280px;
+  width: 292px;
   z-index: 1000;
   pointer-events: auto;
   overflow: hidden;
@@ -628,12 +644,40 @@ html, body {
 
 .win-btn {
   background: transparent;
-  border: none;
+  border: 1px solid transparent;
   color: var(--text-muted);
   cursor: pointer;
   font-size: 13px;
   padding: 2px 6px;
-  border-radius: 4px;
+  border-radius: 5px;
+  transition: all 0.16s ease;
+}
+
+.win-btn:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.win-btn.active {
+  border-color: rgba(0, 229, 255, 0.45);
+  background: rgba(0, 229, 255, 0.14);
+  color: #ffffff;
+}
+
+.cam-select {
+  max-width: 112px;
+  font-size: 10px;
+  font-family: var(--font-mono);
+  background: rgba(4, 12, 24, 0.9);
+  color: var(--text-main);
+  border: 1px solid var(--border-glass);
+  border-radius: 5px;
+  padding: 2px 5px;
+  outline: none;
+}
+
+.cam-select.hidden {
+  display: none;
 }
 
 .camera-body {
@@ -703,6 +747,7 @@ html, body {
   bottom: 6px;
   left: 8px;
   right: 8px;
+  z-index: 6;
   background: rgba(0,0,0, 0.75);
   backdrop-filter: blur(4px);
   padding: 3px 8px;
@@ -797,7 +842,7 @@ html, body {
 .meter-fill {
   height: 100%;
   width: 0%;
-  background: linear-gradient(90deg, #ffffff, #ffffff);
+  background: linear-gradient(90deg, var(--jelly-rgb-primary), var(--jelly-rgb-secondary));
   border-radius: 999px;
   transition: width 0.05s linear;
 }
@@ -860,6 +905,8 @@ html, body {
 
 .modal-card {
   max-width: 580px;
+  max-height: 90vh;
+  overflow-y: auto;
   width: 100%;
   padding: 24px;
   display: flex;
@@ -982,12 +1029,12 @@ html, body {
   .gesture-hud {
     right: 14px;
     top: 76px;
-    width: 240px;
+    width: 248px;
   }
   .camera-floating-window {
     right: 14px;
-    bottom: 14px;
-    width: 220px;
+    bottom: 72px;
+    width: 230px;
   }
 }
 
@@ -1003,5 +1050,18 @@ html, body {
   }
   .device-tips-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-height: 700px) {
+  .gesture-hud {
+    top: 82px;
+    width: 266px;
+    padding: 10px 12px;
+    gap: 7px;
+  }
+  .camera-floating-window {
+    width: 248px;
+    bottom: 68px;
   }
 }

@@ -1,13 +1,12 @@
 /**
  * GestureFlow AI — 3D Bioluminescent Medusae Jellyfish Simulation
- * Referenced from Particulate-Medusae & Lively Wallpaper:
- * - Real-time 3D Three.js soft-body translucent bell with sinusoidal rhythmic pulse
- * - Cascading trailing multi-joint tentacles and undulating oral arms
- * - Complete 360° Trackball / Orbit Cursor Control:
- *   Hold and drag with mouse or virtual hand cursor to rotate 360° across any axis with smooth inertia!
- * - Automatic flowing RGB bioluminescent color cycling every second
- * - Synchronized auto ambient lighting & auto ambient background flowing in real-time
- * - High-performance WebGL rendering optimized for 60-120 FPS
+ * Faithful recreation of the Particulate-Medusae / Lively Wallpaper aesthetic:
+ * - Translucent Fresnel-shaded glass bell with scalloped rim & propagating stroke wave
+ * - Luminous meridian structural ribs & glowing synchrotron margin particles
+ * - 4 internal glowing gastric pouches + 4 twisted undulating oral arms
+ * - Velocity-reactive silky cascading tentacles with head-to-tail fadeout
+ * - Deep ocean bioluminescent plankton bokeh & smooth flowing RGB color cycling
+ * - 360° cursor/hand-pinch spin with smooth inertia & click propulsion pulse
  */
 
 class Jellyfish3D {
@@ -15,27 +14,32 @@ class Jellyfish3D {
     this.canvas = document.getElementById(canvasId);
     this.container = document.getElementById("jellyfish-container");
 
-    // Three.js Core
     this.scene = null;
     this.camera = null;
     this.renderer = null;
 
-    // Jellyfish components
     this.jellyGroup = null;
     this.bellMesh = null;
-    this.innerCoreMesh = null;
+    this.bellMat = null;
+    this.bellRimDots = null;
+    this.bellRibs = [];
+    this.bellRings = [];
+    this.corePouches = [];
     this.oralArms = [];
     this.tentacles = [];
     this.dustParticles = null;
+    this.glowTexture = null;
 
-    // Flowing RGB Colors
-    this.hue = 0; // Monochrome black-white
-    this.colorCycleSpeed = 1.0; // Cycles flowing every second
-    this.primaryColor = new THREE.Color("#ffffff");
-    this.secondaryColor = new THREE.Color("#ffffff");
+    // Flowing RGB bioluminescent palette state
+    this.colorCycleSpeed = 0.22;
+    this.huePhase = 0.56; // Start in electric cyan-cobalt spectrum
+    this.primaryColor = new THREE.Color(0x00e5ff);
+    this.secondaryColor = new THREE.Color(0x9d4edd);
+    this.accentColor = new THREE.Color(0xff4da6);
 
-    // 360° Trackball / Drag Interaction Physics
+    // 360° Trackball / Drag Physics
     this.isDragging = false;
+    this.dragMoved = 0;
     this.prevPointerX = 0;
     this.prevPointerY = 0;
     this.rotationVelocityX = 0;
@@ -43,33 +47,54 @@ class Jellyfish3D {
     this.damping = 0.94;
     this.sensitivity = 0.0075;
 
-    // Swimming Stroke Physics
+    // Swimming propulsion & depth drift
     this.swimPhase = 0;
-    this.swimSpeed = 1.5;
+    this.swimSpeed = 1.25;
     this.pulsePower = 0;
-    this.secondaryPulse = 0;
     this.modeTimer = 0;
+    this.depthOffset = 0;
+    this.targetDepthOffset = 0;
+    this.lastFrameTs = performance.now();
 
     this.init();
   }
 
+  /**
+   * Procedural soft circular radial glow sprite texture (eliminates harsh square GL points)
+   */
+  createSoftGlowTexture() {
+    const size = 64;
+    const c = document.createElement("canvas");
+    c.width = size;
+    c.height = size;
+    const ctx = c.getContext("2d");
+    const grad = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+    grad.addColorStop(0.0, "rgba(255, 255, 255, 1.0)");
+    grad.addColorStop(0.25, "rgba(255, 255, 255, 0.72)");
+    grad.addColorStop(0.6, "rgba(255, 255, 255, 0.18)");
+    grad.addColorStop(1.0, "rgba(255, 255, 255, 0.0)");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+    const tex = new THREE.CanvasTexture(c);
+    tex.needsUpdate = true;
+    return tex;
+  }
+
   init() {
-    if (!window.THREE) {
-      console.error("Three.js not loaded.");
+    if (!window.THREE || !this.canvas) {
+      console.error("Three.js or jellyfish canvas unavailable.");
       return;
     }
 
     const width = window.innerWidth;
     const height = window.innerHeight;
 
-    // 1. Scene
     this.scene = new THREE.Scene();
 
-    // 2. Camera with deep perspective
-    this.camera = new THREE.PerspectiveCamera(36, width / height, 0.1, 1000);
-    this.camera.position.set(0, 0, 15);
+    // Framed so both glowing bell AND full cascading tentacle skirt fit cleanly inside viewport
+    this.camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 200);
+    this.camera.position.set(0, -0.7, 13.8);
 
-    // 3. Renderer with antialiasing and alpha
     this.renderer = new THREE.WebGLRenderer({
       canvas: this.canvas,
       antialias: true,
@@ -77,292 +102,437 @@ class Jellyfish3D {
       powerPreference: "high-performance",
     });
     this.renderer.setSize(width, height);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 
-    // 4. Bioluminescent Underwater Lighting
-    const ambientLight = new THREE.AmbientLight(0x06121f, 1.8);
+    this.glowTexture = this.createSoftGlowTexture();
+
+    // Subtle deep-sea lighting for oral arms & core depth
+    const ambientLight = new THREE.AmbientLight(0x0b1c36, 1.4);
     this.scene.add(ambientLight);
 
-    this.pointLightPrimary = new THREE.PointLight(this.primaryColor, 3.8, 32);
-    this.pointLightPrimary.position.set(0, 2, 4);
+    this.pointLightPrimary = new THREE.PointLight(this.primaryColor, 3.2, 26);
+    this.pointLightPrimary.position.set(0, 2.5, 4);
     this.scene.add(this.pointLightPrimary);
 
-    this.pointLightSecondary = new THREE.PointLight(this.secondaryColor, 2.8, 28);
-    this.pointLightSecondary.position.set(0, -3, 2);
+    this.pointLightSecondary = new THREE.PointLight(this.secondaryColor, 2.4, 24);
+    this.pointLightSecondary.position.set(0, -3.5, 3);
     this.scene.add(this.pointLightSecondary);
 
-    // 5. Build Medusae Jellyfish Geometry
     this.buildMedusae();
-
-    // 6. Ambient Bio-luminescent Plankton / Dust
     this.buildAmbientDust();
-
-    // 7. Event Listeners for 360° Cursor interaction
     this.bindControls();
 
-    // 8. Start High-Performance Animation Loop
     this.animate = this.animate.bind(this);
     requestAnimationFrame(this.animate);
   }
 
+  /**
+   * Sculpt organic medusa profile height & radius for normalized meridian t in [0..1]
+   */
+  sampleBellProfile(t, theta) {
+    const phi = t * Math.PI * 0.56;
+    const scallop = 1.0 + Math.cos(theta * 16) * 0.032 * Math.pow(t, 2.0);
+    const flare = 1.0 + Math.pow(t, 3.2) * 0.16;
+    const r = 2.15 * Math.sin(phi) * scallop * flare;
+    const y = 1.85 * Math.cos(phi) - 0.18 + Math.cos(theta * 16) * 0.04 * Math.pow(t, 2.2);
+    return { r, y };
+  }
+
   buildMedusae() {
     this.jellyGroup = new THREE.Group();
-    this.jellyGroup.position.set(0, 0.6, 0);
+    this.jellyGroup.position.set(0, 1.35, 0);
+    // Natural graceful pelagic swimming pitch
+    this.jellyGroup.rotation.set(-0.18, 0.25, 0.12);
     this.scene.add(this.jellyGroup);
 
-    // A. Outer Bell (Umbrella) with soft-body dome curve
-    const bellRadius = 3.4;
-    const radialSegments = 96;
-    const heightSegments = 56;
+    // 1. Sculpted Translucent Bioluminescent Bell (Custom Fresnel Shader)
+    const radialSegs = 64;
+    const heightSegs = 28;
+    const bellGeom = new THREE.BufferGeometry();
+    const vertCount = (heightSegs + 1) * (radialSegs + 1);
+    const positions = new Float32Array(vertCount * 3);
+    const normals = new Float32Array(vertCount * 3);
+    const uvs = new Float32Array(vertCount * 2);
+    const progressAttr = new Float32Array(vertCount);
+    const indices = [];
 
-    const bellGeom = new THREE.SphereGeometry(
-      bellRadius,
-      radialSegments,
-      heightSegments,
-      0,
-      Math.PI * 2,
-      0,
-      Math.PI * 0.58
-    );
+    let ptr = 0;
+    let uvPtr = 0;
+    let pPtr = 0;
+    for (let h = 0; h <= heightSegs; h++) {
+      const t = h / heightSegs;
+      for (let rIdx = 0; rIdx <= radialSegs; rIdx++) {
+        const u = rIdx / radialSegs;
+        const theta = u * Math.PI * 2;
+        const pt = this.sampleBellProfile(t, theta);
+        const x = Math.cos(theta) * pt.r;
+        const z = Math.sin(theta) * pt.r;
+        const y = pt.y;
+
+        positions[ptr] = x;
+        positions[ptr + 1] = y;
+        positions[ptr + 2] = z;
+
+        // Approximate outward smooth surface normal
+        const nx = Math.cos(theta) * Math.sin(Math.max(0.05, t) * Math.PI * 0.56);
+        const ny = Math.cos(t * Math.PI * 0.56);
+        const nz = Math.sin(theta) * Math.sin(Math.max(0.05, t) * Math.PI * 0.56);
+        const len = Math.hypot(nx, ny, nz) || 1;
+        normals[ptr] = nx / len;
+        normals[ptr + 1] = ny / len;
+        normals[ptr + 2] = nz / len;
+
+        uvs[uvPtr] = u;
+        uvs[uvPtr + 1] = t;
+        progressAttr[pPtr++] = t;
+
+        ptr += 3;
+        uvPtr += 2;
+      }
+    }
+
+    for (let h = 0; h < heightSegs; h++) {
+      for (let rIdx = 0; rIdx < radialSegs; rIdx++) {
+        const a = h * (radialSegs + 1) + rIdx;
+        const b = a + radialSegs + 1;
+        const c = a + 1;
+        const d = b + 1;
+        indices.push(a, b, c);
+        indices.push(c, b, d);
+      }
+    }
+
+    bellGeom.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    bellGeom.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
+    bellGeom.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
+    bellGeom.setAttribute("aProgress", new THREE.BufferAttribute(progressAttr, 1));
+    bellGeom.setIndex(indices);
     bellGeom.userData.basePositions = bellGeom.attributes.position.clone();
+    bellGeom.userData.radialSegs = radialSegs;
+    bellGeom.userData.heightSegs = heightSegs;
 
-    this.bellMaterial = new THREE.MeshPhysicalMaterial({
-      color: this.primaryColor,
-      emissive: this.primaryColor,
-      emissiveIntensity: 0.30,
-      roughness: 0.06,
-      metalness: 0.02,
-      transmission: 0.94, // glass-like liquid refraction
-      ior: 1.36,
+    this.bellMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uColorA: { value: this.primaryColor.clone() },
+        uColorB: { value: this.secondaryColor.clone() },
+        uAccent: { value: this.accentColor.clone() },
+        uTime: { value: 0 },
+        uPulse: { value: 0 },
+      },
+      vertexShader: `
+        attribute float aProgress;
+        varying float vProgress;
+        varying float vAzimuth;
+        varying vec3 vNormalView;
+        varying vec3 vViewPos;
+        void main() {
+          vProgress = aProgress;
+          vAzimuth = uv.x * 6.2831853;
+          vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+          vViewPos = -mvPos.xyz;
+          vNormalView = normalize(normalMatrix * normal);
+          gl_Position = projectionMatrix * mvPos;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uColorA;
+        uniform vec3 uColorB;
+        uniform vec3 uAccent;
+        uniform float uTime;
+        uniform float uPulse;
+        varying float vProgress;
+        varying float vAzimuth;
+        varying vec3 vNormalView;
+        varying vec3 vViewPos;
+        void main() {
+          vec3 N = normalize(vNormalView);
+          vec3 V = normalize(vViewPos);
+          float fresnel = pow(1.0 - abs(dot(N, V)), 2.25);
+
+          // Traveling bioluminescent wave from crown to scalloped rim
+          float pulseWave = 0.5 + 0.5 * sin(vProgress * 8.0 - uTime * 3.0);
+          float ribPattern = pow(0.5 + 0.5 * cos(vAzimuth * 16.0), 4.0);
+          float marginGlow = smoothstep(0.68, 1.0, vProgress);
+
+          vec3 bodyCol = mix(uColorA, uColorB, smoothstep(0.15, 0.92, vProgress));
+          bodyCol = mix(bodyCol, uAccent, marginGlow * 0.42 + pulseWave * 0.14);
+
+          float rimIntensity = fresnel * (0.68 + uPulse * 0.35);
+          float ribGlow = ribPattern * (0.14 + 0.22 * smoothstep(0.2, 0.9, vProgress));
+          float crownCore = exp(-vProgress * 3.2) * 0.22;
+
+          float alpha = clamp(0.05 + rimIntensity * 0.74 + ribGlow + marginGlow * 0.32 + crownCore, 0.04, 0.88);
+          vec3 finalCol = bodyCol * (0.75 + rimIntensity * 1.15 + ribGlow * 1.1);
+
+          gl_FragColor = vec4(finalCol, alpha);
+        }
+      `,
       transparent: true,
-      opacity: 0.42,
-      side: THREE.DoubleSide,
       depthWrite: false,
+      side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
     });
 
-    this.bellMesh = new THREE.Mesh(bellGeom, this.bellMaterial);
+    this.bellMesh = new THREE.Mesh(bellGeom, this.bellMat);
     this.jellyGroup.add(this.bellMesh);
 
-    // B. Inner Glowing Core & Gastric Pouches
-    const innerGeom = new THREE.SphereGeometry(1.5, 28, 28, 0, Math.PI * 2, 0, Math.PI * 0.52);
-    this.innerMaterial = new THREE.MeshBasicMaterial({
-      color: this.secondaryColor,
-      transparent: true,
-      opacity: 0.72,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    this.innerCoreMesh = new THREE.Mesh(innerGeom, this.innerMaterial);
-    this.innerCoreMesh.position.y = 0.35;
-    this.jellyGroup.add(this.innerCoreMesh);
-
-    // C. 4 Central Undulating Frilly Oral Arms
-    this.oralArms = [];
-    const armCount = 8;
-    for (let i = 0; i < armCount; i++) {
-      const angle = (i / armCount) * Math.PI * 2;
-      const armGeom = new THREE.CylinderGeometry(0.12, 0.012, 6.4, 10, 48);
-      armGeom.userData.basePositions = armGeom.attributes.position.clone();
-
-      const armMat = new THREE.MeshPhysicalMaterial({
-        color: this.secondaryColor,
-        emissive: this.secondaryColor,
-        emissiveIntensity: 0.28,
-        transmission: 0.9,
+    // 2. Luminous 4-Leaf Gastric Crown Core (delicate glowing organic pouches inside bell)
+    for (let g = 0; g < 4; g++) {
+      const ang = (g / 4) * Math.PI * 2 + Math.PI * 0.25;
+      const pouchGeom = new THREE.TorusGeometry(0.26, 0.036, 12, 32);
+      const pouchMat = new THREE.MeshBasicMaterial({
+        color: this.accentColor,
         transparent: true,
-        opacity: 0.38,
+        opacity: 0.30,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       });
-
-      const armMesh = new THREE.Mesh(armGeom, armMat);
-      armMesh.position.set(Math.cos(angle) * 0.45, -2.2, Math.sin(angle) * 0.45);
-      armMesh.userData = { angleOffset: angle, speedOffset: i * 0.6 };
-      this.jellyGroup.add(armMesh);
-      this.oralArms.push(armMesh);
+      const pouch = new THREE.Mesh(pouchGeom, pouchMat);
+      pouch.position.set(Math.cos(ang) * 0.38, 1.02, Math.sin(ang) * 0.38);
+      pouch.rotation.x = Math.PI * 0.48;
+      pouch.rotation.y = ang;
+      this.jellyGroup.add(pouch);
+      this.corePouches.push(pouch);
     }
 
-    // D. Marginal Cascading Tentacles (Ring of 28 flowing strands)
-    this.tentacles = [];
-    const tentacleCount = 64;
-    const segments = 40;
-    const baseLength = 7.0;
-
-    for (let i = 0; i < tentacleCount; i++) {
-      const angle = (i / tentacleCount) * Math.PI * 2;
-      // Alternate rim radius slightly + stagger length for a natural curtain
-      const isInner = i % 3 === 0;
-      const rimRadius = bellRadius * (isInner ? 0.72 : 0.9) * (0.95 + Math.random() * 0.1);
-      const originX = Math.cos(angle) * rimRadius;
-      const originZ = Math.sin(angle) * rimRadius;
-      const length = baseLength * (0.7 + Math.random() * 0.75);
-      const sway = 0.25 + Math.random() * 0.5;
-
-      const points = [];
-      for (let s = 0; s <= segments; s++) {
-        const t = s / segments;
-        // Curl outward gently as it descends
-        const spread = 1 + t * 0.18;
-        points.push(new THREE.Vector3(
-          originX * spread + Math.sin(t * Math.PI * 2 + angle) * 0.05,
-          -t * length,
-          originZ * spread + Math.cos(t * Math.PI * 2 + angle) * 0.05
-        ));
+    // 3. Delicate Meridian Ribs & Synaptic Rim Rings (organic Particulate-Medusae signature)
+    const ribCount = 32;
+    const ribSegs = 28;
+    for (let r = 0; r < ribCount; r++) {
+      const theta = (r / ribCount) * Math.PI * 2;
+      const pts = [];
+      for (let s = 0; s <= ribSegs; s++) {
+        const t = s / ribSegs;
+        const pt = this.sampleBellProfile(t, theta);
+        pts.push(new THREE.Vector3(Math.cos(theta) * pt.r * 1.005, pt.y + 0.006, Math.sin(theta) * pt.r * 1.005));
       }
-
-      const curve = new THREE.CatmullRomCurve3(points);
-      const tubeGeom = new THREE.TubeGeometry(curve, 40, isInner ? 0.018 : 0.026, 5, false);
-
-      const tentacleMat = new THREE.MeshBasicMaterial({
-        color: this.primaryColor,
+      const lineGeom = new THREE.BufferGeometry().setFromPoints(pts);
+      lineGeom.userData.theta = theta;
+      const lineMat = new THREE.LineBasicMaterial({
+        color: r % 2 === 0 ? this.primaryColor : this.secondaryColor,
         transparent: true,
-        opacity: isInner ? 0.30 : 0.48,
+        opacity: r % 2 === 0 ? 0.44 : 0.24,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       });
-
-      const tentacleMesh = new THREE.Mesh(tubeGeom, tentacleMat);
-      tentacleMesh.userData = {
-        angle: angle,
-        originX: originX,
-        originZ: originZ,
-        length: length,
-        segments: segments,
-        sway: sway,
-        isInner: isInner,
-        curve: curve,
-        tubeGeom: tubeGeom,
-      };
-
-      this.jellyGroup.add(tentacleMesh);
-      this.tentacles.push(tentacleMesh);
+      const rib = new THREE.Line(lineGeom, lineMat);
+      this.jellyGroup.add(rib);
+      this.bellRibs.push(rib);
     }
 
-    // E. White wireframe overlay (lines) + vertex dots — "nothing UI" look
-    const wireMat = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
-      wireframe: true,
-      transparent: true,
-      opacity: 0.20,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    this.wireMaterial = wireMat;
-
-    const bellWireGeom = bellGeom.clone();
-    this.bellWire = new THREE.Mesh(bellWireGeom, wireMat);
-    this.bellWire.scale.setScalar(1.012);
-    this.jellyGroup.add(this.bellWire);
-
-    // Concentric rim ribs (ellipse rings) for the skeletal medusa look
-    this.bellRings = [];
-    const ringSpecs = [
-      { r: bellRadius * 0.98, y: -0.05, op: 0.55 },
-      { r: bellRadius * 0.72, y: 0.35, op: 0.42 },
-      { r: bellRadius * 0.46, y: 0.78, op: 0.32 },
-      { r: bellRadius * 0.22, y: 1.18, op: 0.26 },
-    ];
-    ringSpecs.forEach((spec) => {
-      const ringPts = [];
-      const N = 128;
-      for (let i = 0; i <= N; i++) {
-        const a = (i / N) * Math.PI * 2;
-        ringPts.push(new THREE.Vector3(Math.cos(a) * spec.r, spec.y, Math.sin(a) * spec.r));
+    // Concentric Structural Nerve Rings
+    const ringTs = [0.36, 0.62, 0.84, 0.99];
+    ringTs.forEach((ringT, idx) => {
+      const ringSegs = 96;
+      const pts = [];
+      for (let i = 0; i <= ringSegs; i++) {
+        const theta = (i / ringSegs) * Math.PI * 2;
+        const pt = this.sampleBellProfile(ringT, theta);
+        pts.push(new THREE.Vector3(Math.cos(theta) * pt.r * 1.007, pt.y + 0.006, Math.sin(theta) * pt.r * 1.007));
       }
-      const ringGeom = new THREE.BufferGeometry().setFromPoints(ringPts);
-      const ringMat = new THREE.LineBasicMaterial({
-        color: 0xffffff,
+      const rGeom = new THREE.BufferGeometry().setFromPoints(pts);
+      rGeom.userData.ringT = ringT;
+      const rMat = new THREE.LineBasicMaterial({
+        color: idx === 3 ? this.accentColor : this.primaryColor,
         transparent: true,
-        opacity: spec.op,
+        opacity: idx === 3 ? 0.68 : 0.28,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       });
-      const ring = new THREE.Line(ringGeom, ringMat);
-      ring.userData.baseR = spec.r;
-      ring.userData.baseY = spec.y;
+      const ring = new THREE.Line(rGeom, rMat);
       this.jellyGroup.add(ring);
       this.bellRings.push(ring);
     });
 
-    // Radial spokes from apex to rim (bell "veins")
-    const spokeCount = 24;
-    this.bellSpokes = [];
-    for (let s = 0; s < spokeCount; s++) {
-      const a = (s / spokeCount) * Math.PI * 2;
-      const sp = [];
-      const steps = 24;
-      for (let k = 0; k <= steps; k++) {
-        const t = k / steps;
-        // Latitude arc from apex (top) down to rim
-        const phi = t * Math.PI * 0.58;
-        const r = Math.sin(phi) * bellRadius;
-        const y = Math.cos(phi) * bellRadius * 1.0 - (bellRadius * 0.42);
-        sp.push(new THREE.Vector3(Math.cos(a) * r, y + 1.4, Math.sin(a) * r));
+    // Soft Glowing Nodes on Bell Rim & Crown
+    const rimDotCount = 64;
+    const rimArr = new Float32Array(rimDotCount * 3);
+    const rimThetas = [];
+    for (let i = 0; i < rimDotCount; i++) {
+      const theta = (i / rimDotCount) * Math.PI * 2;
+      rimThetas.push(theta);
+      const pt = this.sampleBellProfile(0.985, theta);
+      rimArr[i * 3] = Math.cos(theta) * pt.r;
+      rimArr[i * 3 + 1] = pt.y;
+      rimArr[i * 3 + 2] = Math.sin(theta) * pt.r;
+    }
+    const rimDotGeom = new THREE.BufferGeometry();
+    rimDotGeom.setAttribute("position", new THREE.BufferAttribute(rimArr, 3));
+    rimDotGeom.userData.thetas = rimThetas;
+    this.rimDotsMat = new THREE.PointsMaterial({
+      color: this.accentColor,
+      map: this.glowTexture,
+      size: 0.19,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.bellRimDots = new THREE.Points(rimDotGeom, this.rimDotsMat);
+    this.jellyGroup.add(this.bellRimDots);
+
+    // 4. 4 Frilly Undulating Central Oral Arms (Multi-ribbon glowing curtains)
+    const armRibbonCount = 8;
+    const armSegs = 44;
+    const armLen = 4.6;
+    for (let i = 0; i < armRibbonCount; i++) {
+      const baseAngle = (i / armRibbonCount) * Math.PI * 2;
+      const radialSpread = 0.22 + (i % 2) * 0.22;
+      const pts = [];
+      const tArr = new Float32Array(armSegs + 1);
+      for (let s = 0; s <= armSegs; s++) {
+        const t = s / armSegs;
+        tArr[s] = t;
+        const spiral = baseAngle + t * 2.2;
+        const radius = radialSpread * (1.0 - t * 0.55);
+        pts.push(new THREE.Vector3(Math.cos(spiral) * radius, 0.72 - t * armLen, Math.sin(spiral) * radius));
       }
-      const spGeom = new THREE.BufferGeometry().setFromPoints(sp);
-      const spMat = new THREE.LineBasicMaterial({
-        color: 0xffffff,
+      const armGeom = new THREE.BufferGeometry().setFromPoints(pts);
+      armGeom.setAttribute("aT", new THREE.BufferAttribute(tArr, 1));
+      const armMat = new THREE.ShaderMaterial({
+        uniforms: {
+          uColorA: { value: this.secondaryColor.clone() },
+          uColorB: { value: this.accentColor.clone() },
+          uOpacity: { value: i % 2 === 0 ? 0.72 : 0.45 },
+        },
+        vertexShader: `
+          attribute float aT;
+          varying float vT;
+          void main() {
+            vT = aT;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 uColorA;
+          uniform vec3 uColorB;
+          uniform float uOpacity;
+          varying float vT;
+          void main() {
+            vec3 col = mix(uColorB, uColorA, vT);
+            float alpha = uOpacity * (1.0 - smoothstep(0.6, 1.0, vT));
+            gl_FragColor = vec4(col, alpha);
+          }
+        `,
         transparent: true,
-        opacity: 0.16,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       });
-      const spoke = new THREE.Line(spGeom, spMat);
-      this.jellyGroup.add(spoke);
-      this.bellSpokes.push(spoke);
+
+      const armLine = new THREE.Line(armGeom, armMat);
+      armLine.userData = {
+        baseAngle,
+        radialSpread,
+        armLen,
+        armSegs,
+        phaseOffset: i * 0.85,
+      };
+      this.jellyGroup.add(armLine);
+      this.oralArms.push(armLine);
     }
 
-    // Vertex point cloud over the bell (dots)
-    const dotPositions = bellGeom.attributes.position;
-    const dotGeom = new THREE.BufferGeometry();
-    const dotArr = new Float32Array(dotPositions.count * 3);
-    for (let i = 0; i < dotPositions.count; i++) {
-      dotArr[i * 3] = dotPositions.getX(i);
-      dotArr[i * 3 + 1] = dotPositions.getY(i);
-      dotArr[i * 3 + 2] = dotPositions.getZ(i);
+    // 5. 40 Fine Velocity-Reactive Marginal Tentacles (with tip fade-out)
+    const tentacleCount = 40;
+    const tSegs = 36;
+    for (let i = 0; i < tentacleCount; i++) {
+      const theta = (i / tentacleCount) * Math.PI * 2;
+      const isInner = i % 3 === 0;
+      const attachT = isInner ? 0.86 : 0.99;
+      const anchorPt = this.sampleBellProfile(attachT, theta);
+      const length = (isInner ? 4.4 : 5.8) * (0.78 + ((i * 37) % 100) / 260);
+      const pts = [];
+      const tAttr = new Float32Array(tSegs + 1);
+
+      for (let s = 0; s <= tSegs; s++) {
+        const t = s / tSegs;
+        tAttr[s] = t;
+        pts.push(
+          new THREE.Vector3(
+            Math.cos(theta) * anchorPt.r * (1.0 + t * 0.08),
+            anchorPt.y - t * length,
+            Math.sin(theta) * anchorPt.r * (1.0 + t * 0.08)
+          )
+        );
+      }
+
+      const tGeom = new THREE.BufferGeometry().setFromPoints(pts);
+      tGeom.setAttribute("aT", new THREE.BufferAttribute(tAttr, 1));
+      const tMat = new THREE.ShaderMaterial({
+        uniforms: {
+          uColorA: { value: this.primaryColor.clone() },
+          uColorB: { value: this.secondaryColor.clone() },
+          uOpacity: { value: isInner ? 0.34 : 0.56 },
+        },
+        vertexShader: `
+          attribute float aT;
+          varying float vT;
+          void main() {
+            vT = aT;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 uColorA;
+          uniform vec3 uColorB;
+          uniform float uOpacity;
+          varying float vT;
+          void main() {
+            vec3 col = mix(uColorA, uColorB, smoothstep(0.0, 0.75, vT));
+            float fade = (1.0 - smoothstep(0.45, 1.0, vT)) * (0.45 + 0.55 * (1.0 - vT));
+            gl_FragColor = vec4(col, uOpacity * fade);
+          }
+        `,
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+
+      const tLine = new THREE.Line(tGeom, tMat);
+      tLine.userData = {
+        theta,
+        attachT,
+        length,
+        tSegs,
+        phaseSeed: i * 0.43,
+        isInner,
+      };
+      this.jellyGroup.add(tLine);
+      this.tentacles.push(tLine);
     }
-    dotGeom.setAttribute('position', new THREE.BufferAttribute(dotArr, 3));
-    this.dotsMaterial = new THREE.PointsMaterial({
-      color: 0xffffff,
-      size: 0.026,
-      transparent: true,
-      opacity: 0.9,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      sizeAttenuation: true,
-    });
-    this.bellDots = new THREE.Points(dotGeom, this.dotsMaterial);
-    this.bellDots.scale.setScalar(1.014);
-    this.jellyGroup.add(this.bellDots);
   }
 
   buildAmbientDust() {
-    const count = 420;
+    const count = 320;
     const geom = new THREE.BufferGeometry();
     const positions = new Float32Array(count * 3);
     const colors = new Float32Array(count * 3);
 
     for (let i = 0; i < count; i++) {
-      positions[i * 3] = (Math.random() - 0.5) * 32;
-      positions[i * 3 + 1] = (Math.random() - 0.5) * 26;
-      positions[i * 3 + 2] = (Math.random() - 0.5) * 18;
+      positions[i * 3] = (Math.random() - 0.5) * 26;
+      positions[i * 3 + 1] = (Math.random() - 0.5) * 18;
+      positions[i * 3 + 2] = (Math.random() - 0.5) * 14 - 1.5;
 
-      const lum = 0.6 + Math.random() * 0.4;
-      colors[i * 3] = lum;
-      colors[i * 3 + 1] = lum;
-      colors[i * 3 + 2] = lum;
+      const tint = i % 3;
+      if (tint === 0) {
+        colors[i * 3] = 0.45; colors[i * 3 + 1] = 0.92; colors[i * 3 + 2] = 1.0;
+      } else if (tint === 1) {
+        colors[i * 3] = 0.74; colors[i * 3 + 1] = 0.52; colors[i * 3 + 2] = 1.0;
+      } else {
+        colors[i * 3] = 0.85; colors[i * 3 + 1] = 0.95; colors[i * 3 + 2] = 1.0;
+      }
     }
 
     geom.setAttribute("position", new THREE.BufferAttribute(positions, 3));
     geom.setAttribute("color", new THREE.BufferAttribute(colors, 3));
 
     const mat = new THREE.PointsMaterial({
-      size: 0.09,
+      size: 0.22,
+      map: this.glowTexture,
       vertexColors: true,
       transparent: true,
-      opacity: 0.42,
+      opacity: 0.55,
       blending: THREE.AdditiveBlending,
+      depthWrite: false,
     });
 
     this.dustParticles = new THREE.Points(geom, mat);
@@ -370,7 +540,7 @@ class Jellyfish3D {
   }
 
   /**
-   * 360° Cursor Controls: Click, hold, and drag to rotate the jellyfish in any direction!
+   * 360° Cursor Controls + Tap Propulsion Pulse
    */
   bindControls() {
     window.addEventListener("resize", () => {
@@ -383,11 +553,11 @@ class Jellyfish3D {
     });
 
     const startDrag = (clientX, clientY, target) => {
-      // Allow drag on canvas or container
-      if (target !== this.canvas && !target.closest("#jellyfish-container")) {
+      if (!target || (target !== this.canvas && !target.closest("#jellyfish-container"))) {
         return;
       }
       this.isDragging = true;
+      this.dragMoved = 0;
       this.prevPointerX = clientX;
       this.prevPointerY = clientY;
     };
@@ -396,6 +566,7 @@ class Jellyfish3D {
       if (this.isDragging && this.jellyGroup) {
         const deltaX = clientX - this.prevPointerX;
         const deltaY = clientY - this.prevPointerY;
+        this.dragMoved += Math.hypot(deltaX, deltaY);
 
         this.rotationVelocityY = deltaX * this.sensitivity;
         this.rotationVelocityX = deltaY * this.sensitivity;
@@ -409,15 +580,16 @@ class Jellyfish3D {
     };
 
     const endDrag = () => {
+      if (this.isDragging && this.dragMoved < 6) {
+        this.triggerPropulsionPulse();
+      }
       this.isDragging = false;
     };
 
-    // Mouse Listeners
     window.addEventListener("mousedown", (e) => startDrag(e.clientX, e.clientY, e.target));
     window.addEventListener("mousemove", (e) => moveDrag(e.clientX, e.clientY));
     window.addEventListener("mouseup", endDrag);
 
-    // Touch Listeners for Mobile & Tablet
     window.addEventListener("touchstart", (e) => {
       if (e.touches && e.touches[0]) {
         startDrag(e.touches[0].clientX, e.touches[0].clientY, e.target);
@@ -434,198 +606,273 @@ class Jellyfish3D {
   }
 
   triggerPropulsionPulse() {
-    this.pulsePower = 1.0;
-    if (window.audioEngine) window.audioEngine.playWaterDrop(430);
+    this.pulsePower = 0.85;
+    if (window.audioEngine) window.audioEngine.playWaterDrop(440);
+  }
+
+  nudgeDepth(deltaY) {
+    this.targetDepthOffset = Math.max(-1.8, Math.min(1.8, this.targetDepthOffset - deltaY * 0.004));
   }
 
   /**
-   * Flowing RGB Colors every second + Auto Ambient Lighting & Background
+   * Flowing Bioluminescent Color Cycle (Particulate-Medusae deep ocean hues)
    */
   updateRGBFlow(delta) {
-    // Monochrome: subtle luminance breathing instead of hue cycling.
-    // Keeps the "alive" feel while staying strictly black & white.
-    this.monoPhase = (this.monoPhase || 0) + delta * 0.9 * this.colorCycleSpeed;
-    const lum = 0.72 + Math.sin(this.monoPhase) * 0.16; // 0.56 .. 0.88
-    this.primaryColor.setRGB(lum, lum, lum);
-    this.secondaryColor.setRGB(lum * 0.94, lum * 0.94, lum * 0.94);
+    this.huePhase = (this.huePhase + delta * 0.045 * this.colorCycleSpeed * 4.5) % 1.0;
 
-    if (this.bellMaterial) {
-      this.bellMaterial.color.copy(this.primaryColor);
-      this.bellMaterial.emissive.copy(this.primaryColor);
+    // Keep hues inside deep underwater neon range (cyan -> cobalt -> violet -> magenta -> teal)
+    const primaryH = (0.50 + Math.sin(this.huePhase * Math.PI * 2) * 0.16 + 1.0) % 1.0;
+    const secondaryH = (primaryH + 0.19) % 1.0;
+    const accentH = (primaryH + 0.34) % 1.0;
+
+    this.primaryColor.setHSL(primaryH, 0.92, 0.58);
+    this.secondaryColor.setHSL(secondaryH, 0.88, 0.56);
+    this.accentColor.setHSL(accentH, 0.95, 0.64);
+
+    if (this.bellMat) {
+      this.bellMat.uniforms.uColorA.value.copy(this.primaryColor);
+      this.bellMat.uniforms.uColorB.value.copy(this.secondaryColor);
+      this.bellMat.uniforms.uAccent.value.copy(this.accentColor);
     }
-    if (this.innerMaterial) this.innerMaterial.color.copy(this.secondaryColor);
+
     if (this.pointLightPrimary) this.pointLightPrimary.color.copy(this.primaryColor);
     if (this.pointLightSecondary) this.pointLightSecondary.color.copy(this.secondaryColor);
+    if (this.rimDotsMat) this.rimDotsMat.color.copy(this.accentColor);
+
+    this.corePouches.forEach((p, idx) => {
+      p.material.color.copy(idx % 2 === 0 ? this.accentColor : this.secondaryColor);
+    });
+
+    this.bellRibs.forEach((rib, idx) => {
+      rib.material.color.copy(idx % 2 === 0 ? this.primaryColor : this.secondaryColor);
+    });
+    this.bellRings.forEach((ring, idx) => {
+      ring.material.color.copy(idx === this.bellRings.length - 1 ? this.accentColor : this.primaryColor);
+    });
 
     this.oralArms.forEach((arm) => {
-      arm.material.color.copy(this.secondaryColor);
-      arm.material.emissive.copy(this.secondaryColor);
+      arm.material.uniforms.uColorA.value.copy(this.secondaryColor);
+      arm.material.uniforms.uColorB.value.copy(this.accentColor);
     });
     this.tentacles.forEach((t) => {
-      t.material.color.copy(this.primaryColor);
+      t.material.uniforms.uColorA.value.copy(this.primaryColor);
+      t.material.uniforms.uColorB.value.copy(this.secondaryColor);
     });
-    if (this.wireMaterial) {
-      this.wireMaterial.color.copy(this.primaryColor);
-    }
-    if (this.dotsMaterial) {
-      this.dotsMaterial.color.copy(this.primaryColor);
-    }
 
-    // Muted white glow vars so the glass UI stays monochrome
-    const v = Math.round(lum * 255);
-    document.documentElement.style.setProperty("--jelly-rgb-primary", "#ffffff");
-    document.documentElement.style.setProperty("--jelly-rgb-secondary", "#ffffff");
-    document.documentElement.style.setProperty("--jelly-rgb-glow", `rgba(255,255,255,${(0.10 + lum * 0.18).toFixed(3)})`);
-    document.documentElement.style.setProperty("--jelly-ambient-bg", `rgba(255,255,255,${(0.03 + lum * 0.05).toFixed(3)})`);
+    // Update synchronized CSS theme colors
+    const pHex = `#${this.primaryColor.getHexString()}`;
+    const sHex = `#${this.secondaryColor.getHexString()}`;
+    const r = Math.round(this.primaryColor.r * 255);
+    const g = Math.round(this.primaryColor.g * 255);
+    const b = Math.round(this.primaryColor.b * 255);
+    const sr = Math.round(this.secondaryColor.r * 255);
+    const sg = Math.round(this.secondaryColor.g * 255);
+    const sb = Math.round(this.secondaryColor.b * 255);
+
+    document.documentElement.style.setProperty("--jelly-rgb-primary", pHex);
+    document.documentElement.style.setProperty("--jelly-rgb-secondary", sHex);
+    document.documentElement.style.setProperty("--jelly-rgb-glow", `rgba(${r}, ${g}, ${b}, 0.42)`);
+    document.documentElement.style.setProperty("--jelly-ambient-bg", `rgba(${r}, ${g}, ${b}, 0.12)`);
 
     const ambientEl = document.getElementById("ambient-lighting");
     if (ambientEl) {
       ambientEl.style.background =
-        'radial-gradient(circle at 50% 45%, rgba(255,255,255,0.07) 0%, rgba(0,0,0,0.86) 72%, #000000 100%)';
+        `radial-gradient(circle at 50% 42%, rgba(${r},${g},${b},0.16) 0%, rgba(${sr},${sg},${sb},0.07) 42%, rgba(2,6,18,0.86) 78%, #010308 100%)`;
     }
   }
 
   /**
-   * Main Render Loop
+   * Compute dynamic soft-body deformed bell coordinate for (t, theta)
    */
+  evalDeformedBell(t, theta, time, contractionPower) {
+    const base = this.sampleBellProfile(t, theta);
+    const wave = Math.sin(this.swimPhase - t * 3.1) * (0.04 + 0.14 * t);
+    const squeeze = 1.0 - contractionPower * (0.10 + 0.24 * t * t) + wave * 0.45;
+    const verticalStretch = 1.0 + contractionPower * 0.08 * (1.0 - t * 0.4);
+    const r = base.r * squeeze;
+    const y = base.y * verticalStretch - contractionPower * 0.08 * t;
+    return { x: Math.cos(theta) * r, y, z: Math.sin(theta) * r };
+  }
+
   animate(timestamp) {
     requestAnimationFrame(this.animate);
 
-    const delta = 0.016;
+    const delta = Math.max(0.004, Math.min(0.04, (timestamp - this.lastFrameTs) / 1000));
+    this.lastFrameTs = timestamp;
     const time = timestamp * 0.001;
 
-    // 1. Flow RGB colors and ambient lighting
     this.updateRGBFlow(delta);
-
     if (!this.jellyGroup) return;
 
-    // Camera slow cinematic orbit
-    this.camera.position.x = Math.sin(time * 0.18) * 2.5;
-    this.camera.position.z = 15 + Math.cos(time * 0.14) * 2.0;
-    this.camera.lookAt(0, 0.6, 0);
+    // Gentle abyssal camera float + depth response
+    this.depthOffset += (this.targetDepthOffset - this.depthOffset) * 0.08;
+    this.targetDepthOffset *= 0.985;
+    this.camera.position.x = Math.sin(time * 0.16) * 0.85;
+    this.camera.position.y = -0.7 + this.depthOffset * 0.6;
+    this.camera.position.z = 13.8 + Math.cos(time * 0.12) * 0.7;
+    this.camera.lookAt(0, -0.45, 0);
 
-    // 2. 360° Drag Inertia & Drift
+    // 360° Drag Inertia & Calm Autonomous Drift
     if (!this.isDragging) {
       this.rotationVelocityX *= this.damping;
       this.rotationVelocityY *= this.damping;
       this.jellyGroup.rotation.x += this.rotationVelocityX;
-      this.jellyGroup.rotation.y += this.rotationVelocityY;
-
-      // Gentle natural auto-drift
-      this.jellyGroup.rotation.y += 0.0022;
+      this.jellyGroup.rotation.y += this.rotationVelocityY + 0.0020;
     }
 
-    // 3. Realistic Soft-Body Swimming Stroke Cycle
-    this.swimPhase += delta * 2.6 * this.swimSpeed;
-    this.modeTimer += delta * 0.5;
-
-    // Primary contraction stroke
+    // Rhythmic Jellyfish Contraction Cycle
+    this.swimPhase += delta * 2.15 * this.swimSpeed;
+    this.modeTimer += delta * 0.45;
     const stroke = Math.sin(this.swimPhase);
-    const contractionPower = Math.pow(Math.max(0, stroke), 2.4) + this.pulsePower;
+    const contractionPower = Math.pow(Math.max(0, stroke), 2.1) + this.pulsePower;
     this.pulsePower *= 0.93;
 
-    // Secondary slow sway (mode drift)
-    this.secondaryPulse = Math.sin(this.modeTimer) * 0.15;
+    // Gentle vertical propulsion bobbing
+    this.jellyGroup.position.y =
+      1.35 + Math.sin(this.swimPhase - 0.7) * 0.36 + this.pulsePower * 0.45 + this.depthOffset * 0.3;
+    this.jellyGroup.position.x = Math.sin(this.modeTimer * 0.55) * 0.45;
+    this.jellyGroup.position.z = Math.cos(this.modeTimer * 0.48) * 0.35;
 
-    // Up/down rhythmic floating + slow lateral drift
-    this.jellyGroup.position.y = 0.5 + Math.sin(this.swimPhase * 0.5) * 0.55 + Math.sin(this.modeTimer * 0.7) * 0.25;
-    this.jellyGroup.position.x = Math.sin(this.modeTimer * 0.45) * 0.6;
-    this.jellyGroup.position.z = Math.cos(this.modeTimer * 0.38) * 0.5;
+    if (this.bellMat) {
+      this.bellMat.uniforms.uTime.value = time;
+      this.bellMat.uniforms.uPulse.value = contractionPower;
+    }
 
-    // 4. Undulate Bell Vertices (Pulsating umbrella wave)
+    // 1. Deform Bell Mesh
     if (this.bellMesh) {
       const pos = this.bellMesh.geometry.attributes.position;
-      const base = this.bellMesh.geometry.userData.basePositions;
-
-      for (let i = 0; i < pos.count; i++) {
-        const bx = base.getX(i);
-        const by = base.getY(i);
-        const bz = base.getZ(i);
-
-        const radius = Math.sqrt(bx * bx + bz * bz);
-        const marginFactor = Math.min(1.0, radius / 3.0);
-
-        const radialWave = Math.sin(this.swimPhase + radius * 2.4) * (0.3 + marginFactor * 0.3);
-        const contraction = 1.0 - contractionPower * (0.30 + marginFactor * 0.28);
-
-        pos.setXYZ(i, bx * contraction + radialWave, by + radialWave * 0.6, bz * contraction + radialWave);
+      const radialSegs = this.bellMesh.geometry.userData.radialSegs;
+      const heightSegs = this.bellMesh.geometry.userData.heightSegs;
+      let idx = 0;
+      for (let h = 0; h <= heightSegs; h++) {
+        const t = h / heightSegs;
+        for (let rIdx = 0; rIdx <= radialSegs; rIdx++) {
+          const theta = (rIdx / radialSegs) * Math.PI * 2;
+          const pt = this.evalDeformedBell(t, theta, time, contractionPower);
+          pos.setXYZ(idx++, pt.x, pt.y, pt.z);
+        }
       }
       pos.needsUpdate = true;
     }
 
-    // 5. Billow Central Oral Arms
+    // 2. Deform Meridian Ribs & Rings to hug the bell surface accurately
+    this.bellRibs.forEach((rib) => {
+      const pos = rib.geometry.attributes.position;
+      const theta = rib.geometry.userData.theta;
+      const segs = pos.count - 1;
+      for (let s = 0; s <= segs; s++) {
+        const pt = this.evalDeformedBell(s / segs, theta, time, contractionPower);
+        pos.setXYZ(s, pt.x * 1.006, pt.y + 0.008, pt.z * 1.006);
+      }
+      pos.needsUpdate = true;
+    });
+
+    this.bellRings.forEach((ring) => {
+      const pos = ring.geometry.attributes.position;
+      const ringT = ring.geometry.userData.ringT;
+      const segs = pos.count - 1;
+      for (let i = 0; i <= segs; i++) {
+        const theta = (i / segs) * Math.PI * 2;
+        const pt = this.evalDeformedBell(ringT, theta, time, contractionPower);
+        pos.setXYZ(i, pt.x * 1.008, pt.y + 0.008, pt.z * 1.008);
+      }
+      pos.needsUpdate = true;
+    });
+
+    if (this.bellRimDots) {
+      const pos = this.bellRimDots.geometry.attributes.position;
+      const thetas = this.bellRimDots.geometry.userData.thetas;
+      for (let i = 0; i < thetas.length; i++) {
+        const pt = this.evalDeformedBell(0.988, thetas[i], time, contractionPower);
+        pos.setXYZ(i, pt.x * 1.01, pt.y, pt.z * 1.01);
+      }
+      pos.needsUpdate = true;
+    }
+
+    // 3. Pulse Interior Gastric Pouches
+    this.corePouches.forEach((p) => {
+      const s = 1.0 - contractionPower * 0.16;
+      p.scale.setScalar(s);
+    });
+
+    // 4. Undulate Central Oral Arms
+    const spinLagX = -this.rotationVelocityY * 14.0;
+    const spinLagY = this.rotationVelocityX * 14.0;
+
     this.oralArms.forEach((arm) => {
       const pos = arm.geometry.attributes.position;
-      const base = arm.geometry.userData.basePositions;
-      const offset = arm.userData.angleOffset;
-
-      for (let i = 0; i < pos.count; i++) {
-        const by = base.getY(i);
-        const lag = -by * 0.42;
-        const wave = Math.sin(time * 4.2 + lag + offset + this.secondaryPulse) * 0.32 * (1.0 - by / 6.4);
-        const curl = Math.cos(time * 3.4 + lag + offset + this.secondaryPulse) * 0.22 * (1.0 - by / 6.4);
-        pos.setX(i, base.getX(i) + wave);
-        pos.setZ(i, base.getZ(i) + curl);
+      const { baseAngle, radialSpread, armLen, armSegs, phaseOffset } = arm.userData;
+      for (let s = 0; s <= armSegs; s++) {
+        const t = s / armSegs;
+        const spiral = baseAngle + t * 2.4 + Math.sin(time * 1.8 - t * 4.5 + phaseOffset) * 0.45 * t;
+        const r = radialSpread * (1.0 - t * 0.45) + Math.sin(time * 2.6 - t * 5.2 + phaseOffset) * 0.16 * t;
+        const x = Math.cos(spiral) * r + spinLagX * t * t * 0.8 + Math.sin(time * 1.4 - t * 3.0 + phaseOffset) * 0.24 * t;
+        const y = 0.72 - t * armLen - contractionPower * 0.12 * (1.0 - t);
+        const z = Math.sin(spiral) * r + spinLagY * t * t * 0.8 + Math.cos(time * 1.3 - t * 2.8 + phaseOffset) * 0.22 * t;
+        pos.setXYZ(s, x, y, z);
       }
       pos.needsUpdate = true;
     });
 
-    // 6. Flowing Marginal Tentacles Wave Hydrodynamics
-    this.tentacles.forEach((tentacle, idx) => {
+    // 5. Fluid Drag Tentacles anchored cleanly at the deformed bell margin
+    this.tentacles.forEach((tentacle) => {
       const pos = tentacle.geometry.attributes.position;
-      const origX = tentacle.userData.originX;
-      const origZ = tentacle.userData.originZ;
-      const phase = this.swimPhase + idx * 0.32;
+      const { theta, attachT, length, tSegs, phaseSeed } = tentacle.userData;
+      const anchor = this.evalDeformedBell(attachT, theta, time, contractionPower);
 
-      for (let i = 0; i < pos.count; i++) {
-        const py = pos.getY(i);
-        const depth = Math.abs(py);
-        const wave = Math.sin(time * 4.6 - depth * 1.1 + phase + this.secondaryPulse) * 0.24 * (depth * 0.42);
-        const curl = Math.cos(time * 3.4 - depth * 0.85 + phase) * 0.16 * (depth * 0.38);
-        const lateral = Math.sin(time * 2.8 + depth * 0.4 + phase) * 0.10 * (depth * 0.30);
+      for (let s = 0; s <= tSegs; s++) {
+        const t = s / tSegs;
+        const waveX =
+          Math.sin(time * 2.3 - t * 5.4 + phaseSeed) * 0.38 * t +
+          Math.sin(time * 0.9 - t * 2.2 + theta) * 0.24 * t * t;
+        const waveZ =
+          Math.cos(time * 2.0 - t * 4.8 + phaseSeed) * 0.34 * t +
+          Math.cos(time * 1.1 - t * 2.0 + theta) * 0.22 * t * t;
 
-        pos.setX(i, pos.getX(i) * 0.85 + (origX + wave + lateral) * 0.15);
-        pos.setZ(i, pos.getZ(i) * 0.85 + (origZ + curl) * 0.15);
+        const whipX = spinLagX * t * t * 1.65;
+        const whipZ = spinLagY * t * t * 1.65;
+        const spread = 1.0 + t * 0.10 - contractionPower * 0.08 * (1.0 - t);
+
+        const targetX = anchor.x * spread + waveX + whipX;
+        const targetY = anchor.y - t * length;
+        const targetZ = anchor.z * spread + waveZ + whipZ;
+
+        if (s === 0) {
+          pos.setXYZ(0, anchor.x, anchor.y, anchor.z);
+        } else {
+          // Smooth hydrodynamic trail filtering
+          const px = pos.getX(s);
+          const py = pos.getY(s);
+          const pz = pos.getZ(s);
+          const follow = 0.24;
+          pos.setXYZ(
+            s,
+            px + (targetX - px) * follow,
+            py + (targetY - py) * follow,
+            pz + (targetZ - pz) * follow
+          );
+        }
       }
       pos.needsUpdate = true;
     });
 
-    // 6b. Pulsing concentric rim rings (skeletal medusa breath)
-    if (this.bellRings) {
-      this.bellRings.forEach((ring, rIdx) => {
-        const breathe = 1 + Math.sin(this.swimPhase + rIdx * 0.7) * 0.035;
-        ring.scale.setScalar(breathe);
-        ring.material.opacity = 0.20 + contractionPower * 0.45 + Math.sin(this.swimPhase * 0.8 + rIdx) * 0.10;
-      });
-    }
-
-    // 6c. Slow counter-rotating spokes for depth
-    if (this.bellSpokes) {
-      this.bellSpokes.forEach((sp, i) => {
-        sp.rotation.y = time * 0.02 * (i % 2 === 0 ? 1 : -1);
-        sp.material.opacity = 0.10 + Math.sin(this.swimPhase * 0.7 + i * 0.4) * 0.05;
-      });
-    }
-
-    // 7. Ambient Plankton drift (slow water-like current)
+    // 6. Bioluminescent Plankton Bokeh
     if (this.dustParticles) {
       const pPos = this.dustParticles.geometry.attributes.position;
+      const boost = 0.015 + contractionPower * 0.018;
       for (let i = 0; i < pPos.count; i++) {
-        let py = pPos.getY(i) - 0.022;
-        let px = pPos.getX(i) + Math.sin(time * 0.6 + i) * 0.006;
-        if (py < -14) py = 14;
+        let py = pPos.getY(i) + boost;
+        let px = pPos.getX(i) + Math.sin(time * 0.55 + i) * 0.005;
+        if (py > 9.5) py = -9.5;
         pPos.setY(i, py);
         pPos.setX(i, px);
       }
       pPos.needsUpdate = true;
-      this.dustParticles.rotation.y = time * 0.012;
-      this.dustParticles.rotation.x = Math.sin(time * 0.3) * 0.02;
+      this.dustParticles.rotation.y = time * 0.014;
     }
 
-    // 8. Render
     this.renderer.render(this.scene, this.camera);
   }
 }
 
-// Global instance
 window.Jellyfish3D = Jellyfish3D;

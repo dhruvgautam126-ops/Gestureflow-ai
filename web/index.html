@@ -3,7 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>GestureFlow AI — In-Browser Hand Gesture & Ambient 3D Experience</title>
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+  <title>🌊 GestureFlow AI — In-Browser Hand Gesture &amp; 3D Jellyfish</title>
 
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🌊</text></svg>">
 
@@ -11,13 +12,13 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="css/style.css">
-  <link rel="stylesheet" href="css/brand-additions.css">
+  <link rel="stylesheet" href="css/style.css?v=4">
+  <link rel="stylesheet" href="css/brand-additions.css?v=4">
 
   <!-- Local Self-Contained Libraries -->
-  <script src="js/three.min.js"></script>
-  <script src="js/camera_utils.js"></script>
-  <script src="js/hands.js"></script>
+  <script src="js/three.min.js?v=4"></script>
+  <script src="js/camera_utils.js?v=4"></script>
+  <script src="js/hands.js?v=4"></script>
 </head>
 <body class="theme-liquid-glass">
 
@@ -29,7 +30,7 @@
     <div class="jellyfish-ambient-vignette"></div>
     <div class="jellyfish-ambient-lighting" id="ambient-lighting"></div>
     <div class="jellyfish-hint" id="jellyfish-hint">
-      <span>🖱 Click &amp; hold to rotate jellyfish 360°</span>
+      <span>🖱️ Drag or 🤏 pinch to spin jellyfish 360° • 💧 Click for pulse</span>
     </div>
   </div>
 
@@ -48,12 +49,12 @@
       <circle class="cursor-dwell-bg" cx="22" cy="22" r="18" />
       <circle class="cursor-dwell-fill" id="cursor-dwell-fill" cx="22" cy="22" r="18" />
     </svg>
-    <div class="cursor-label" id="cursor-label">POINTING</div>
+    <div class="cursor-label" id="cursor-label">☝️ POINT</div>
   </div>
   <canvas id="water-ripples-canvas"></canvas>
 
   <!-- ======================================================== -->
-  <!-- 3. MICRO PET DOG (10-20px) BLACK & WHITE COMPANION       -->
+  <!-- 3. MICRO PET DOG COMPANION                               -->
   <!-- ======================================================== -->
   <div id="pet-dog-companion" class="pet-dog" title="🐕 Micro Pup: Click me to sleep or wake up!" tabindex="0">
     <div class="dog-sprite" id="dog-sprite">
@@ -78,9 +79,9 @@
         </div>
         <div class="brand-info">
           <div class="brand-title">
-            <span>GestureFlow</span> <span class="badge-ai">AI</span>
+            <span>🌊 GestureFlow</span> <span class="badge-ai">AI</span>
           </div>
-          <div class="brand-subtitle">Pure Browser Hand Tracking</div>
+          <div class="brand-subtitle">Pure Browser Hand Tracking ✨</div>
         </div>
       </div>
     </div>
@@ -88,14 +89,16 @@
     <div class="header-center">
       <div class="rgb-flow-pill">
         <span class="rgb-dot"></span>
-        <span>Flowing RGB Active</span>
+        <span>🌈 Flowing RGB Active</span>
       </div>
       <div class="device-pill" id="device-pill">
         <span class="pill-dot"></span>
-        <span id="device-type-label">Detecting Platform...</span>
+        <span id="device-type-label">💻 Detecting Platform...</span>
       </div>
       <div class="fps-pill" id="fps-pill">
-        <span class="fps-num" id="fps-counter">60</span> <span class="fps-text">FPS</span>
+        <span>⚡</span>
+        <span class="fps-num" id="fps-counter">60</span>
+        <span class="fps-text">FPS</span>
       </div>
     </div>
 
@@ -111,15 +114,11 @@
 
       <!-- Connect Other Devices / Share -->
       <button id="btn-devices-modal" class="btn btn-secondary glass-btn-text" title="Use on Mobile, Tablet &amp; Other Devices">
-        <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <rect x="5" y="2" width="14" height="20" rx="2" ry="2"/>
-          <line x1="12" y1="18" x2="12.01" y2="18"/>
-        </svg>
-        <span>Other Devices</span>
+        <span>📱 Other Devices</span>
       </button>
 
       <!-- Sound Mute/Unmute -->
-      <button id="btn-toggle-audio" class="btn btn-icon glass-btn" title="Toggle Sound Chimes">
+      <button id="btn-toggle-audio" class="btn glass-btn" title="Toggle Sound Chimes">
         <svg id="icon-sound-on" class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
           <path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"/>
@@ -132,7 +131,7 @@
       </button>
 
       <!-- Fullscreen Toggle -->
-      <button id="btn-fullscreen" class="btn btn-icon glass-btn" title="Toggle Fullscreen">
+      <button id="btn-fullscreen" class="btn glass-btn" title="Toggle Fullscreen">
         <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>
         </svg>
@@ -150,10 +149,11 @@
       <div class="card-header-bar" id="camera-window-handle">
         <div class="header-title">
           <span class="live-dot pulse"></span>
-          <span>Webcam Hand Tracker</span>
+          <span>📹 Webcam Hand Tracker</span>
         </div>
         <div class="header-actions">
-          <button class="win-btn" id="btn-cam-mirror" title="Toggle Mirror">🪞</button>
+          <select id="camera-select" class="cam-select hidden" title="Switch Camera"></select>
+          <button class="win-btn" id="btn-cam-mirror" title="Toggle Mirror">🔄</button>
           <button class="win-btn" id="btn-cam-minimize" title="Minimize/Maximize">−</button>
         </div>
       </div>
@@ -164,16 +164,16 @@
 
         <div class="camera-placeholder" id="camera-placeholder">
           <div class="placeholder-icon">📷</div>
-          <div class="placeholder-title">Physical Camera Required</div>
-          <div class="placeholder-desc">Click "Start Camera" to enable native browser gesture control.</div>
-          <button class="btn btn-secondary btn-sm" id="btn-cam-activate">Allow Camera</button>
-          <div class="placeholder-hint">Works on PC, Mac, iPad, iPhone &amp; Android</div>
+          <div class="placeholder-title" id="cam-placeholder-title">Physical Camera Required</div>
+          <div class="placeholder-desc" id="cam-placeholder-desc">Click "Start Camera" to enable native browser gesture control.</div>
+          <button class="btn btn-secondary btn-sm" id="btn-cam-activate">🎥 Allow Camera</button>
+          <div class="placeholder-hint">⚡ Works on PC, Mac, iPad, iPhone &amp; Android</div>
         </div>
 
         <div class="cam-overlay-status" id="cam-overlay-status">
-          <span id="cam-resolution">640x480</span>
+          <span id="cam-resolution">📐 640×480</span>
           <span class="separator">•</span>
-          <span id="cam-hands-detected">0 Hands Detected</span>
+          <span id="cam-hands-detected">🙌 0 Hands Detected</span>
         </div>
       </div>
     </div>
@@ -181,9 +181,9 @@
     <!-- FLOATING GESTURE STATUS HUD -->
     <div class="gesture-hud glass-card" id="gesture-hud">
       <div class="gesture-main-row">
-        <div class="gesture-icon-orb" id="gesture-orb">✋</div>
+        <div class="gesture-icon-orb" id="gesture-orb">🖐️</div>
         <div class="gesture-info-group">
-          <div class="gesture-label-sm">Current Gesture</div>
+          <div class="gesture-label-sm">✨ Current Gesture</div>
           <div class="gesture-name" id="gesture-name">NO HAND DETECTED</div>
           <div class="gesture-action" id="gesture-action">Show your hand to the camera</div>
         </div>
@@ -191,7 +191,7 @@
 
       <div class="pinch-meter-section">
         <div class="meter-header">
-          <span>Pinch Proximity</span>
+          <span>🤏 Pinch Proximity</span>
           <span id="pinch-value">1.00</span>
         </div>
         <div class="meter-track">
@@ -201,12 +201,15 @@
       </div>
 
       <div class="gesture-chips-strip">
-        <span class="chip" data-gesture="POINTING" title="Point index to move cursor">☝ Point</span>
-        <span class="chip" data-gesture="PINCH" title="Pinch to drag">🤏 Pinch</span>
+        <span class="chip" data-gesture="POINTING" title="Point index to move cursor">☝️ Point</span>
+        <span class="chip" data-gesture="PINCH" title="Pinch to drag or tap-click">🤏 Pinch</span>
         <span class="chip" data-gesture="THUMBS UP" title="Thumbs-up to left-click">👍 Click</span>
         <span class="chip" data-gesture="CLOSED FIST" title="Fist to right-click">✊ Right</span>
-        <span class="chip" data-gesture="OPEN HAND" title="Flat palm moves up/down to scroll">🖐 Scroll</span>
-        <span class="chip" data-gesture="VICTORY" title="V-sign to double-click">✌ Double</span>
+        <span class="chip" data-gesture="OPEN HAND" title="Flat palm moves up/down to scroll">🖐️ Scroll</span>
+        <span class="chip" data-gesture="VICTORY" title="V-sign to double-click">✌️ Double</span>
+        <span class="chip" data-gesture="THUMBS DOWN" title="Thumbs-down to go back or close modal">👎 Back</span>
+        <span class="chip" data-gesture="I LOVE YOU" title="Pause or resume gesture tracking">🤟 Pause</span>
+        <span class="chip" data-gesture="DWELL" title="Hold steady 1.1s while pointing for auto-click">⏱️ Dwell</span>
       </div>
     </div>
 
@@ -222,26 +225,26 @@
           <span class="modal-icon">📱</span>
           <h3>Use on Other Devices (Phone, Tablet, PC)</h3>
         </div>
-        <button class="btn-close" id="btn-close-devices">×</button>
+        <button class="btn-close" id="btn-close-devices" title="Close">×</button>
       </div>
       <div class="modal-body">
         <p class="modal-subtitle">
-          GestureFlow AI runs 100% natively in any browser with only a physical camera required.
+          🚀 GestureFlow AI runs 100% natively in any browser with only a physical camera required.
         </p>
 
         <div class="device-access-box">
           <div class="access-row">
-            <span class="access-label">Current Device URL:</span>
-            <code class="access-url" id="current-url-display">http://localhost:8088/index.html</code>
-            <button class="btn btn-sm btn-secondary" id="btn-copy-url">Copy</button>
+            <span class="access-label">🔗 Current URL:</span>
+            <code class="access-url" id="current-url-display">https://dhruvgautam126-ops.github.io/Gestureflow-ai/</code>
+            <button class="btn btn-sm btn-secondary" id="btn-copy-url">📋 Copy</button>
           </div>
           <div class="access-instruction">
-            <strong>To use on Mobile / Tablet on the same Wi-Fi:</strong>
+            <strong>📶 To use on Mobile / Tablet:</strong>
             <ol>
-              <li>Make sure your phone or tablet is connected to the same Wi-Fi.</li>
-              <li>Open your phone's browser (Safari on iPhone, Chrome on Android).</li>
-              <li>Type this machine's Wi-Fi IP address with port <code>:8088</code>.</li>
-              <li>Tap <strong>Allow Camera</strong> when prompted!</li>
+              <li>Make sure your phone or tablet is online (or on the same Wi-Fi for localhost).</li>
+              <li>Open Safari (iPhone/iPad) or Chrome (Android) and visit this URL.</li>
+              <li>Tap <strong>🎥 Start Camera</strong> and allow camera permissions.</li>
+              <li>Show your hand to aim ☝️, pinch 🤏 to spin the 3D jellyfish, and enjoy! ✨</li>
             </ol>
           </div>
         </div>
@@ -258,26 +261,44 @@
         </div>
       </div>
       <div class="modal-footer">
-        <button class="btn btn-primary" id="btn-devices-done">Done</button>
+        <button class="btn btn-primary" id="btn-devices-done">✅ Done</button>
       </div>
     </div>
   </div>
 
   <!-- Tech Stack Drawer + Branding -->
   <div class="tech-stack-panel">
-    <button class="tech-stack-toggle" id="btn-tech-stack" title="Tech Stack">⬡</button>
+    <button class="tech-stack-toggle" id="btn-tech-stack" title="Powered By Tech Stack">⚡</button>
     <div class="tech-stack-drawer" id="tech-stack-drawer" hidden>
       <div class="tech-stack-head">
-        <h4>Powered by</h4>
-        <span class="tech-stack-years">Total: 3+ years</span>
+        <h4>⚡ Powered by</h4>
+        <span class="tech-stack-years">100% Client-Side • 0 Backend</span>
       </div>
       <div class="tech-badge-grid">
-        <div class="tech-badge"><svg viewBox="0 0 32 32"><rect width="20" height="20" x="6" y="6" fill="#339933" rx="2"/><path d="M20,6 L10,32 L6,26 Z" fill="#41B883"/></svg> Node.js</div>
-        <div class="tech-badge"><svg viewBox="0 0 32 32"><path d="M24,4 L20,4 L10,24 Z" fill="#61DAFB"/><circle cx="16" cy="16" r="8" fill="#20232A"/></svg> React</div>
-        <div class="tech-badge"><svg viewBox="0 0 32 32"><path d="M16,3 Q22,3 26,9 Q30,15 30,21 Q28,25 24,25 Q20,25 16,21 Q12,25 8,25 Q4,25 2,19 Q0,15 0,9 Q4,3 16,3 Z" fill="#DD0031"/><path d="M16,21 Q18,23 20,21 Q22,23 24,21 Q22,19 20,21 Z" fill="#FFFFFF"/></svg> Angular</div>
-        <div class="tech-badge"><svg viewBox="0 0 32 32"><path d="M20,6 L16,16 L12,6 Z" fill="#555"/><path d="M10,6 L6,26 L14,22 Z" fill="#7FDBFF"/><path d="M18,6 L22,26 L28,22 Z" fill="#2DCC43"/></svg> AWS</div>
-        <div class="tech-badge"><svg viewBox="0 0 32 32"><path d="M16,2 Q12,2 Q9,5 Q9,10 Q12,13 Q16,15 Q20,13 Q23,10 Q23,5 Q20,2 Z" fill="#2496ED"/><circle cx="16" cy="13" r="6" fill="#ffffff"/><path d="M16,8 Q15,8 14,9 Q14,11 Q15,12 Q16,12 Q17,12 Q18,11 Q18,9 Q17,8 Z" fill="#2496ED"/></svg> AWS Lambda</div>
-        <div class="tech-badge"><svg viewBox="0 0 32 32"><path d="M8,4 Q5,4 4,7 Q4,25 Q8,28 Q24,28 Q28,25 Q28,7 Q24,4 Z" fill="#0DB14B"/><path d="M16,8 Q16,6 14,6 Q12,8 Q12,10 Q14,12 Q16,12 Q18,12 Q20,10 Q20,8 Q18,6 Z" fill="#0DB14B"/><path d="M10,16 Q10,14 8,14 Q6,16 Q6,18 Q8,20 Q10,20 Q12,20 Q14,18 Q14,16 Q12,14 Z" fill="#0DB14B"/></svg> Docker</div>
+        <div class="tech-badge">
+          <svg viewBox="0 0 24 24" fill="none" stroke="#00e5ff" stroke-width="2"><polygon points="12 2 22 7.5 22 16.5 12 22 2 16.5 2 7.5 12 2"/><polyline points="2 7.5 12 13 22 7.5"/><line x1="12" y1="22" x2="12" y2="13"/></svg>
+          <span>Three.js WebGL</span>
+        </div>
+        <div class="tech-badge">
+          <svg viewBox="0 0 24 24" fill="none" stroke="#55ffbb" stroke-width="2"><path d="M18 11V6a2 2 0 0 0-4 0v5"/><path d="M14 10V4a2 2 0 0 0-4 0v6"/><path d="M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.9-5.7-2.4L3.3 16a2 2 0 0 1 3-2.5L8 15"/></svg>
+          <span>MediaPipe AI</span>
+        </div>
+        <div class="tech-badge">
+          <svg viewBox="0 0 24 24" fill="none" stroke="#b84dff" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18"/><path d="M3.6 9h16.8M3.6 15h16.8"/></svg>
+          <span>GLSL Shaders</span>
+        </div>
+        <div class="tech-badge">
+          <svg viewBox="0 0 24 24" fill="none" stroke="#ff6b9d" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/></svg>
+          <span>Web Audio API</span>
+        </div>
+        <div class="tech-badge">
+          <svg viewBox="0 0 24 24" fill="none" stroke="#ffd166" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+          <span>Vanilla ES6+</span>
+        </div>
+        <div class="tech-badge">
+          <svg viewBox="0 0 24 24" fill="none" stroke="#7cc8ff" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M7 12h10"/></svg>
+          <span>Liquid Glass UI</span>
+        </div>
       </div>
     </div>
   </div>
@@ -285,17 +306,17 @@
   <!-- Xpress Brand Mark (Hero Bottom Left) -->
   <div class="xpress-bubble" aria-hidden="true">
     <canvas id="xpress-canvas" width="44" height="44"></canvas>
-    <div class="bubble-text">Made with ❤️ Xpress<br>· GestureFlow AI ·</div>
+    <div class="bubble-text">Made with ❤️ Xpress<br>✨ · GestureFlow AI · ✨</div>
   </div>
 
   <!-- Scripts -->
-  <script src="js/brand-script.js"></script>
-  <script src="js/audio-engine.js"></script>
-  <script src="js/jellyfish3d.js"></script>
-  <script src="js/pet-dog.js"></script>
-  <script src="js/gesture-engine.js"></script>
-  <script src="js/hand-tracker.js"></script>
-  <script src="js/virtual-cursor.js"></script>
-  <script src="js/app.js"></script>
+  <script src="js/brand-script.js?v=4"></script>
+  <script src="js/audio-engine.js?v=4"></script>
+  <script src="js/jellyfish3d.js?v=4"></script>
+  <script src="js/pet-dog.js?v=4"></script>
+  <script src="js/gesture-engine.js?v=4"></script>
+  <script src="js/hand-tracker.js?v=4"></script>
+  <script src="js/virtual-cursor.js?v=4"></script>
+  <script src="js/app.js?v=4"></script>
 </body>
 </html>

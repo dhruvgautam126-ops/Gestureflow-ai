@@ -1,12 +1,13 @@
 /**
  * GestureFlow AI — Main Application Orchestrator
- * Clean, Optimized, Pure-Browser Hand Gesture Experience.
+ * Connects HandTracker, GestureEngine, VirtualCursor, Jellyfish3D & PetDogCompanion.
  */
 
 document.addEventListener("DOMContentLoaded", () => {
-  // 1. Initialize Subsystems
   const audio = window.audioEngine;
   const jellyfish = new window.Jellyfish3D("jellyfish-canvas");
+  window.jellyfish3d = jellyfish;
+
   const petDog = new window.PetDogCompanion();
   window.petDog = petDog;
 
@@ -16,7 +17,10 @@ document.addEventListener("DOMContentLoaded", () => {
   const gestures = new window.GestureEngine();
   const tracker = new window.HandTracker();
 
-  // 2. Platform / Device Detection (Mobile, Tablet, PC, Mac)
+  let isTrackingPaused = false;
+  let dwellBadgeUntil = 0;
+
+  // 1. Platform / Device Badge with clean emojis
   function detectPlatform() {
     const ua = navigator.userAgent || "";
     const isMobile = /iPhone|Android|webOS|BlackBerry|IEMobile|Opera Mini/i.test(ua);
@@ -24,16 +28,15 @@ document.addEventListener("DOMContentLoaded", () => {
     const isMac = /Macintosh|Mac OS X/i.test(ua);
     const isWin = /Windows/i.test(ua);
 
-    let label = "Desktop PC";
-    if (isTablet) label = "Tablet Device";
-    else if (isMobile) label = "Mobile Device";
-    else if (isMac) label = "macOS";
-    else if (isWin) label = "Windows PC";
+    let label = "🖥️ Desktop PC";
+    if (isTablet) label = "📲 Tablet Device";
+    else if (isMobile) label = "📱 Mobile Device";
+    else if (isMac) label = "🍎 macOS";
+    else if (isWin) label = "💻 Windows PC";
 
     const deviceEl = document.getElementById("device-type-label");
     if (deviceEl) deviceEl.textContent = label;
 
-    // Display current URL in the Other Devices modal
     const currentUrlDisplay = document.getElementById("current-url-display");
     if (currentUrlDisplay) {
       currentUrlDisplay.textContent = window.location.href;
@@ -41,7 +44,7 @@ document.addEventListener("DOMContentLoaded", () => {
   }
   detectPlatform();
 
-  // 3. High-Performance Real-Time FPS Counter
+  // 2. Real-time FPS Counter
   let frameCount = 0;
   let lastTime = performance.now();
   const fpsEl = document.getElementById("fps-counter");
@@ -50,7 +53,7 @@ document.addEventListener("DOMContentLoaded", () => {
     frameCount++;
     const now = performance.now();
     if (now - lastTime >= 1000) {
-      const fps = Math.round((frameCount * 1000) / (now - lastTime));
+      const fps = Math.max(1, Math.round((frameCount * 1000) / (now - lastTime)));
       if (fpsEl) fpsEl.textContent = fps;
       frameCount = 0;
       lastTime = now;
@@ -59,12 +62,18 @@ document.addEventListener("DOMContentLoaded", () => {
   }
   requestAnimationFrame(loopFPS);
 
-  // 4. Connect MediaPipe Hand Tracker -> Gesture Engine & Virtual Cursor
+  // 3. Hand Tracking Pipeline
   tracker.onResultsCallback = (results) => {
     const hands = results.multiHandLandmarks;
 
     if (!hands || hands.length === 0) {
-      updateGestureHUD("NO HAND DETECTED", "Show your hand to camera", "✋", 1.0);
+      updateGestureHUD(
+        isTrackingPaused ? "TRACKING PAUSED" : "NO HAND DETECTED",
+        isTrackingPaused ? "Show 🤟 to resume tracking" : "Show your hand to the camera",
+        isTrackingPaused ? "⏸️" : "🖐️",
+        1.0
+      );
+      gestures.resetDwell();
       cursor.hide();
       return;
     }
@@ -75,36 +84,49 @@ document.addEventListener("DOMContentLoaded", () => {
         ? results.multiHandedness[0].label
         : "Right";
 
-    // A. Evaluate Gestures (Pointing, Pinch, Thumbs Up, Fist, Open Hand, Victory, etc.)
     const evalResult = gestures.evaluate(landmarks, handedness);
+    const now = performance.now();
 
-    // B. Move Stabilized Virtual Liquid Cursor (Hybrid Index Tip+Knuckle Anchor)
-    cursor.updateFromHand(landmarks, evalResult, tracker.isMirror, performance.now());
+    if (isTrackingPaused) {
+      cursor.hide();
+      gestures.resetDwell();
+      updateGestureHUD(
+        "TRACKING PAUSED",
+        "Show 🤟 again or move hand away to resume",
+        "⏸️",
+        evalResult.pinchRatio,
+        "I LOVE YOU"
+      );
+      return;
+    }
 
-    // C. Dwell Click Processing
-    gestures.updateDwell(cursor.x, cursor.y, performance.now() * 0.001);
+    cursor.updateFromHand(landmarks, evalResult, tracker.isMirror, now);
 
-    // D. Update Floating Gesture Status HUD
+    // Only allow dwell progression during steady pointing without pinch
+    const canDwell = evalResult.gesture === "POINTING" && !evalResult.isPinching;
+    gestures.updateDwell(cursor.x, cursor.y, now * 0.001, canDwell);
+
     const gestureInfo = getGestureDisplayInfo(evalResult.gesture);
-    updateGestureHUD(evalResult.gesture, gestureInfo.desc, gestureInfo.icon, evalResult.pinchRatio);
+    const activeChip = now < dwellBadgeUntil ? "DWELL" : evalResult.gesture;
+    updateGestureHUD(evalResult.gesture, gestureInfo.desc, gestureInfo.icon, evalResult.pinchRatio, activeChip);
   };
 
   function getGestureDisplayInfo(gesture) {
     const map = {
-      POINTING: { icon: "☝", desc: "Aim with index tip to move cursor" },
-      PINCH: { icon: "🤏", desc: "Hold to drag / interact" },
+      POINTING: { icon: "☝️", desc: "Aim with index tip to move cursor" },
+      PINCH: { icon: "🤏", desc: "Hold to drag or tap-pinch to click" },
       "THUMBS UP": { icon: "👍", desc: "Left-click target element" },
       "CLOSED FIST": { icon: "✊", desc: "Right-click / context menu" },
-      "OPEN HAND": { icon: "🖐", desc: "Move hand up/down to scroll" },
-      VICTORY: { icon: "✌", desc: "Double-click action" },
-      "THUMBS DOWN": { icon: "👎", desc: "Toggle navigation back" },
+      "OPEN HAND": { icon: "🖐️", desc: "Move hand up/down to scroll & glide" },
+      VICTORY: { icon: "✌️", desc: "Double-click action" },
+      "THUMBS DOWN": { icon: "👎", desc: "Close popup or navigate back" },
       "I LOVE YOU": { icon: "🤟", desc: "Pause / Resume tracking" },
       UNKNOWN: { icon: "✋", desc: "Form a clear gesture" },
     };
-    return map[gesture] || { icon: "✋", desc: "Form a gesture" };
+    return map[gesture] || { icon: "✋", desc: "Form a clear gesture" };
   }
 
-  function updateGestureHUD(name, desc, icon, pinchRatio) {
+  function updateGestureHUD(name, desc, icon, pinchRatio, activeChipName = name) {
     const nameEl = document.getElementById("gesture-name");
     const descEl = document.getElementById("gesture-action");
     const orbEl = document.getElementById("gesture-orb");
@@ -122,25 +144,57 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     document.querySelectorAll(".chip").forEach((chip) => {
-      if (chip.dataset.gesture === name) chip.classList.add("active");
-      else chip.classList.remove("active");
+      chip.classList.toggle("active", chip.dataset.gesture === activeChipName);
     });
   }
 
-  // 5. Gesture Action Callbacks
+  // 4. Gesture Action Callbacks
   gestures.onClickAction = (type) => {
-    cursor.dispatchClick(type);
+    if (isTrackingPaused) return;
+    if (type === "dwell") {
+      dwellBadgeUntil = performance.now() + 900;
+      cursor.dispatchClick("left");
+    } else {
+      cursor.dispatchClick(type);
+    }
+    if (audio) audio.playGestureTone(type === "right" ? "rightClick" : type === "double" ? "doubleClick" : "click");
+  };
+
+  gestures.onActionGesture = (action) => {
+    if (action === "TOGGLE_PAUSE") {
+      isTrackingPaused = !isTrackingPaused;
+      if (audio) audio.playGestureTone("pause");
+    } else if (action === "BACK" && !isTrackingPaused) {
+      const devicesModal = document.getElementById("devices-modal");
+      const techDrawer = document.getElementById("tech-stack-drawer");
+      if (devicesModal && !devicesModal.classList.contains("hidden")) {
+        devicesModal.classList.add("hidden");
+      } else if (techDrawer && !techDrawer.hasAttribute("hidden")) {
+        techDrawer.setAttribute("hidden", "");
+      } else if (window.history.length > 1) {
+        window.history.back();
+      } else {
+        jellyfish.triggerPropulsionPulse();
+      }
+    }
   };
 
   gestures.onScrollAction = (deltaY) => {
-    window.scrollBy({ top: deltaY, behavior: "auto" });
+    if (isTrackingPaused) return;
+    const modalBody = document.querySelector(".modal-backdrop:not(.hidden) .modal-card");
+    if (modalBody && modalBody.scrollHeight > modalBody.clientHeight) {
+      modalBody.scrollBy({ top: deltaY, behavior: "auto" });
+    } else if (document.documentElement.scrollHeight > window.innerHeight + 2) {
+      window.scrollBy({ top: deltaY, behavior: "auto" });
+    }
+    jellyfish.nudgeDepth(deltaY);
   };
 
   gestures.onDwellProgress = (progress) => {
     cursor.updateDwellCircle(progress);
   };
 
-  // 6. Header Buttons
+  // 5. Header Controls
   const btnToggleCam = document.getElementById("btn-toggle-camera");
   const btnCamText = document.getElementById("btn-camera-text");
   const btnCamActivate = document.getElementById("btn-cam-activate");
@@ -148,7 +202,7 @@ document.addEventListener("DOMContentLoaded", () => {
   async function handleCamToggle() {
     const started = await tracker.toggleCamera();
     if (started) {
-      if (btnCamText) btnCamText.textContent = "Stop Camera";
+      if (btnCamText) btnCamText.textContent = "🛑 Stop Camera";
       if (btnToggleCam) btnToggleCam.classList.add("btn-danger");
       cursor.show();
       if (audio) audio.playWaterDrop(520);
@@ -162,7 +216,6 @@ document.addEventListener("DOMContentLoaded", () => {
   if (btnToggleCam) btnToggleCam.addEventListener("click", handleCamToggle);
   if (btnCamActivate) btnCamActivate.addEventListener("click", handleCamToggle);
 
-  // Sound Toggle
   const btnToggleAudio = document.getElementById("btn-toggle-audio");
   const iconSoundOn = document.getElementById("icon-sound-on");
   const iconSoundOff = document.getElementById("icon-sound-off");
@@ -180,7 +233,6 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  // Fullscreen Toggle
   const btnFullscreen = document.getElementById("btn-fullscreen");
   if (btnFullscreen) {
     btnFullscreen.addEventListener("click", () => {
@@ -192,7 +244,7 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  // Connect Other Devices Modal
+  // 6. Connect Other Devices Modal
   const btnDevices = document.getElementById("btn-devices-modal");
   const devicesModal = document.getElementById("devices-modal");
   const btnCloseDevices = document.getElementById("btn-close-devices");
@@ -209,21 +261,28 @@ document.addEventListener("DOMContentLoaded", () => {
     btnDevices.addEventListener("click", showModal);
     if (btnCloseDevices) btnCloseDevices.addEventListener("click", hideModal);
     if (btnDevicesDone) btnDevicesDone.addEventListener("click", hideModal);
+    devicesModal.addEventListener("click", (e) => {
+      if (e.target === devicesModal) hideModal();
+    });
 
     if (btnCopyUrl) {
       btnCopyUrl.addEventListener("click", () => {
-        navigator.clipboard.writeText(window.location.href);
-        btnCopyUrl.textContent = "Copied! ✓";
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(window.location.href).catch(() => {});
+        }
+        btnCopyUrl.textContent = "Copied! ✅";
         setTimeout(() => (btnCopyUrl.textContent = "Copy"), 2000);
       });
     }
   }
 
-  // Camera Mirror and Minimize
+  // 7. Camera Mirror, Minimize, and Clamped Dragging
   const btnCamMirror = document.getElementById("btn-cam-mirror");
   if (btnCamMirror) {
+    btnCamMirror.classList.toggle("active", tracker.isMirror);
     btnCamMirror.addEventListener("click", () => {
-      tracker.toggleMirror();
+      const mirrored = tracker.toggleMirror();
+      btnCamMirror.classList.toggle("active", mirrored);
       if (audio) audio.playWaterDrop(700);
     });
   }
@@ -237,7 +296,6 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  // Draggable Floating Camera Window
   const camHandle = document.getElementById("camera-window-handle");
   if (camHandle && camWin) {
     let isDraggingWin = false;
@@ -245,18 +303,26 @@ document.addEventListener("DOMContentLoaded", () => {
     let offsetWinY = 0;
 
     camHandle.addEventListener("mousedown", (e) => {
+      if (e.target.closest("button, select")) return;
       isDraggingWin = true;
       const rect = camWin.getBoundingClientRect();
       offsetWinX = e.clientX - rect.left;
       offsetWinY = e.clientY - rect.top;
       camWin.style.bottom = "auto";
       camWin.style.right = "auto";
+      camWin.style.left = `${rect.left}px`;
+      camWin.style.top = `${rect.top}px`;
     });
 
     window.addEventListener("mousemove", (e) => {
       if (!isDraggingWin) return;
-      camWin.style.left = `${e.clientX - offsetWinX}px`;
-      camWin.style.top = `${e.clientY - offsetWinY}px`;
+      const rect = camWin.getBoundingClientRect();
+      const maxX = Math.max(12, window.innerWidth - rect.width - 12);
+      const maxY = Math.max(84, window.innerHeight - rect.height - 12);
+      const nextX = Math.max(12, Math.min(maxX, e.clientX - offsetWinX));
+      const nextY = Math.max(84, Math.min(maxY, e.clientY - offsetWinY));
+      camWin.style.left = `${nextX}px`;
+      camWin.style.top = `${nextY}px`;
     });
 
     window.addEventListener("mouseup", () => {

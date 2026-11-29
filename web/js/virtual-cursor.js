@@ -1,13 +1,24 @@
 /**
  * GestureFlow AI — Virtual Cursor & Water Ripples
  * Precision stabilized browser cursor with ballistic response, pre-pinch
- * stabilization, real DOM hover/drag synthesis, and concentric ripples.
+ * stabilization, dwell ring SVG sync, real DOM hover/drag synthesis, and ripples.
  */
 class VirtualCursor {
   constructor() {
     this.cursorEl = document.getElementById("virtual-cursor");
-    this.dwellCircle = document.querySelector(".dwell-progress");
-    this.circumference = 2 * Math.PI * 16; // r=16 => 100.53
+    this.dwellCircle =
+      document.getElementById("cursor-dwell-fill") ||
+      document.querySelector(".cursor-dwell-fill") ||
+      document.querySelector(".dwell-progress");
+    this.cursorLabel = document.getElementById("cursor-label");
+
+    // Matches SVG circle r=18 in index.html (circumference ≈ 113.097)
+    const r = this.dwellCircle ? Number(this.dwellCircle.getAttribute("r")) || 18 : 18;
+    this.circumference = 2 * Math.PI * r;
+    if (this.dwellCircle) {
+      this.dwellCircle.style.strokeDasharray = this.circumference.toFixed(2);
+      this.dwellCircle.style.strokeDashoffset = this.circumference.toFixed(2);
+    }
 
     // Cursor state
     this.x = window.innerWidth / 2;
@@ -17,7 +28,7 @@ class VirtualCursor {
     this.visible = false;
 
     // Stabilization & smoothing parameters
-    this.smoothing = 0.72; // kept for compatibility; dt-normalized curve used below
+    this.smoothing = 0.72;
     this.gain = 1.18;
     this.marginX = 0.12;
     this.marginY = 0.10;
@@ -44,6 +55,7 @@ class VirtualCursor {
     this.lastHoverEl = null;
     this.lastDispatchedX = this.x;
     this.lastDispatchedY = this.y;
+    this.clickFlashTimer = null;
 
     // Ripple & wake particle canvas
     this.canvas = document.getElementById("water-ripples-canvas");
@@ -67,24 +79,24 @@ class VirtualCursor {
     window.addEventListener("resize", resize);
     resize();
 
-    // Also add subtle ripples on real mouse clicks
     window.addEventListener("mousedown", (e) => {
       if (!e.isTrusted) return;
-      this.createRipple(e.clientX, e.clientY, { radius: 8, maxRadius: 72, speed: 3.1, alpha: 0.55 });
+      this.createRipple(e.clientX, e.clientY, {
+        radius: 8,
+        maxRadius: 72,
+        speed: 3.1,
+        color: "#00e5ff",
+        alpha: 0.55,
+      });
     });
   }
 
-  /**
-   * Maps stabilized normalized camera coords into viewport coordinates.
-   * Compatible fallback if called directly without full landmark array.
-   */
   setHandTarget(normX, normY, isMirrored = true, pinchRatio = 1.0) {
     this.show();
 
     const mx = isMirrored ? 1.0 - normX : normX;
     const my = normY;
 
-    // Initialize anchor cleanly after hand re-entry
     const now = performance.now();
     if (!this.hasFilteredAnchor || now - this.lastHandSeenAt > 360) {
       this.filteredNormX = mx;
@@ -93,7 +105,6 @@ class VirtualCursor {
     }
     this.lastHandSeenAt = now;
 
-    // Radial micro-deadzone + pre-pinch stabilization during thumb-index squeeze
     const dxNorm = mx - this.filteredNormX;
     const dyNorm = my - this.filteredNormY;
     const distNorm = Math.hypot(dxNorm, dyNorm);
@@ -103,12 +114,10 @@ class VirtualCursor {
 
     let stepRate = 16.0;
     if (distNorm > deadzone) {
-      // Excess beyond deadzone avoids sudden edge jump
       const ratio = (distNorm - deadzone) / distNorm;
       const effDx = dxNorm * ratio;
       const effDy = dyNorm * ratio;
 
-      // Ballistic gain: fine micro-aim (< 0.015) vs fast sweep (> 0.03)
       const speedNorm = Math.hypot(effDx, effDy);
       let gainScale = 1.0;
       if (prePinchDamp) {
@@ -131,30 +140,22 @@ class VirtualCursor {
     }
     this.followRate = stepRate;
 
-    // Remap active comfort box [margin .. 1 - margin] -> [0 .. 1]
     const activeW = 1.0 - 2.0 * this.marginX;
     const activeH = 1.0 - 2.0 * this.marginY;
     const boxX = (this.filteredNormX - this.marginX) / activeW;
     const boxY = (this.filteredNormY - this.marginY) / activeH;
 
-    // Subtle overall sensitivity curve around center
     const scaledX = (boxX - 0.5) * this.gain + 0.5;
     const scaledY = (boxY - 0.5) * this.gain + 0.5;
 
-    const screenX = Math.max(4, Math.min(window.innerWidth - 4, scaledX * window.innerWidth));
-    const screenY = Math.max(4, Math.min(window.innerHeight - 4, scaledY * window.innerHeight));
-
-    this.targetX = screenX;
-    this.targetY = screenY;
+    this.targetX = Math.max(4, Math.min(window.innerWidth - 4, scaledX * window.innerWidth));
+    this.targetY = Math.max(4, Math.min(window.innerHeight - 4, scaledY * window.innerHeight));
   }
 
-  /**
-   * Full MediaPipe hand update: hybrid tip+knuckle anchor + pose lock.
-   */
   updateFromHand(landmarks, evalResult, isMirrored = true, now = performance.now()) {
     if (!landmarks || landmarks.length < 21) return;
 
-    // Hybrid index anchor eliminates last-joint flexion jitter when aiming/pinching
+    // Hybrid index tip + PIP knuckle anchor eliminates trigger flexion jitter
     const tip = landmarks[8];
     const pip = landmarks[6];
     const anchorX = tip.x * 0.72 + pip.x * 0.28;
@@ -164,13 +165,11 @@ class VirtualCursor {
     const isPinching = Boolean(evalResult && evalResult.isPinching);
     const pinchRatio = evalResult && typeof evalResult.pinchRatio === "number" ? evalResult.pinchRatio : 1.0;
 
-    // Lock cursor during click/scroll poses so fingers curling doesn't yank aim off target
     let canMove = false;
     if (gesture === "POINTING" || isPinching) {
       canMove = true;
       this.unknownGraceFrames = 0;
     } else if (gesture === "UNKNOWN" && this.unknownGraceFrames < 1 && now - this.lastHandSeenAt < 180) {
-      // 1-frame grace keeps rapid sweep continuity if classifier blinks
       canMove = true;
       this.unknownGraceFrames += 1;
     } else {
@@ -204,6 +203,21 @@ class VirtualCursor {
       !isPinching && gesture !== "POINTING" && gesture !== "OPEN HAND"
     );
 
+    if (this.cursorLabel) {
+      const labelMap = {
+        POINTING: "☝️ POINT",
+        PINCH: "🤏 DRAG",
+        "OPEN HAND": "🖐️ SCROLL",
+        "THUMBS UP": "👍 CLICK",
+        "CLOSED FIST": "✊ RIGHT",
+        VICTORY: "✌️ DOUBLE",
+        "THUMBS DOWN": "👎 BACK",
+        "I LOVE YOU": "🤟 PAUSE",
+        UNKNOWN: "✋ HOLD",
+      };
+      this.cursorLabel.textContent = labelMap[gesture] || gesture;
+    }
+
     const innerRing = this.cursorEl.querySelector(".cursor-inner-ring");
     if (innerRing && !isPinching) {
       const clampedRatio = Math.max(0.4, Math.min(1.4, pinchRatio || 1.0));
@@ -214,9 +228,15 @@ class VirtualCursor {
     }
   }
 
-  /**
-   * Emits mousedown -> mousemove -> mouseup (+ tap-pinch click) for native 3D orbit & window dragging.
-   */
+  flashClickRing() {
+    if (!this.cursorEl) return;
+    this.cursorEl.classList.add("clicking");
+    clearTimeout(this.clickFlashTimer);
+    this.clickFlashTimer = setTimeout(() => {
+      if (this.cursorEl) this.cursorEl.classList.remove("clicking");
+    }, 220);
+  }
+
   syncPinchInteraction(isPinching, now) {
     const cx = this.x;
     const cy = this.y;
@@ -262,9 +282,9 @@ class VirtualCursor {
           })
         );
 
-        // Quick stationary pinch counts as an intentional tap-click on buttons/cards
         const isCanvas = target.id === "jellyfish-canvas";
         if (!isCanvas && movedDist < 16 && holdMs < 480) {
+          this.flashClickRing();
           target.dispatchEvent(
             new MouseEvent("click", {
               bubbles: true,
@@ -298,6 +318,7 @@ class VirtualCursor {
     const cy = y ?? this.y;
 
     const target = document.elementFromPoint(cx, cy) || document.body;
+    this.flashClickRing();
 
     if (type === "left" || type === "double") {
       const rippleColor = type === "left" ? "#00f0ff" : "#b84dff";
@@ -321,6 +342,7 @@ class VirtualCursor {
   }
 
   show() {
+    window.virtualCursorActive = true;
     if (!this.visible && this.cursorEl) {
       this.visible = true;
       this.cursorEl.classList.remove("hidden");
@@ -328,10 +350,12 @@ class VirtualCursor {
   }
 
   hide() {
+    window.virtualCursorActive = false;
     if (this.visible && this.cursorEl) {
       this.visible = false;
       this.cursorEl.classList.add("hidden");
     }
+    this.updateDwellCircle(0);
     this.hasFilteredAnchor = false;
     if (this.wasPinching) {
       this.syncPinchInteraction(false, performance.now());
@@ -362,7 +386,6 @@ class VirtualCursor {
     const dt = Math.max(0.001, Math.min(0.05, (now - this.lastFrameTime) / 1000));
     this.lastFrameTime = now;
 
-    // Frame-rate independent exponential smoothing
     const alpha = 1.0 - Math.exp(-this.followRate * dt);
     const prevX = this.x;
     const prevY = this.y;
@@ -375,7 +398,10 @@ class VirtualCursor {
       this.cursorEl.style.left = `${this.x}px`;
       this.cursorEl.style.top = `${this.y}px`;
 
-      // Subtle wake droplet when gliding fast across screen
+      if (window.petDog && typeof window.petDog.setTarget === "function") {
+        window.petDog.setTarget(this.x, this.y);
+      }
+
       if (frameSpeed > 14 && now - this.lastWakeAt > 65) {
         this.lastWakeAt = now;
         this.createRipple(this.x, this.y, {
@@ -388,7 +414,6 @@ class VirtualCursor {
         });
       }
 
-      // Emit synthetic mousemove on real DOM changes so hover + 3D orbit + dog follow seamlessly
       const dispatchDist = Math.hypot(this.x - this.lastDispatchedX, this.y - this.lastDispatchedY);
       if (dispatchDist > 0.6 || this.wasPinching) {
         this.lastDispatchedX = this.x;
@@ -396,7 +421,7 @@ class VirtualCursor {
         const hoverEl = document.elementFromPoint(this.x, this.y) || document.body;
 
         const interactive = hoverEl && hoverEl.closest
-          ? hoverEl.closest("button, .btn, .win-btn, .pet-dog, .stack-header, .tech-item, .chip")
+          ? hoverEl.closest("button, .btn, .win-btn, .pet-dog, .tech-stack-toggle, .tech-badge, .chip, select")
           : null;
         if (interactive !== this.lastHoverEl) {
           if (this.lastHoverEl) this.lastHoverEl.classList.remove("virtual-hover");

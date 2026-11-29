@@ -1,10 +1,7 @@
 /**
  * GestureFlow AI — Hand Tracker & Camera Pipeline
- * - Connects to physical camera on PC, Mac, iPad, iPhone, and Android
- * - Runs MediaPipe Hands client-side in the browser at 30-60 FPS
- * - Extracts 21 3D landmarks for up to 4 hands
- * - Renders neon liquid-glass skeleton overlays on canvas
- * - Includes camera device switching, mirror toggle, and simulated testing mode
+ * Connects to webcam/phone camera, runs MediaPipe Hands at 2-hand balance,
+ * resizes overlay canvas accurately on loadedmetadata, and renders cyan reticle landmarks.
  */
 
 class HandTracker {
@@ -13,6 +10,8 @@ class HandTracker {
     this.canvas = document.getElementById("landmark-canvas");
     this.cameraWindow = document.getElementById("camera-window");
     this.cameraPlaceholder = document.getElementById("camera-placeholder");
+    this.placeholderTitle = document.getElementById("cam-placeholder-title");
+    this.placeholderDesc = document.getElementById("cam-placeholder-desc");
     this.handsDetectedEl = document.getElementById("cam-hands-detected");
     this.resolutionEl = document.getElementById("cam-resolution");
     this.cameraSelect = document.getElementById("camera-select");
@@ -24,31 +23,31 @@ class HandTracker {
     this.cameraUtils = null;
     this.isActive = false;
     this.isMirror = true;
-    this.isSimulating = false;
+    this.sendingFrame = false;
 
     this.selectedDeviceId = null;
     this.onResultsCallback = null;
 
-    // Hand connections matching desktop app
     this.connections = [
-      [0, 1], [1, 2], [2, 3], [3, 4],       // Thumb
-      [0, 5], [5, 6], [6, 7], [7, 8],       // Index
-      [5, 9], [9, 10], [10, 11], [11, 12],  // Middle
-      [9, 13], [13, 14], [14, 15], [15, 16],// Ring
-      [13, 17], [17, 18], [18, 19], [19, 20],// Pinky
-      [0, 17]                               // Palm base
+      [0, 1], [1, 2], [2, 3], [3, 4],
+      [0, 5], [5, 6], [6, 7], [7, 8],
+      [5, 9], [9, 10], [10, 11], [11, 12],
+      [9, 13], [13, 14], [14, 15], [15, 16],
+      [13, 17], [17, 18], [18, 19], [19, 20],
+      [0, 17],
     ];
+
+    if (this.video) {
+      this.video.addEventListener("loadedmetadata", () => this.updateResolutionLabel());
+    }
 
     this.initMediaPipe();
     this.populateCameraDevices();
   }
 
-  /**
-   * Initialize Google MediaPipe Hands
-   */
   initMediaPipe() {
     if (!window.Hands) {
-      console.warn("MediaPipe Hands script not yet available from CDN. Will retry upon start.");
+      console.warn("MediaPipe Hands script not yet loaded. Will retry on camera start.");
       return;
     }
 
@@ -59,7 +58,7 @@ class HandTracker {
 
       this.hands.setOptions({
         maxNumHands: 2,
-        modelComplexity: 1, // Balanced speed & precision (60 FPS on modern devices)
+        modelComplexity: 1,
         minDetectionConfidence: 0.45,
         minTrackingConfidence: 0.40,
       });
@@ -75,9 +74,6 @@ class HandTracker {
     }
   }
 
-  /**
-   * Enumerate available video input devices (webcams / phone cameras)
-   */
   async populateCameraDevices() {
     if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
     try {
@@ -85,32 +81,41 @@ class HandTracker {
       const videoDevices = devices.filter((d) => d.kind === "videoinput");
 
       if (this.cameraSelect) {
-        this.cameraSelect.innerHTML = '<option value="">Default Front / Webcam</option>';
+        this.cameraSelect.innerHTML = '<option value="">🎥 Default Camera</option>';
         videoDevices.forEach((device, index) => {
           const opt = document.createElement("option");
           opt.value = device.deviceId;
           opt.textContent = device.label || `Camera ${index + 1}`;
           this.cameraSelect.appendChild(opt);
         });
+        this.cameraSelect.classList.toggle("hidden", videoDevices.length <= 1);
 
-        this.cameraSelect.addEventListener("change", (e) => {
-          this.selectedDeviceId = e.target.value;
-          if (this.isActive) {
-            this.stopCamera();
-            this.startCamera();
-          }
-        });
+        if (!this.cameraSelect.dataset.bound) {
+          this.cameraSelect.dataset.bound = "1";
+          this.cameraSelect.addEventListener("change", (e) => {
+            this.selectedDeviceId = e.target.value;
+            if (this.isActive) {
+              this.stopCamera();
+              this.startCamera();
+            }
+          });
+        }
       }
     } catch (e) {
       console.warn("Could not enumerate camera devices:", e);
     }
   }
 
-  /**
-   * Start camera stream
-   */
   async startCamera() {
-    if (this.isActive) return;
+    if (this.isActive) return true;
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      this.showPlaceholderMessage(
+        "Camera API Unavailable",
+        "Use HTTPS or localhost in Chrome, Edge, or Safari to enable webcam access."
+      );
+      return false;
+    }
 
     if (!this.hands && window.Hands) {
       this.initMediaPipe();
@@ -137,13 +142,21 @@ class HandTracker {
 
       this.isActive = true;
       if (this.cameraPlaceholder) this.cameraPlaceholder.style.display = "none";
+      this.updateResolutionLabel();
+      this.populateCameraDevices();
 
-      // Setup CameraUtils frame sender
       if (window.Camera) {
         this.cameraUtils = new window.Camera(this.video, {
           onFrame: async () => {
-            if (this.hands && this.isActive) {
+            if (!this.hands || !this.isActive || this.sendingFrame) return;
+            if (this.video.readyState < 2) return;
+            this.sendingFrame = true;
+            try {
               await this.hands.send({ image: this.video });
+            } catch (err) {
+              console.warn("Hand frame skipped:", err);
+            } finally {
+              this.sendingFrame = false;
             }
           },
           width: 640,
@@ -151,39 +164,49 @@ class HandTracker {
         });
         this.cameraUtils.start();
       } else {
-        // Fallback requestVideoFrameCallback or requestAnimationFrame
         this.runCustomFrameLoop();
       }
 
-      this.updateResolutionLabel();
       return true;
     } catch (err) {
       console.error("Camera access error:", err);
-      alert(
-        "Camera access was denied or is unavailable.\n\nPlease allow camera access in your browser settings to use hand gesture tracking."
+      this.showPlaceholderMessage(
+        "Camera Permission Needed",
+        "Allow browser camera access or connect a webcam, then click Allow Camera again."
       );
       return false;
     }
   }
 
+  showPlaceholderMessage(title, desc) {
+    if (this.placeholderTitle) this.placeholderTitle.textContent = title;
+    if (this.placeholderDesc) this.placeholderDesc.textContent = desc;
+    if (this.cameraPlaceholder) this.cameraPlaceholder.style.display = "flex";
+  }
+
   runCustomFrameLoop() {
     const loop = async () => {
       if (!this.isActive) return;
-      if (this.video.readyState >= 2 && this.hands) {
-        await this.hands.send({ image: this.video });
+      if (this.video.readyState >= 2 && this.hands && !this.sendingFrame) {
+        this.sendingFrame = true;
+        try {
+          await this.hands.send({ image: this.video });
+        } catch (err) {
+          console.warn("Custom loop frame error:", err);
+        } finally {
+          this.sendingFrame = false;
+        }
       }
       requestAnimationFrame(loop);
     };
     requestAnimationFrame(loop);
   }
 
-  /**
-   * Stop camera stream
-   */
   stopCamera() {
     this.isActive = false;
+    this.sendingFrame = false;
     if (this.cameraUtils && this.cameraUtils.stop) {
-      this.cameraUtils.stop();
+      try { this.cameraUtils.stop(); } catch (_) {}
     }
     if (this.stream) {
       this.stream.getTracks().forEach((track) => track.stop());
@@ -192,46 +215,45 @@ class HandTracker {
     if (this.video) {
       this.video.srcObject = null;
     }
-    if (this.ctx) {
+    if (this.ctx && this.canvas) {
       this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     }
-    if (this.cameraPlaceholder) this.cameraPlaceholder.style.display = "flex";
-    if (this.handsDetectedEl) this.handsDetectedEl.textContent = "0 Hands Detected";
+    this.showPlaceholderMessage(
+      "Physical Camera Required",
+      'Click "Start Camera" to enable native browser gesture control.'
+    );
+    if (this.handsDetectedEl) this.handsDetectedEl.textContent = "🙌 0 Hands Detected";
   }
 
   toggleCamera() {
     if (this.isActive) {
       this.stopCamera();
-      return false;
-    } else {
-      return this.startCamera();
+      return Promise.resolve(false);
     }
+    return this.startCamera();
   }
 
   toggleMirror() {
     this.isMirror = !this.isMirror;
     if (this.video) {
-      if (this.isMirror) this.video.classList.remove("no-mirror");
-      else this.video.classList.add("no-mirror");
+      this.video.classList.toggle("no-mirror", !this.isMirror);
     }
     return this.isMirror;
   }
 
   updateResolutionLabel() {
-    if (this.video && this.resolutionEl) {
-      const w = this.video.videoWidth || 640;
-      const h = this.video.videoHeight || 480;
-      this.resolutionEl.textContent = `${w}x${h}`;
-      if (this.canvas) {
-        this.canvas.width = w;
-        this.canvas.height = h;
-      }
+    if (!this.video) return;
+    const w = this.video.videoWidth || 640;
+    const h = this.video.videoHeight || 480;
+    if (this.resolutionEl) {
+      this.resolutionEl.textContent = `📐 ${w}×${h}`;
+    }
+    if (this.canvas) {
+      this.canvas.width = w;
+      this.canvas.height = h;
     }
   }
 
-  /**
-   * Render glowing neon liquid-glass landmarks overlay
-   */
   renderLandmarks(results) {
     if (!this.ctx || !this.canvas) return;
     const ctx = this.ctx;
@@ -242,7 +264,7 @@ class HandTracker {
 
     const hands = results.multiHandLandmarks || [];
     if (this.handsDetectedEl) {
-      this.handsDetectedEl.textContent = `${hands.length} Hand${hands.length === 1 ? "" : "s"} Detected`;
+      this.handsDetectedEl.textContent = `🙌 ${hands.length} Hand${hands.length === 1 ? "" : "s"} Detected`;
     }
 
     if (hands.length === 0) return;
@@ -253,11 +275,10 @@ class HandTracker {
       ctx.scale(-1, 1);
     }
 
-    hands.forEach((landmarks, idx) => {
-      // 1. Draw Bones / Connections with neon glow
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = "rgba(131, 232, 255, 0.75)";
-      ctx.shadowColor = "#ffffff";
+    hands.forEach((landmarks) => {
+      ctx.lineWidth = 2.6;
+      ctx.strokeStyle = "rgba(0, 229, 255, 0.78)";
+      ctx.shadowColor = "#00f0ff";
       ctx.shadowBlur = 8;
 
       this.connections.forEach(([p1, p2]) => {
@@ -269,26 +290,40 @@ class HandTracker {
         ctx.stroke();
       });
 
-      // 2. Draw Landmark Joints
       ctx.shadowBlur = 0;
       landmarks.forEach((pt, jIdx) => {
         const px = pt.x * w;
         const py = pt.y * h;
 
-        // Fingertip highlights
-        if (jIdx === 4 || jIdx === 8 || jIdx === 12 || jIdx === 16 || jIdx === 20) {
-          ctx.fillStyle = jIdx === 8 ? "#ffffff" : "#ffffff"; // Index fingertip is green
+        if (jIdx === 8) {
+          // Index fingertip optical targeting halo
           ctx.beginPath();
-          ctx.arc(px, py, jIdx === 8 ? 6 : 4.5, 0, Math.PI * 2);
-          ctx.fill();
-
-          ctx.strokeStyle = "#ffffff";
-          ctx.lineWidth = 1.5;
+          ctx.arc(px, py, 8.5, 0, Math.PI * 2);
+          ctx.strokeStyle = "#55ffbb";
+          ctx.lineWidth = 1.8;
           ctx.stroke();
+
+          ctx.fillStyle = "#00f0ff";
+          ctx.beginPath();
+          ctx.arc(px, py, 4.2, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (jIdx === 4) {
+          ctx.fillStyle = "#b84dff";
+          ctx.beginPath();
+          ctx.arc(px, py, 5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = "#ffffff";
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+        } else if (jIdx === 12 || jIdx === 16 || jIdx === 20) {
+          ctx.fillStyle = "#00e5ff";
+          ctx.beginPath();
+          ctx.arc(px, py, 4, 0, Math.PI * 2);
+          ctx.fill();
         } else {
           ctx.fillStyle = "rgba(255, 255, 255, 0.85)";
           ctx.beginPath();
-          ctx.arc(px, py, 2.8, 0, Math.PI * 2);
+          ctx.arc(px, py, 2.5, 0, Math.PI * 2);
           ctx.fill();
         }
       });
@@ -298,5 +333,4 @@ class HandTracker {
   }
 }
 
-// Global instance
 window.HandTracker = HandTracker;

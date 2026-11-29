@@ -16,8 +16,8 @@
   // Palette (pixel art friendly)
   const BLACK = '#0b1220';
   const WHITE = '#ffffff';
-  const PINK  = '#ffffff';
-  const PURP  = '#ffffff';
+  const PINK  = '#ff6b9d';
+  const PURP  = '#00e5ff';
 
   function px(x, y, color) {
     ctx.fillStyle = color;
