@@ -37,3 +37,14 @@ __pycache__/
 /gitignore.txt
 /output.txt
 /test_output.txt
+node_modules/
+.env
+.env.*
+!.env.example
+dist/
+build/
+.next/
+.vscode/
+__pycache__/
+.venv/
+venv/
