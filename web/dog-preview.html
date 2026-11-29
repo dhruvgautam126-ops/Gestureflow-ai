@@ -1,0 +1,16 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Pixel Dog Preview</title>
+<style>
+body{margin:0;background:#0b1220;display:flex;gap:40px;align-items:center;justify-content:center;height:100vh;font-family:monospace;color:#fff;}
+canvas{image-rendering:pixelated;}
+.box{display:flex;flex-direction:column;align-items:center;gap:12px;}
+</style></head><body>
+<div class="box"><canvas id="a" width="80" height="80"></canvas><span>44px (brand)</span></div>
+<div class="box"><canvas id="b" width="80" height="80"></canvas><span>90px (close)</span></div>
+<div class="box"><canvas id="c" width="80" height="80"></canvas><span>160px (inspect)</span></div>
+<script src="js/pixel-dog.js"></script>
+<script>
+PixelDog.draw(document.getElementById('a'), {scale:3, cssWidth:'44px', cssHeight:'40px'});
+PixelDog.draw(document.getElementById('b'), {scale:4.5, cssWidth:'90px', cssHeight:'81px'});
+PixelDog.draw(document.getElementById('c'), {scale:8, cssWidth:'160px', cssHeight:'144px'});
+</script>
+</body></html>

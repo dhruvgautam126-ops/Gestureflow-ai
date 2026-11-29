@@ -1,0 +1,956 @@
+/* ==========================================================================
+   GestureFlow AI â€” Clean Liquid Glass Experience
+   Optimized 3D Bioluminescent Jellyfish, Black & White Micro Pet Dog
+   ========================================================================== */
+
+:root {
+  /* Flowing RGB dynamic custom properties (updated in real-time by jellyfish3d.js) */
+  --jelly-rgb-primary: #ffffff;
+  --jelly-rgb-secondary: #ffffff;
+  --jelly-rgb-glow: rgba(255, 255, 255, 0.45);
+  --jelly-ambient-bg: rgba(255, 255, 255, 0.12);
+
+  /* Deep Liquid Glass Palette */
+  --bg-deep: #000000;
+  --surface-card: rgba(255, 255, 255, 0.06);
+  --surface-card-hover: rgba(255,255,255,0.08);
+  --border-glass: rgba(255, 255, 255, 0.22);
+  --border-glass-bright: rgba(255, 255, 255, 0.42);
+
+  /* Text & Accents */
+  --text-main: #ffffff;
+  --text-muted: #a8a8a8;
+  --text-dim: #777777;
+  --accent-cyan: #ffffff;
+  --accent-green: #ffffff;
+  --accent-orange: #ffffff;
+  --accent-red: #ffffff;
+
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', monospace;
+  --blur-glass: 16px;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  -webkit-font-smoothing: antialiased;
+}
+
+html, body {
+  width: 100%;
+  height: 100%;
+  background-color: var(--bg-deep);
+  color: var(--text-main);
+  font-family: var(--font-sans);
+  overflow: hidden; /* clean, full-screen experience */
+  position: relative;
+  user-select: none;
+}
+
+/* ==========================================================================
+   1. FULLSCREEN 3D JELLYFISH BACKGROUND CANVAS
+   ========================================================================== */
+#jellyfish-container {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: 0;
+  pointer-events: auto; /* allows 360 degree drag rotation */
+  overflow: hidden;
+}
+
+#jellyfish-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: grab;
+}
+
+#jellyfish-canvas:active {
+  cursor: grabbing;
+}
+
+.jellyfish-ambient-vignette {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 50% 45%, transparent 25%, rgba(0,0,0, 0.72) 80%, rgba(0,0,0, 0.94) 100%);
+  pointer-events: none;
+}
+
+.jellyfish-ambient-lighting {
+  position: absolute;
+  inset: 0;
+  transition: background 0.8s ease;
+  pointer-events: none;
+  mix-blend-mode: screen;
+}
+
+.jellyfish-hint {
+  position: absolute;
+  bottom: 22px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(0,0,0, 0.65);
+  border: 1px solid var(--border-glass);
+  backdrop-filter: blur(8px);
+  padding: 6px 16px;
+  border-radius: 999px;
+  font-size: 11px;
+  color: var(--text-muted);
+  letter-spacing: 0.4px;
+  pointer-events: none;
+  transition: opacity 0.4s ease;
+  z-index: 10;
+}
+
+#water-ripples-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+  z-index: 1;
+}
+
+/* ==========================================================================
+   2. MICRO PET DOG (10-20px) BLACK & WHITE COMPANION
+   ========================================================================== */
+.pet-dog {
+  position: fixed;
+  width: 20px;
+  height: 20px;
+  pointer-events: auto;
+  cursor: pointer;
+  z-index: 9998;
+  transform: translate(-50%, -50%);
+  transition: transform 0.08s ease-out;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dog-sprite {
+  width: 20px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.6));
+  transition: transform 0.15s ease;
+}
+
+#dog-canvas {
+  width: 24px;
+  height: 24px;
+  image-rendering: pixelated;
+  image-rendering: -moz-crisp-edges;
+  image-rendering: crisp-edges;
+}
+
+.dog-sleep-bubbles {
+  position: absolute;
+  top: -16px;
+  right: -6px;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  pointer-events: none;
+}
+
+.pet-dog.sleeping .dog-sleep-bubbles {
+  display: flex;
+}
+
+.dog-sleep-bubbles .zzz {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  color: #ffffff;
+  opacity: 0;
+  animation: floatZzz 2.2s infinite ease-in-out;
+}
+
+.dog-sleep-bubbles .z1 { animation-delay: 0s; font-size: 8px; }
+.dog-sleep-bubbles .z2 { animation-delay: 0.7s; font-size: 10px; }
+.dog-sleep-bubbles .z3 { animation-delay: 1.4s; font-size: 12px; }
+
+@keyframes floatZzz {
+  0% { transform: translateY(0) scale(0.6); opacity: 0; }
+  30% { opacity: 0.9; }
+  80% { transform: translateY(-16px) translateX(6px) scale(1.1); opacity: 0.5; }
+  100% { transform: translateY(-22px) translateX(10px) scale(0.8); opacity: 0; }
+}
+
+.dog-status-tooltip {
+  position: absolute;
+  bottom: -20px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 9px;
+  font-family: var(--font-mono);
+  background: rgba(0,0,0, 0.88);
+  border: 1px solid var(--border-glass-bright);
+  color: #ffffff;
+  padding: 1px 7px;
+  border-radius: 4px;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+}
+
+.pet-dog:hover .dog-status-tooltip {
+  opacity: 1;
+}
+
+/* ==========================================================================
+   3. VIRTUAL GESTURE CURSOR
+   ========================================================================== */
+.virtual-cursor {
+  position: fixed;
+  width: 44px;
+  height: 44px;
+  pointer-events: none;
+  z-index: 9999;
+  transform: translate(-50%, -50%);
+  transition: transform 0.03s linear, opacity 0.2s ease;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.virtual-cursor.hidden {
+  opacity: 0;
+  visibility: hidden;
+}
+
+.cursor-glow {
+  position: absolute;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--jelly-rgb-glow) 0%, transparent 70%);
+  animation: pulseAura 2s infinite ease-in-out;
+}
+
+.cursor-inner-ring {
+  position: absolute;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid #ffffff;
+  box-shadow: 0 0 10px rgba(255,255,255,0.6), inset 0 0 6px rgba(255,255,255,0.4);
+  transition: transform 0.15s ease, border-color 0.2s ease;
+}
+
+.cursor-dot {
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 0 8px #ffffff;
+}
+
+.cursor-dwell-svg {
+  position: absolute;
+  width: 44px;
+  height: 44px;
+  transform: rotate(-90deg);
+}
+
+.cursor-dwell-bg {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.1);
+  stroke-width: 2;
+}
+
+.cursor-dwell-fill {
+  fill: none;
+  stroke: #ffffff;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-dasharray: 113.1;
+  stroke-dashoffset: 113.1;
+  transition: stroke-dashoffset 0.05s linear;
+}
+
+.cursor-label {
+  position: absolute;
+  top: 48px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  color: #ffffff;
+  background: rgba(0,0,0, 0.85);
+  border: 1px solid var(--border-glass);
+  padding: 2px 7px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+.virtual-cursor.pinching .cursor-inner-ring {
+  transform: scale(0.65);
+  border-color: #ffffff;
+  box-shadow: 0 0 14px #ffffff;
+}
+
+.virtual-cursor.clicking .cursor-inner-ring {
+  transform: scale(1.3);
+  border-color: #ffffff;
+  box-shadow: 0 0 20px #ffffff;
+}
+
+@keyframes pulseAura {
+  0%, 100% { transform: scale(1); opacity: 0.6; }
+  50% { transform: scale(1.25); opacity: 0.9; }
+}
+
+/* ==========================================================================
+   4. LIQUID GLASS CARDS & HEADER
+   ========================================================================== */
+.glass-card {
+  background: var(--surface-card);
+  backdrop-filter: blur(var(--blur-glass)) saturate(170%);
+  -webkit-backdrop-filter: blur(var(--blur-glass)) saturate(170%);
+  border: 1px solid var(--border-glass);
+  box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.45),
+              inset 0 1px 1px 0 rgba(255, 255, 255, 0.12),
+              0 0 18px 0 var(--jelly-ambient-bg);
+  border-radius: 16px;
+  transition: border-color 0.4s ease, box-shadow 0.4s ease;
+  position: relative;
+  z-index: 10;
+}
+
+.glass-card:hover {
+  border-color: var(--border-glass-bright);
+}
+
+/* Header */
+.app-header {
+  position: fixed;
+  top: 14px;
+  left: 20px;
+  right: 20px;
+  height: 60px;
+  padding: 0 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-radius: 16px;
+  z-index: 100;
+}
+
+.brand-logo {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.brand-orb {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: conic-gradient(from 180deg at 50% 50%, var(--jelly-rgb-primary), var(--jelly-rgb-secondary), #ffffff);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 0 16px var(--jelly-rgb-glow);
+  animation: rotateOrb 12s linear infinite;
+}
+
+.orb-inner {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--bg-deep);
+}
+
+@keyframes rotateOrb {
+  100% { transform: rotate(360deg); }
+}
+
+.brand-title {
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: -0.3px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.badge-ai {
+  font-size: 9px;
+  font-weight: 700;
+  font-family: var(--font-mono);
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: linear-gradient(135deg, #ffffff, #dddddd);
+  color: #000000;
+}
+
+.brand-subtitle {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.header-center {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.rgb-flow-pill, .device-pill, .fps-pill {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(0,0,0, 0.72);
+  border: 1px solid var(--border-glass);
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-family: var(--font-mono);
+}
+
+.rgb-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--jelly-rgb-primary);
+  box-shadow: 0 0 8px var(--jelly-rgb-primary);
+  transition: background 0.5s ease;
+}
+
+.pill-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 0 8px #ffffff;
+}
+
+.fps-num {
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.fps-text {
+  color: var(--text-dim);
+  font-size: 9px;
+}
+
+.header-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* Buttons */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 8px 15px;
+  border-radius: 10px;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  border: none;
+  outline: none;
+  transition: all 0.18s ease;
+}
+
+.btn-primary {
+  background: linear-gradient(135deg, #ffffff 0%, #aaaaaa 100%);
+  color: #ffffff;
+  border: 1px solid #ffffff;
+  box-shadow: 0 4px 14px rgba(22, 123, 154, 0.45);
+}
+
+.btn-primary:hover {
+  background: linear-gradient(135deg, #cccccc 0%, #888888 100%);
+  box-shadow: 0 6px 20px rgba(66, 183, 214, 0.55);
+}
+
+.btn-secondary {
+  background: rgba(0,0,0, 0.85);
+  color: var(--text-main);
+  border: 1px solid var(--border-glass);
+}
+
+.btn-secondary:hover {
+  background: rgba(0,0,0, 0.95);
+  border-color: var(--border-glass-bright);
+}
+
+.glass-btn {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: 10px;
+  background: rgba(0,0,0, 0.65);
+  border: 1px solid var(--border-glass);
+  color: var(--text-main);
+}
+
+.glass-btn:hover {
+  background: rgba(0,0,0, 0.85);
+  border-color: #ffffff;
+  color: #ffffff;
+}
+
+.btn-icon {
+  width: 17px;
+  height: 17px;
+}
+
+.btn-sm {
+  padding: 5px 12px;
+  font-size: 11px;
+}
+
+/* ==========================================================================
+   5. FLOATING CAMERA WINDOW & GESTURE HUD
+   ========================================================================== */
+.main-overlay {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 10;
+}
+
+.camera-floating-window {
+  position: fixed;
+  bottom: 24px;
+  right: 24px;
+  width: 280px;
+  z-index: 1000;
+  pointer-events: auto;
+  overflow: hidden;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.65);
+}
+
+.camera-floating-window.minimized .camera-body {
+  display: none;
+}
+
+.card-header-bar {
+  padding: 9px 13px;
+  background: rgba(0,0,0, 0.88);
+  border-bottom: 1px solid var(--border-glass);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: move;
+}
+
+.header-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ffffff;
+}
+
+.live-dot.pulse {
+  animation: pulseDot 1.4s infinite;
+}
+
+@keyframes pulseDot {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.4; transform: scale(0.85); }
+}
+
+.win-btn {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 13px;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+.camera-body {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  background: #08101a;
+  overflow: hidden;
+}
+
+#webcam-video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scaleX(-1);
+}
+
+#webcam-video.no-mirror {
+  transform: scaleX(1);
+}
+
+#landmark-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.camera-placeholder {
+  position: absolute;
+  inset: 0;
+  background: rgba(8, 16, 26, 0.94);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  text-align: center;
+  gap: 7px;
+  z-index: 5;
+}
+
+.placeholder-icon {
+  font-size: 28px;
+}
+
+.placeholder-title {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.placeholder-desc {
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+.placeholder-hint {
+  font-size: 9px;
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+}
+
+.cam-overlay-status {
+  position: absolute;
+  bottom: 6px;
+  left: 8px;
+  right: 8px;
+  background: rgba(0,0,0, 0.75);
+  backdrop-filter: blur(4px);
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+/* Floating Gesture HUD */
+.gesture-hud {
+  position: fixed;
+  top: 86px;
+  right: 24px;
+  width: 280px;
+  padding: 12px 14px;
+  z-index: 990;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.gesture-main-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.gesture-icon-orb {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: rgba(0,0,0, 0.9);
+  border: 1px solid var(--border-glass-bright);
+  box-shadow: 0 0 14px var(--jelly-rgb-glow);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22px;
+}
+
+.gesture-info-group {
+  flex: 1;
+}
+
+.gesture-label-sm {
+  font-size: 9px;
+  font-family: var(--font-mono);
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+
+.gesture-name {
+  font-size: 14px;
+  font-weight: 800;
+  color: #ffffff;
+}
+
+.gesture-action {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.pinch-meter-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.meter-header {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  font-family: var(--font-mono);
+  color: var(--text-dim);
+}
+
+.meter-track {
+  width: 100%;
+  height: 5px;
+  background: rgba(0,0,0, 0.85);
+  border-radius: 999px;
+  overflow: hidden;
+  position: relative;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.meter-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #ffffff, #ffffff);
+  border-radius: 999px;
+  transition: width 0.05s linear;
+}
+
+.meter-threshold-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 42%;
+  width: 2px;
+  background: rgba(255, 255, 255, 0.5);
+}
+
+.gesture-chips-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.chip {
+  font-size: 9px;
+  font-family: var(--font-mono);
+  padding: 3px 6px;
+  border-radius: 4px;
+  background: rgba(0,0,0, 0.65);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: var(--text-muted);
+  cursor: default;
+  transition: all 0.18s ease;
+}
+
+.chip.active {
+  background: var(--surface-card-hover);
+  border-color: #ffffff;
+  color: #ffffff;
+  box-shadow: 0 0 8px var(--jelly-rgb-glow);
+}
+
+/* ==========================================================================
+   6. MODAL STYLES (CONNECT OTHER DEVICES)
+   ========================================================================== */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0, 0.78);
+  backdrop-filter: blur(8px);
+  z-index: 10001;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  opacity: 1;
+  transition: opacity 0.25s ease;
+}
+
+.modal-backdrop.hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.modal-card {
+  max-width: 580px;
+  width: 100%;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  padding-bottom: 12px;
+}
+
+.modal-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.modal-subtitle {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.device-access-box {
+  background: rgba(0,0,0, 0.75);
+  border: 1px solid var(--border-glass-bright);
+  border-radius: 12px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.access-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.access-label {
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.access-url {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: #ffffff;
+  background: rgba(0,0,0, 0.85);
+  padding: 4px 8px;
+  border-radius: 6px;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.access-instruction {
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.access-instruction ol {
+  margin-top: 6px;
+  margin-left: 18px;
+}
+
+.device-tips-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+
+.tip-card {
+  background: rgba(0,0,0, 0.55);
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-glass);
+}
+
+.tip-card h4 {
+  font-size: 12px;
+  color: #ffffff;
+  margin-bottom: 4px;
+}
+
+.tip-card p {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.modal-footer {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.btn-close {
+  background: transparent;
+  border: none;
+  font-size: 24px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+/* ==========================================================================
+   7. RESPONSIVE DESIGN (MOBILE / TABLET)
+   ========================================================================== */
+@media (max-width: 900px) {
+  .app-header {
+    left: 10px;
+    right: 10px;
+    top: 10px;
+    padding: 0 12px;
+  }
+  .gesture-hud {
+    right: 14px;
+    top: 76px;
+    width: 240px;
+  }
+  .camera-floating-window {
+    right: 14px;
+    bottom: 14px;
+    width: 220px;
+  }
+}
+
+@media (max-width: 640px) {
+  .header-center {
+    display: none;
+  }
+  .gesture-hud {
+    width: 210px;
+  }
+  .camera-floating-window {
+    width: 190px;
+  }
+  .device-tips-grid {
+    grid-template-columns: 1fr;
+  }
+}
