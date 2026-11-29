@@ -1,5 +1,5 @@
 /**
- * GestureFlow AI â€” Main Application Orchestrator
+ * GestureFlow AI — Main Application Orchestrator
  * Clean, Optimized, Pure-Browser Hand Gesture Experience.
  */
 
@@ -64,7 +64,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const hands = results.multiHandLandmarks;
 
     if (!hands || hands.length === 0) {
-      updateGestureHUD("NO HAND DETECTED", "Show your hand to camera", "âœ‹", 1.0);
+      updateGestureHUD("NO HAND DETECTED", "Show your hand to camera", "✋", 1.0);
       cursor.hide();
       return;
     }
@@ -78,10 +78,8 @@ document.addEventListener("DOMContentLoaded", () => {
     // A. Evaluate Gestures (Pointing, Pinch, Thumbs Up, Fist, Open Hand, Victory, etc.)
     const evalResult = gestures.evaluate(landmarks, handedness);
 
-    // B. Move Virtual Liquid Cursor from Index Fingertip [8]
-    const indexTip = landmarks[8];
-    cursor.setHandTarget(indexTip.x, indexTip.y);
-    cursor.setGestureState(evalResult.gesture, evalResult.isPinching, evalResult.pinchRatio);
+    // B. Move Stabilized Virtual Liquid Cursor (Hybrid Index Tip+Knuckle Anchor)
+    cursor.updateFromHand(landmarks, evalResult, tracker.isMirror, performance.now());
 
     // C. Dwell Click Processing
     gestures.updateDwell(cursor.x, cursor.y, performance.now() * 0.001);
@@ -93,17 +91,17 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function getGestureDisplayInfo(gesture) {
     const map = {
-      POINTING: { icon: "â˜", desc: "Aim with index tip to move cursor" },
-      PINCH: { icon: "ðŸ¤", desc: "Hold to drag / interact" },
-      "THUMBS UP": { icon: "ðŸ‘", desc: "Left-click target element" },
-      "CLOSED FIST": { icon: "âœŠ", desc: "Right-click / context menu" },
-      "OPEN HAND": { icon: "ðŸ–", desc: "Move hand up/down to scroll" },
-      VICTORY: { icon: "âœŒ", desc: "Double-click action" },
-      "THUMBS DOWN": { icon: "ðŸ‘Ž", desc: "Toggle navigation back" },
-      "I LOVE YOU": { icon: "ðŸ¤Ÿ", desc: "Pause / Resume tracking" },
-      UNKNOWN: { icon: "âœ‹", desc: "Form a clear gesture" },
+      POINTING: { icon: "☝", desc: "Aim with index tip to move cursor" },
+      PINCH: { icon: "🤏", desc: "Hold to drag / interact" },
+      "THUMBS UP": { icon: "👍", desc: "Left-click target element" },
+      "CLOSED FIST": { icon: "✊", desc: "Right-click / context menu" },
+      "OPEN HAND": { icon: "🖐", desc: "Move hand up/down to scroll" },
+      VICTORY: { icon: "✌", desc: "Double-click action" },
+      "THUMBS DOWN": { icon: "👎", desc: "Toggle navigation back" },
+      "I LOVE YOU": { icon: "🤟", desc: "Pause / Resume tracking" },
+      UNKNOWN: { icon: "✋", desc: "Form a clear gesture" },
     };
-    return map[gesture] || { icon: "âœ‹", desc: "Form a gesture" };
+    return map[gesture] || { icon: "✋", desc: "Form a gesture" };
   }
 
   function updateGestureHUD(name, desc, icon, pinchRatio) {
@@ -215,7 +213,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (btnCopyUrl) {
       btnCopyUrl.addEventListener("click", () => {
         navigator.clipboard.writeText(window.location.href);
-        btnCopyUrl.textContent = "Copied! âœ“";
+        btnCopyUrl.textContent = "Copied! ✓";
         setTimeout(() => (btnCopyUrl.textContent = "Copy"), 2000);
       });
     }
@@ -235,7 +233,7 @@ document.addEventListener("DOMContentLoaded", () => {
   if (btnCamMin && camWin) {
     btnCamMin.addEventListener("click", () => {
       camWin.classList.toggle("minimized");
-      btnCamMin.textContent = camWin.classList.contains("minimized") ? "+" : "âˆ’";
+      btnCamMin.textContent = camWin.classList.contains("minimized") ? "+" : "−";
     });
   }
 

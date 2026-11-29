@@ -1,10 +1,10 @@
 /**
- * GestureFlow AI â€” 3D Bioluminescent Medusae Jellyfish Simulation
+ * GestureFlow AI — 3D Bioluminescent Medusae Jellyfish Simulation
  * Referenced from Particulate-Medusae & Lively Wallpaper:
  * - Real-time 3D Three.js soft-body translucent bell with sinusoidal rhythmic pulse
  * - Cascading trailing multi-joint tentacles and undulating oral arms
- * - Complete 360Â° Trackball / Orbit Cursor Control:
- *   Hold and drag with mouse or virtual hand cursor to rotate 360Â° across any axis with smooth inertia!
+ * - Complete 360° Trackball / Orbit Cursor Control:
+ *   Hold and drag with mouse or virtual hand cursor to rotate 360° across any axis with smooth inertia!
  * - Automatic flowing RGB bioluminescent color cycling every second
  * - Synchronized auto ambient lighting & auto ambient background flowing in real-time
  * - High-performance WebGL rendering optimized for 60-120 FPS
@@ -34,7 +34,7 @@ class Jellyfish3D {
     this.primaryColor = new THREE.Color("#ffffff");
     this.secondaryColor = new THREE.Color("#ffffff");
 
-    // 360Â° Trackball / Drag Interaction Physics
+    // 360° Trackball / Drag Interaction Physics
     this.isDragging = false;
     this.prevPointerX = 0;
     this.prevPointerY = 0;
@@ -97,7 +97,7 @@ class Jellyfish3D {
     // 6. Ambient Bio-luminescent Plankton / Dust
     this.buildAmbientDust();
 
-    // 7. Event Listeners for 360Â° Cursor interaction
+    // 7. Event Listeners for 360° Cursor interaction
     this.bindControls();
 
     // 8. Start High-Performance Animation Loop
@@ -239,7 +239,7 @@ class Jellyfish3D {
       this.tentacles.push(tentacleMesh);
     }
 
-    // E. White wireframe overlay (lines) + vertex dots â€” "nothing UI" look
+    // E. White wireframe overlay (lines) + vertex dots — "nothing UI" look
     const wireMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
       wireframe: true,
@@ -370,7 +370,7 @@ class Jellyfish3D {
   }
 
   /**
-   * 360Â° Cursor Controls: Click, hold, and drag to rotate the jellyfish in any direction!
+   * 360° Cursor Controls: Click, hold, and drag to rotate the jellyfish in any direction!
    */
   bindControls() {
     window.addEventListener("resize", () => {
@@ -504,7 +504,7 @@ class Jellyfish3D {
     this.camera.position.z = 15 + Math.cos(time * 0.14) * 2.0;
     this.camera.lookAt(0, 0.6, 0);
 
-    // 2. 360Â° Drag Inertia & Drift
+    // 2. 360° Drag Inertia & Drift
     if (!this.isDragging) {
       this.rotationVelocityX *= this.damping;
       this.rotationVelocityY *= this.damping;

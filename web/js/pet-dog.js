@@ -1,5 +1,5 @@
 /**
- * GestureFlow AI â€” Micro Pet Dog AI Companion
+ * GestureFlow AI — Micro Pet Dog AI Companion
  * Clean Black & White puppy with clearly visible distinct legs, paws, tail, and ears.
  * Sized ~16-20px (half cursor size).
  * Behavior:
@@ -84,21 +84,21 @@ class PetDogCompanion {
   goToSleep() {
     this.state = "SLEEPING";
     this.container.classList.add("sleeping");
-    if (this.statusTooltip) this.statusTooltip.textContent = "Sleeping ðŸ’¤ (Click to wake)";
+    if (this.statusTooltip) this.statusTooltip.textContent = "Sleeping 💤 (Click to wake)";
     if (window.audioEngine) window.audioEngine.playPetSleep();
   }
 
   wakeUp() {
     this.state = "FOLLOWING";
     this.container.classList.remove("sleeping");
-    if (this.statusTooltip) this.statusTooltip.textContent = "Following ðŸ• (Click to sleep)";
+    if (this.statusTooltip) this.statusTooltip.textContent = "Following 🐕 (Click to sleep)";
     if (window.audioEngine) window.audioEngine.playPetBark();
     this.spawnAlertPop();
   }
 
   spawnAlertPop() {
     const pop = document.createElement("div");
-    pop.textContent = "â¤ï¸";
+    pop.textContent = "❤️";
     pop.style.position = "absolute";
     pop.style.top = "-16px";
     pop.style.left = "50%";

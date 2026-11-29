@@ -1,14 +1,14 @@
 /**
- * GestureFlow AI â€” Gesture Recognition Engine
+ * GestureFlow AI — Gesture Recognition Engine
  * Real-time mathematical analysis of MediaPipe 21 3D Hand Landmarks:
- * 1. POINTING     â€“ Index finger extended, others curled (cursor positioning)
- * 2. PINCH        â€“ Thumb tip & Index tip distance < 0.42 (grab, drag, draw)
- * 3. OPEN HAND    â€“ All 5 fingers extended flat (scroll page up/down)
- * 4. THUMBS UP    â€“ Thumb upright, 4 fingers curled into fist (Left Click)
- * 5. CLOSED FIST  â€“ All 5 fingers curled tight into palm (Right Click)
- * 6. VICTORY      â€“ Index & Middle extended in V shape (Double Click)
- * 7. THUMBS DOWN  â€“ Thumb pointing downwards, others curled (Extra action / back)
- * 8. I LOVE YOU   â€“ Thumb, Index, Pinky extended, Middle & Ring curled (Pause/Resume)
+ * 1. POINTING     – Index finger extended, others curled (cursor positioning)
+ * 2. PINCH        – Thumb tip & Index tip distance < 0.42 (grab, drag, draw)
+ * 3. OPEN HAND    – All 5 fingers extended flat (scroll page up/down)
+ * 4. THUMBS UP    – Thumb upright, 4 fingers curled into fist (Left Click)
+ * 5. CLOSED FIST  – All 5 fingers curled tight into palm (Right Click)
+ * 6. VICTORY      – Index & Middle extended in V shape (Double Click)
+ * 7. THUMBS DOWN  – Thumb pointing downwards, others curled (Extra action / back)
+ * 8. I LOVE YOU   – Thumb, Index, Pinky extended, Middle & Ring curled (Pause/Resume)
  * Plus Dwell Click countdown indicator!
  */
 

@@ -1,5 +1,5 @@
 /* ==========================================================================
-   GestureFlow AI â€” Clean Liquid Glass Experience
+   GestureFlow AI — Clean Liquid Glass Experience
    Optimized 3D Bioluminescent Jellyfish, Black & White Micro Pet Dog
    ========================================================================== */
 
@@ -237,12 +237,62 @@ html, body {
 
 .cursor-inner-ring {
   position: absolute;
-  width: 22px;
-  height: 22px;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
-  border: 2px solid #ffffff;
-  box-shadow: 0 0 10px rgba(255,255,255,0.6), inset 0 0 6px rgba(255,255,255,0.4);
-  transition: transform 0.15s ease, border-color 0.2s ease;
+  border: 2px solid #00f0ff;
+  box-shadow: 0 0 12px rgba(0, 240, 255, 0.6), inset 0 0 6px rgba(255, 255, 255, 0.35);
+  transition: transform 0.14s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.cursor-tick {
+  position: absolute;
+  background: rgba(255, 255, 255, 0.92);
+  border-radius: 1px;
+  transition: background-color 0.2s ease, transform 0.14s ease;
+}
+
+.cursor-tick-n,
+.cursor-tick-s {
+  width: 1.5px;
+  height: 5px;
+}
+
+.cursor-tick-n { transform: translateY(-17px); }
+.cursor-tick-s { transform: translateY(17px); }
+
+.cursor-tick-w,
+.cursor-tick-e {
+  width: 5px;
+  height: 1.5px;
+}
+
+.cursor-tick-w { transform: translateX(-17px); }
+.cursor-tick-e { transform: translateX(17px); }
+
+.virtual-cursor.mode-pinch .cursor-inner-ring {
+  border-color: #55ffbb;
+  box-shadow: 0 0 16px rgba(85, 255, 187, 0.78), inset 0 0 8px rgba(85, 255, 187, 0.45);
+}
+
+.virtual-cursor.mode-pinch .cursor-tick {
+  background: #55ffbb;
+}
+
+.virtual-cursor.mode-scroll .cursor-inner-ring {
+  border-color: #7cc8ff;
+  border-style: dashed;
+}
+
+.virtual-cursor.mode-locked .cursor-inner-ring {
+  border-color: rgba(255, 255, 255, 0.55);
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.25);
+}
+
+.virtual-hover {
+  outline: 1.5px solid rgba(0, 240, 255, 0.78) !important;
+  outline-offset: 2px;
+  box-shadow: 0 0 14px rgba(0, 240, 255, 0.28) !important;
 }
 
 .cursor-dot {
@@ -468,10 +518,11 @@ html, body {
 }
 
 .btn-primary {
-  background: linear-gradient(135deg, #ffffff 0%, #aaaaaa 100%);
-  color: #ffffff;
+  background: linear-gradient(135deg, #ffffff 0%, #d2f1ff 100%);
+  color: #051423;
+  font-weight: 700;
   border: 1px solid #ffffff;
-  box-shadow: 0 4px 14px rgba(22, 123, 154, 0.45);
+  box-shadow: 0 4px 16px rgba(0, 240, 255, 0.28);
 }
 
 .btn-primary:hover {

@@ -1,5 +1,5 @@
 /**
- * GestureFlow AI â€” Xpress Pixel Dog sprite
+ * GestureFlow AI — Xpress Pixel Dog sprite
  * A black & white pixel-art puppy drawn from a character grid.
  * Used by the Xpress brand bubble and the tech-stack companion mark.
  */

@@ -1,5 +1,5 @@
 /**
- * GestureFlow AI â€” Hand Tracker & Camera Pipeline
+ * GestureFlow AI — Hand Tracker & Camera Pipeline
  * - Connects to physical camera on PC, Mac, iPad, iPhone, and Android
  * - Runs MediaPipe Hands client-side in the browser at 30-60 FPS
  * - Extracts 21 3D landmarks for up to 4 hands
@@ -58,7 +58,7 @@ class HandTracker {
       });
 
       this.hands.setOptions({
-        maxNumHands: 4,
+        maxNumHands: 2,
         modelComplexity: 1, // Balanced speed & precision (60 FPS on modern devices)
         minDetectionConfidence: 0.45,
         minTrackingConfidence: 0.40,

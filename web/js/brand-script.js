@@ -1,5 +1,5 @@
 /* ================================================================
-   GestureFlow AI â€” Brand Script: Xpress Pixel Art + Tech Stack
+   GestureFlow AI — Brand Script: Xpress Pixel Art + Tech Stack
    ================================================================ */
 
 /* Xpress Pixel Art Canvas Draw */

@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>GestureFlow AI â€” In-Browser Hand Gesture & Ambient 3D Experience</title>
+  <title>GestureFlow AI — In-Browser Hand Gesture & Ambient 3D Experience</title>
 
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>ðŸŒŠ</text></svg>">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🌊</text></svg>">
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -29,7 +29,7 @@
     <div class="jellyfish-ambient-vignette"></div>
     <div class="jellyfish-ambient-lighting" id="ambient-lighting"></div>
     <div class="jellyfish-hint" id="jellyfish-hint">
-      <span>ðŸ–± Click &amp; hold to rotate jellyfish 360Â°</span>
+      <span>🖱 Click &amp; hold to rotate jellyfish 360°</span>
     </div>
   </div>
 
@@ -39,6 +39,10 @@
   <div id="virtual-cursor" class="virtual-cursor hidden">
     <div class="cursor-glow"></div>
     <div class="cursor-inner-ring"></div>
+    <span class="cursor-tick cursor-tick-n" aria-hidden="true"></span>
+    <span class="cursor-tick cursor-tick-s" aria-hidden="true"></span>
+    <span class="cursor-tick cursor-tick-w" aria-hidden="true"></span>
+    <span class="cursor-tick cursor-tick-e" aria-hidden="true"></span>
     <div class="cursor-dot"></div>
     <svg class="cursor-dwell-svg" viewBox="0 0 44 44">
       <circle class="cursor-dwell-bg" cx="22" cy="22" r="18" />
@@ -51,7 +55,7 @@
   <!-- ======================================================== -->
   <!-- 3. MICRO PET DOG (10-20px) BLACK & WHITE COMPANION       -->
   <!-- ======================================================== -->
-  <div id="pet-dog-companion" class="pet-dog" title="ðŸ• Micro Pup: Click me to sleep or wake up!" tabindex="0">
+  <div id="pet-dog-companion" class="pet-dog" title="🐕 Micro Pup: Click me to sleep or wake up!" tabindex="0">
     <div class="dog-sprite" id="dog-sprite">
       <canvas id="dog-canvas" width="32" height="32"></canvas>
     </div>
@@ -60,7 +64,7 @@
       <span class="zzz z2">z</span>
       <span class="zzz z3">Z</span>
     </div>
-    <div class="dog-status-tooltip" id="dog-status-tooltip">Following ðŸ• (Click to sleep)</div>
+    <div class="dog-status-tooltip" id="dog-status-tooltip">Following 🐕 (Click to sleep)</div>
   </div>
 
   <!-- ======================================================== -->
@@ -149,8 +153,8 @@
           <span>Webcam Hand Tracker</span>
         </div>
         <div class="header-actions">
-          <button class="win-btn" id="btn-cam-mirror" title="Toggle Mirror">ðŸªž</button>
-          <button class="win-btn" id="btn-cam-minimize" title="Minimize/Maximize">">âˆ’</button>
+          <button class="win-btn" id="btn-cam-mirror" title="Toggle Mirror">🪞</button>
+          <button class="win-btn" id="btn-cam-minimize" title="Minimize/Maximize">−</button>
         </div>
       </div>
 
@@ -159,7 +163,7 @@
         <canvas id="landmark-canvas"></canvas>
 
         <div class="camera-placeholder" id="camera-placeholder">
-          <div class="placeholder-icon">ðŸ“·</div>
+          <div class="placeholder-icon">📷</div>
           <div class="placeholder-title">Physical Camera Required</div>
           <div class="placeholder-desc">Click "Start Camera" to enable native browser gesture control.</div>
           <button class="btn btn-secondary btn-sm" id="btn-cam-activate">Allow Camera</button>
@@ -168,7 +172,7 @@
 
         <div class="cam-overlay-status" id="cam-overlay-status">
           <span id="cam-resolution">640x480</span>
-          <span class="separator">â€¢</span>
+          <span class="separator">•</span>
           <span id="cam-hands-detected">0 Hands Detected</span>
         </div>
       </div>
@@ -177,7 +181,7 @@
     <!-- FLOATING GESTURE STATUS HUD -->
     <div class="gesture-hud glass-card" id="gesture-hud">
       <div class="gesture-main-row">
-        <div class="gesture-icon-orb" id="gesture-orb">âœ‹</div>
+        <div class="gesture-icon-orb" id="gesture-orb">✋</div>
         <div class="gesture-info-group">
           <div class="gesture-label-sm">Current Gesture</div>
           <div class="gesture-name" id="gesture-name">NO HAND DETECTED</div>
@@ -197,12 +201,12 @@
       </div>
 
       <div class="gesture-chips-strip">
-        <span class="chip" data-gesture="POINTING" title="Point index to move cursor">â˜ Point</span>
-        <span class="chip" data-gesture="PINCH" title="Pinch to drag">ðŸ¤ Pinch</span>
-        <span class="chip" data-gesture="THUMBS UP" title="Thumbs-up to left-click">ðŸ‘ Click</span>
-        <span class="chip" data-gesture="CLOSED FIST" title="Fist to right-click">âœŠ Right</span>
-        <span class="chip" data-gesture="OPEN HAND" title="Flat palm moves up/down to scroll">ðŸ– Scroll</span>
-        <span class="chip" data-gesture="VICTORY" title="V-sign to double-click">âœŒ Double</span>
+        <span class="chip" data-gesture="POINTING" title="Point index to move cursor">☝ Point</span>
+        <span class="chip" data-gesture="PINCH" title="Pinch to drag">🤏 Pinch</span>
+        <span class="chip" data-gesture="THUMBS UP" title="Thumbs-up to left-click">👍 Click</span>
+        <span class="chip" data-gesture="CLOSED FIST" title="Fist to right-click">✊ Right</span>
+        <span class="chip" data-gesture="OPEN HAND" title="Flat palm moves up/down to scroll">🖐 Scroll</span>
+        <span class="chip" data-gesture="VICTORY" title="V-sign to double-click">✌ Double</span>
       </div>
     </div>
 
@@ -215,10 +219,10 @@
     <div class="modal-card glass-card">
       <div class="modal-header">
         <div class="modal-title">
-          <span class="modal-icon">ðŸ“±</span>
+          <span class="modal-icon">📱</span>
           <h3>Use on Other Devices (Phone, Tablet, PC)</h3>
         </div>
-        <button class="btn-close" id="btn-close-devices">Ã—</button>
+        <button class="btn-close" id="btn-close-devices">×</button>
       </div>
       <div class="modal-body">
         <p class="modal-subtitle">
@@ -244,11 +248,11 @@
 
         <div class="device-tips-grid">
           <div class="tip-card">
-            <h4>ðŸ“± Mobile (iOS / Android)</h4>
+            <h4>📱 Mobile (iOS / Android)</h4>
             <p>Runs directly in Safari or Chrome using front-facing selfie camera or rear camera.</p>
           </div>
           <div class="tip-card">
-            <h4>ðŸ’» PC &amp; Mac</h4>
+            <h4>💻 PC &amp; Mac</h4>
             <p>Works with built-in webcams, USB cameras, or Apple Continuity Camera.</p>
           </div>
         </div>
@@ -261,7 +265,7 @@
 
   <!-- Tech Stack Drawer + Branding -->
   <div class="tech-stack-panel">
-    <button class="tech-stack-toggle" id="btn-tech-stack" title="Tech Stack">â¬¡</button>
+    <button class="tech-stack-toggle" id="btn-tech-stack" title="Tech Stack">⬡</button>
     <div class="tech-stack-drawer" id="tech-stack-drawer" hidden>
       <div class="tech-stack-head">
         <h4>Powered by</h4>
@@ -281,7 +285,7 @@
   <!-- Xpress Brand Mark (Hero Bottom Left) -->
   <div class="xpress-bubble" aria-hidden="true">
     <canvas id="xpress-canvas" width="44" height="44"></canvas>
-    <div class="bubble-text">Made with â¤ï¸ Xpress<br>Â· GestureFlow AI Â·</div>
+    <div class="bubble-text">Made with ❤️ Xpress<br>· GestureFlow AI ·</div>
   </div>
 
   <!-- Scripts -->

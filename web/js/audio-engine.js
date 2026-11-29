@@ -1,5 +1,5 @@
 /**
- * GestureFlow AI â€” Audio Engine
+ * GestureFlow AI — Audio Engine
  * Procedural Web Audio API synthesizer for liquid, ambient, and UI chimes.
  * Zero external audio files required!
  */
