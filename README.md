@@ -50,8 +50,10 @@
 
 1. **Tune Tab (Desktop App):** Adjust **Open-Palm Scroll Mode** (`1-Slide / Page` vs `Smooth Scroll`), **Cursor Speed**, **Response**, **Scroll Step**, **AI Stability**, **Middle Click Action** (`3 Fingers` / `OK` / `Rock On`), and toggle **Offline Voice Wake (`ON`/`OFF`)** or click **Tray Hide**.
 2. **Voice Commands (100% Offline Windows `System.Speech`):**
-   - Say **`"Gesture arise, GestureFlow"`** or **`"GestureFlow arise"`** → pops GestureFlow AI onto your screen (and resumes camera tracking if it was active before hiding).
-   - Say **`"Close the GestureFlow"`** or **`"GestureFlow close"`** → cleanly pauses the camera and minimizes GestureFlow AI into the Windows taskbar system tray overflow arrow (`^` near clock/battery).
+   - Say **`"arise"`**, **`"GestureFlow arise"`**, **`"GestureFlow open"`**, or **`"open GestureFlow"`** → pops GestureFlow AI onto your screen (and resumes camera tracking if it was active before hiding).
+   - Say **`"GestureFlow close"`**, **`"close GestureFlow"`**, or **`"hide GestureFlow"`** → cleanly pauses the camera and minimizes GestureFlow AI into the Windows taskbar system tray overflow arrow (`^` near clock/battery).
+   - Say **`"GestureFlow mini"`** → switches to floating Mini PiP video view.
+   - If the tray icon disappears after a speech error, it **auto-restarts** in the background within seconds.
    - Click the tray icon anytime (or right-click → **Open GestureFlow AI** / **Mini Floating View** / **Exit**).
 3. **Always-On-Top Bottom Captions:** Shows `LIVE` and `PICKED` gesture + action natively on top of all windows (even fullscreen slides or minimized/Mini View) at the bottom-center of your display.
 

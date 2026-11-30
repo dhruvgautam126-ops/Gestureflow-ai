@@ -2,9 +2,9 @@
 setlocal EnableDelayedExpansion
 cd /d "%~dp0"
 
-echo ==================================================
-echo   GestureFlow AI - Setup and Distribution Installer
-echo ==================================================
+echo ==============================================================
+echo   GestureFlow AI - Windows App, Search Bar & 24/7 Tray Setup
+echo ==============================================================
 echo.
 
 set "BASE_PY="
@@ -62,10 +62,18 @@ if errorlevel 1 (
     exit /b 1
 )
 
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$ws = New-Object -ComObject WScript.Shell; $desktop = [Environment]::GetFolderPath('Desktop'); $lnk = $ws.CreateShortcut((Join-Path $desktop 'GestureFlow AI.lnk')); $lnk.TargetPath = (Join-Path '%~dp0' 'Run_GestureFlow_AI.bat'); $lnk.WorkingDirectory = '%~dp0'; $lnk.Description = 'Launch GestureFlow AI'; $lnk.Save()" >nul 2>&1
+echo Installing Desktop shortcut, Windows Search Bar Start Menu app, and 24/7 Tray Startup ...
+".gestureflow_env\Scripts\python.exe" -m gestureflow_ai.app_installer --install
+if errorlevel 1 (
+    echo WARNING: Some shortcuts could not be created cleanly.
+)
 
 echo.
-echo Setup complete! Desktop shortcut "GestureFlow AI" created.
+echo Setup complete!
+echo  - Desktop Shortcut: "GestureFlow AI"
+echo  - Windows Search Bar: Type "GestureFlow AI" to launch directly
+echo  - 24/7 Background Mode: Starts in your taskbar tray on Windows login
+echo.
 echo Launching GestureFlow AI ...
 call "%~dp0Run_GestureFlow_AI.bat"
 exit /b 0

@@ -20,6 +20,13 @@ VOICE_ARISE_PHRASES: tuple[str, ...] = (
     "gestureflow open",
     "open gestureflow",
     "show gestureflow",
+    # Short wake words the user may naturally say
+    "arise",
+    "gestureflow",
+    "gesture flow arise",
+    "gesture flow open",
+    "open gesture flow",
+    "show gesture flow",
 )
 
 VOICE_CLOSE_PHRASES: tuple[str, ...] = (
@@ -28,12 +35,16 @@ VOICE_CLOSE_PHRASES: tuple[str, ...] = (
     "close the gestureflow",
     "hide gestureflow",
     "gestureflow hide",
+    "close gesture flow",
+    "hide gesture flow",
 )
 
 VOICE_MINI_PHRASES: tuple[str, ...] = (
     "gestureflow mini",
     "mini view gestureflow",
     "gestureflow mini view",
+    "gesture flow mini",
+    "mini gesture flow",
 )
 
 ALL_VOICE_PHRASES: tuple[str, ...] = (
@@ -86,10 +97,14 @@ def build_powershell_host_script(
     *,
     app_title: str = "GestureFlow AI",
     enable_voice: bool = True,
+    autostart_enabled: bool = False,
+    icon_path: str | None = None,
 ) -> str:
     """Return the self-contained Windows WinForms Tray + System.Speech PowerShell script."""
     title_escaped = app_title.replace("'", "''")
+    icon_escaped = str(icon_path or "").replace("'", "''")
     voice_init = "$true" if enable_voice else "$false"
+    auto_init = "$true" if autostart_enabled else "$false"
     choices_literal = ", ".join(f"'{p}'" for p in ALL_VOICE_PHRASES)
 
     return f"""
@@ -98,6 +113,8 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
 $voiceWanted = {voice_init}
+$autostartWanted = {auto_init}
+$iconFile = '{icon_escaped}'
 $voiceAvailable = $false
 $voiceListening = $false
 $engine = $null
@@ -121,6 +138,11 @@ function Emit-Json($obj) {{
 }}
 
 function New-TrayIcon {{
+    if ($iconFile -and (Test-Path -LiteralPath $iconFile)) {{
+        try {{
+            return New-Object System.Drawing.Icon($iconFile)
+        }} catch {{}}
+    }}
     $bmp = New-Object System.Drawing.Bitmap(32, 32)
     $g = [System.Drawing.Graphics]::FromImage($bmp)
     $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
@@ -146,11 +168,14 @@ $notify.Visible = $true
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
 $itemOpen = $menu.Items.Add('Open GestureFlow AI')
 $itemMini = $menu.Items.Add('Mini Floating View')
-$itemHide = $menu.Items.Add('Hide to Background')
+$itemHide = $menu.Items.Add('Hide to Tray (24/7 Background)')
 $null = $menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
 $itemVoice = New-Object System.Windows.Forms.ToolStripMenuItem('Voice Wake (Offline)')
 $itemVoice.Checked = $voiceWanted
 $null = $menu.Items.Add($itemVoice)
+$itemAuto = New-Object System.Windows.Forms.ToolStripMenuItem('Run 24/7 at Windows Login')
+$itemAuto.Checked = $autostartWanted
+$null = $menu.Items.Add($itemAuto)
 $null = $menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
 $itemExit = $menu.Items.Add('Exit GestureFlow AI')
 $notify.ContextMenuStrip = $menu
@@ -159,6 +184,7 @@ $itemOpen.Add_Click({{ Emit-Json @{{ type='action'; action='show' }} }})
 $itemMini.Add_Click({{ Emit-Json @{{ type='action'; action='mini' }} }})
 $itemHide.Add_Click({{ Emit-Json @{{ type='action'; action='hide' }} }})
 $itemVoice.Add_Click({{ Emit-Json @{{ type='action'; action='toggle_voice' }} }})
+$itemAuto.Add_Click({{ Emit-Json @{{ type='action'; action='toggle_autostart' }} }})
 $itemExit.Add_Click({{ Emit-Json @{{ type='action'; action='exit' }} }})
 
 $notify.Add_MouseUp({{
@@ -219,6 +245,19 @@ try {{
                 }}
             }}
         }})
+        $engine.Add_SpeechRecognitionRejected({{
+            param($sender, $args)
+            # Silently ignore rejected/low-confidence phrases so the engine stays alive
+        }})
+        $engine.Add_RecognizeCompleted({{
+            param($sender, $args)
+            # If recognition stops unexpectedly and we still want it, restart it
+            if ($script:recognizing -and $script:voiceWanted) {{
+                try {{
+                    $script:engine.RecognizeAsync([System.Speech.Recognition.RecognizeMode]::Multiple)
+                }} catch {{}}
+            }}
+        }})
         $voiceAvailable = $true
         Set-VoiceState $voiceWanted
     }} else {{
@@ -267,6 +306,10 @@ $timer.Add_Tick({{
             Set-VoiceState $true
         }} elseif ($msg -eq 'VOICE_OFF') {{
             Set-VoiceState $false
+        }} elseif ($msg -eq 'AUTOSTART_ON') {{
+            $itemAuto.Checked = $true
+        }} elseif ($msg -eq 'AUTOSTART_OFF') {{
+            $itemAuto.Checked = $false
         }} elseif ($msg.StartsWith('TRAY_STATUS:')) {{
             $txt = $msg.Substring(12)
             if ($txt.Length -gt 62) {{ $txt = $txt.Substring(0, 62) }}
@@ -304,12 +347,16 @@ class TrayVoiceController:
         *,
         app_title: str = "GestureFlow AI",
         enable_voice: bool = True,
+        autostart_enabled: bool = False,
+        icon_path: str | None = None,
         min_confidence: float = 0.72,
         enabled: bool | None = None,
         cooldown_seconds: float = 1.4,
     ) -> None:
         self.app_title = app_title
         self.voice_enabled = bool(enable_voice)
+        self.autostart_enabled = bool(autostart_enabled)
+        self.icon_path = icon_path
         self.min_confidence = float(min_confidence)
         self.cooldown_seconds = float(cooldown_seconds)
         if enabled is None:
@@ -336,6 +383,8 @@ class TrayVoiceController:
         script = build_powershell_host_script(
             app_title=self.app_title,
             enable_voice=self.voice_enabled,
+            autostart_enabled=self.autostart_enabled,
+            icon_path=self.icon_path,
         )
         encoded = base64.b64encode(script.encode("utf-16le")).decode("ascii")
         creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
@@ -391,6 +440,10 @@ class TrayVoiceController:
                     self._events.put(event)
         except Exception:
             pass
+        # Mark process as dead so restart_if_dead() will revive it next poll cycle
+        with self._lock:
+            if self._proc is proc:
+                self._started = False
 
     def _decode_event_line(self, line: str) -> TrayVoiceEvent | None:
         try:
@@ -467,6 +520,10 @@ class TrayVoiceController:
         self.voice_enabled = bool(enabled)
         self._send_command("VOICE_ON" if self.voice_enabled else "VOICE_OFF")
 
+    def set_autostart_enabled(self, enabled: bool) -> None:
+        self.autostart_enabled = bool(enabled)
+        self._send_command("AUTOSTART_ON" if self.autostart_enabled else "AUTOSTART_OFF")
+
     def set_tooltip(self, text: str) -> None:
         clean = str(text or self.app_title).replace("\r", " ").replace("\n", " ")[:62]
         self._send_command(f"TRAY_STATUS:{clean}")
@@ -475,6 +532,23 @@ class TrayVoiceController:
         t = str(title or self.app_title).replace("|", "-").replace("\n", " ")[:48]
         b = str(body or "").replace("|", "-").replace("\n", " ")[:180]
         self._send_command(f"NOTIFY:{t}|{b}")
+
+    def restart_if_dead(self) -> bool:
+        """Restart the tray/voice PowerShell host if it has crashed unexpectedly."""
+        if not self.enabled or sys.platform != "win32":
+            return False
+        with self._lock:
+            if self._proc is not None and self._proc.poll() is None:
+                return False  # Still alive — do nothing
+        # Process is dead; reset state and restart
+        self._proc = None
+        self._started = False
+        ok = self.start()
+        if ok:
+            # Re-sync voice + autostart state into the newly spawned host
+            self._send_command("VOICE_ON" if self.voice_enabled else "VOICE_OFF")
+            self._send_command("AUTOSTART_ON" if self.autostart_enabled else "AUTOSTART_OFF")
+        return ok
 
     def stop(self) -> None:
         """Stop the voice engine and clean up the system tray icon immediately."""

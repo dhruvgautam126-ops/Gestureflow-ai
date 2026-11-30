@@ -20,9 +20,18 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageTk
 
+from gestureflow_ai.app_installer import (
+    ICON_REL_ICO,
+    ICON_REL_PNG,
+    generate_app_icons,
+    is_windows_autostart_enabled,
+    set_windows_autostart,
+)
 from gestureflow_ai.camera.capture import CameraCapture
 from gestureflow_ai.coordinator import DetectorKind
 from gestureflow_ai.hand_gesture_advanced import HAND_CONNECTIONS
+from gestureflow_ai.paths import get_app_root
+from gestureflow_ai.single_instance import SingleInstanceGuard
 from gestureflow_ai.tray_and_voice import TrayVoiceController
 from gestureflow_ai.ui.device_share_window import DeviceShareWindow
 from gestureflow_ai.ui.main_window import MainWindow as DetectionWindow, REQUESTED_FPS, REQUESTED_HEIGHT, REQUESTED_WIDTH, _font
@@ -468,7 +477,13 @@ class LiquidGlassWindow(DetectionWindow):
         self._mini_window: MiniVideoWindow | None = None
         self._expo_guide_window = None
         self._tray_hint_shown = False
-        self.tray_voice = TrayVoiceController(enable_voice=True)
+        self._instance_guard: SingleInstanceGuard | None = None
+        ico_candidate = get_app_root() / ICON_REL_ICO
+        self.tray_voice = TrayVoiceController(
+            enable_voice=True,
+            autostart_enabled=is_windows_autostart_enabled(),
+            icon_path=str(ico_candidate) if ico_candidate.is_file() else None,
+        )
         self.tray_voice.start()
         self._smoothed_landmarks: dict[int, tuple[np.ndarray, float]] = {}
         self._last_overlay_mirror: bool = self.mirror_preview
@@ -1133,7 +1148,7 @@ class LiquidGlassWindow(DetectionWindow):
             self._mini_window = MiniVideoWindow(
                 self.parent,
                 on_expand=self._exit_mini_mode,
-                on_quit=self._on_close,
+                on_quit=self._hide_to_tray,
                 on_toggle_camera=self._toggle_camera,
                 on_toggle_mouse=self._toggle_gesture_control,
                 on_toggle_mirror=self._toggle_mirror_preview,
@@ -1162,6 +1177,11 @@ class LiquidGlassWindow(DetectionWindow):
                 pass
         self._last_rendered_frame_seq = None
         self._last_rendered_size = None
+        # Always deiconify + raise the main window, even when restoring from tray
+        try:
+            self.parent.deiconify()
+        except tk.TclError:
+            pass
         _bring_window_to_front(self.parent)
         self._refresh()
 
@@ -1232,6 +1252,13 @@ class LiquidGlassWindow(DetectionWindow):
         if getattr(self, "_closing", False):
             return
         try:
+            # Auto-restart tray host if it crashed (e.g., from a speech engine error).
+            self.tray_voice.restart_if_dead()
+
+            guard = self._instance_guard
+            if guard is not None and guard.consume_wake_signal():
+                self._restore_from_tray(to_mini=False)
+                self._set_camera_notice("GestureFlow AI brought to front.")
             for ev in self.tray_voice.poll_events():
                 if ev.kind == "status":
                     if self._voice_wake_enabled and ev.voice_available is False and ev.reason:
@@ -1246,6 +1273,13 @@ class LiquidGlassWindow(DetectionWindow):
                     self._restore_from_tray(to_mini=True)
                 elif ev.action == "toggle_voice":
                     self._toggle_voice_wake()
+                elif ev.action == "toggle_autostart":
+                    new_state = not is_windows_autostart_enabled()
+                    actual = set_windows_autostart(new_state)
+                    self.tray_voice.set_autostart_enabled(actual)
+                    self._set_camera_notice(
+                        f"24/7 Startup at login {'ENABLED' if actual else 'DISABLED'}."
+                    )
                 elif ev.action == "exit":
                     self._on_close()
                     return
@@ -1264,6 +1298,12 @@ class LiquidGlassWindow(DetectionWindow):
             self.tray_voice.stop()
         except Exception:
             pass
+        if self._instance_guard is not None:
+            try:
+                self._instance_guard.close()
+            except Exception:
+                pass
+            self._instance_guard = None
         if self._mini_window is not None:
             try:
                 if self._mini_window.winfo_exists():
@@ -2008,7 +2048,12 @@ def _bring_window_to_front(root: tk.Tk) -> None:
         pass
 
 
-def main() -> None:
+def main(*, start_in_tray: bool = False) -> None:
+    guard = SingleInstanceGuard()
+    if not guard.acquire_or_wake():
+        # Existing 24/7 tray instance has been signaled to pop to front.
+        return
+
     if sys.platform == "win32":
         try:
             ctypes.windll.shcore.SetProcessDpiAwareness(1)
@@ -2018,14 +2063,33 @@ def main() -> None:
             except Exception:
                 pass
     root = tk.Tk()
-    root.title("GestureFlow AI · Aurora Liquid Glass")
+    root.title("GestureFlow AI")
+    try:
+        ico_path, png_path = generate_app_icons()
+        if sys.platform == "win32" and ico_path.is_file():
+            root.iconbitmap(default=str(ico_path))
+        if png_path.is_file():
+            icon_img = ImageTk.PhotoImage(Image.open(png_path))
+            root._app_icon_photo = icon_img  # Keep reference alive
+            root.iconphoto(True, icon_img)
+    except Exception:
+        pass
     _fit_window_to_screen(root)
     configure_glass_style(root)
     window = LiquidGlassWindow(root)
+    window._instance_guard = guard
     window.pack(fill="both", expand=True)
-    # Closing the main window transitions cleanly to the floating Mini video PiP
-    # window so video & gestures stay visible; use Exit or Mini ✕ to quit fully.
+    # Closing the main window transitions cleanly to Mini PiP, Mini ✕ hides to 24/7 Tray,
+    # and Exit (Footer or Tray menu) performs complete shutdown.
     root.protocol("WM_DELETE_WINDOW", window._enter_mini_mode)
-    root.after(40, lambda: _bring_window_to_front(root))
-    print("GestureFlow AI window is open. Close window for Mini View, or click Exit to quit.", flush=True)
+    if start_in_tray:
+        try:
+            root.withdraw()
+        except tk.TclError:
+            pass
+        root.after(80, window._hide_to_tray)
+        print("GestureFlow AI running 24/7 in the taskbar system tray.", flush=True)
+    else:
+        root.after(40, lambda: _bring_window_to_front(root))
+        print("GestureFlow AI window is open. Minimize to 24/7 Tray, or click Exit to quit.", flush=True)
     root.mainloop()

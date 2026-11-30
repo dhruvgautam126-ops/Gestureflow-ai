@@ -3,17 +3,24 @@ setlocal EnableDelayedExpansion
 cd /d "%~dp0"
 
 set "PY_EXE="
+set "CON_EXE="
 
 if exist ".gestureflow_env\Scripts\pythonw.exe" (
     ".gestureflow_env\Scripts\python.exe" -c "import mediapipe, cv2, numpy, PIL" >nul 2>&1
-    if !errorlevel! equ 0 set "PY_EXE=.gestureflow_env\Scripts\pythonw.exe"
+    if !errorlevel! equ 0 (
+        set "PY_EXE=.gestureflow_env\Scripts\pythonw.exe"
+        set "CON_EXE=.gestureflow_env\Scripts\python.exe"
+    )
 )
 
 if not defined PY_EXE (
     where pythonw.exe >nul 2>&1
     if !errorlevel! equ 0 (
         python -c "import mediapipe, cv2, numpy, PIL" >nul 2>&1
-        if !errorlevel! equ 0 set "PY_EXE=pythonw.exe"
+        if !errorlevel! equ 0 (
+            set "PY_EXE=pythonw.exe"
+            set "CON_EXE=python.exe"
+        )
     )
 )
 
@@ -22,7 +29,9 @@ if not defined PY_EXE (
         if not defined PY_EXE (
             py -%%V -c "import mediapipe, cv2, numpy, PIL" >nul 2>&1
             if !errorlevel! equ 0 (
-                for /f "delims=" %%P in ('py -%%V -c "import sys; print(sys.executable)"') do set "PY_EXE=%%P"
+                for /f "delims=" %%P in ('py -%%V -c "import sys; print(sys.executable)"') do set "CON_EXE=%%P"
+                for %%D in ("!CON_EXE!") do set "PY_EXE=%%~dpDpythonw.exe"
+                if not exist "!PY_EXE!" set "PY_EXE=!CON_EXE!"
             )
         )
     )
@@ -35,10 +44,10 @@ if not defined PY_EXE (
     exit /b 1
 )
 
-if /I "%~nx1"=="--console" (
-    python -m gestureflow_ai
+if /I "%~1"=="--console" (
+    "%CON_EXE%" -m gestureflow_ai
     exit /b %errorlevel%
 )
 
-start "" "%PY_EXE%" -m gestureflow_ai
+start "" "%PY_EXE%" -m gestureflow_ai %*
 exit /b 0

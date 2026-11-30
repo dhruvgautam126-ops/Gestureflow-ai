@@ -944,10 +944,55 @@ class GestureMouseController:
 _USER32_CACHE = None
 
 
+class _MacUser32Shim:
+    """Thin CoreGraphics adapter implementing the Windows user32 calls used above."""
+
+    def __init__(self, mac_input) -> None:
+        self._mac = mac_input
+
+    def GetSystemMetrics(self, index: int) -> int:
+        _left, _top, width, height = self._mac.virtual_screen()
+        if index == 0:
+            return int(width)
+        if index == 1:
+            return int(height)
+        return 0
+
+    def SetCursorPos(self, x: int, y: int) -> int:
+        self._mac.move_cursor(int(x), int(y))
+        return 1
+
+    def mouse_event(self, dw_flags: int, _dx: int, _dy: int, dw_data: int, _extra: int) -> None:
+        if dw_flags == 0x0002:
+            self._mac.mouse_button(down=True, left=True)
+        elif dw_flags == 0x0004:
+            self._mac.mouse_button(down=False, left=True)
+        elif dw_flags == 0x0008:
+            self._mac.mouse_button(down=True, left=False)
+        elif dw_flags == 0x0010:
+            self._mac.mouse_button(down=False, left=False)
+        elif dw_flags == 0x0800:
+            signed = ctypes.c_int32(int(dw_data)).value
+            lines = max(-10, min(10, round(signed / 40.0))) or (1 if signed > 0 else -1)
+            self._mac.scroll(lines)
+
+    def keybd_event(self, _vk: int, _scan: int, _flags: int, _extra: int) -> None:
+        # Media / Cmd+Tab keyboard fallbacks on macOS are handled softly if accessibility allows.
+        pass
+
+
 def ctypes_user32():
     global _USER32_CACHE
     if _USER32_CACHE is not None:
         return _USER32_CACHE
+    import sys
+
+    if sys.platform == "darwin":
+        from gestureflow_ai.mac_desktop_input import MacDesktopInput
+
+        _USER32_CACHE = _MacUser32Shim(MacDesktopInput())
+        return _USER32_CACHE
+
     user32 = ctypes.windll.user32
     user32.GetSystemMetrics.argtypes = [ctypes.c_int]
     user32.GetSystemMetrics.restype = ctypes.c_int

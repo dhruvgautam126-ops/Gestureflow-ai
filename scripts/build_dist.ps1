@@ -27,7 +27,9 @@ $TopFiles = @(
     'SECURITY.md',
     'Run_GestureFlow_AI.bat',
     'Run_Desktop_Bridge.bat',
-    'Install_GestureFlow_AI.bat'
+    'Install_GestureFlow_AI.bat',
+    'Install_GestureFlow_AI_macOS.command',
+    'requirements-macos.txt'
 )
 foreach ($file in $TopFiles) {
     $src = Join-Path $Root $file
@@ -45,7 +47,7 @@ foreach ($dir in $DirsToCopy) {
 
 $ScriptsTarget = Join-Path $PortableDir 'scripts'
 New-Item -ItemType Directory -Path $ScriptsTarget -Force | Out-Null
-foreach ($scriptFile in @('build_dist.ps1', 'GestureFlowAI.spec')) {
+foreach ($scriptFile in @('build_dist.ps1', 'build_macos_app.sh', 'GestureFlowAI.spec')) {
     $srcScript = Join-Path $PSScriptRoot $scriptFile
     if (Test-Path -LiteralPath $srcScript) {
         Copy-Item -LiteralPath $srcScript -Destination (Join-Path $ScriptsTarget $scriptFile) -Force
