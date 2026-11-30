@@ -194,7 +194,15 @@
     <!-- FLOATING GESTURE STATUS HUD -->
     <div class="gesture-hud glass-card" id="gesture-hud">
       <div class="gesture-main-row">
-        <div class="gesture-icon-orb" id="gesture-orb"></div>
+        <div class="gesture-icon-orb" id="gesture-orb">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" style="color: var(--text-muted)">
+            <circle cx="12" cy="12" r="4"/>
+            <line x1="12" y1="2" x2="12" y2="6"/>
+            <line x1="12" y1="18" x2="12" y2="22"/>
+            <line x1="2" y1="12" x2="6" y2="12"/>
+            <line x1="18" y1="12" x2="22" y2="12"/>
+          </svg>
+        </div>
         <div class="gesture-info-group">
           <div class="gesture-label-sm">Current gesture</div>
           <div class="gesture-name" id="gesture-name">No hand detected</div>
@@ -221,7 +229,7 @@
         <span class="chip" data-gesture="OPEN HAND" title="Flat palm moves up/down to scroll">Scroll</span>
         <span class="chip" data-gesture="APP SWITCH" title="Vertical sideways palm swipe L/R to switch apps/views">App Switch</span>
         <span class="chip" data-gesture="THREE FINGERS" title="Three fingers open for middle-click/pulse">Middle</span>
-        <span class="chip" data-gesture="ROCK ON" title="Rock-On sign to double-click">Double Click</span>
+        <span class="chip" data-gesture="ROCK ON" title="Rock-On sign to double-click">Double</span>
         <span class="chip" data-gesture="SHAKA" title="Thumb + pinky to pause/resume tracking">Pause</span>
         <span class="chip" data-gesture="OK SIGN" title="OK sign to mute/unmute audio">Mute</span>
         <span class="chip" data-gesture="CLOSED FIST" title="Fist safely locks cursor in place">Lock</span>

@@ -12,10 +12,10 @@
 
   /* Ultra-Clear VisionOS Liquid Glass Palette */
   --bg-deep: #020814;
-  --surface-card: rgba(12, 34, 62, 0.34);
-  --surface-card-hover: rgba(16, 46, 82, 0.44);
-  --border-glass: rgba(175, 240, 255, 0.34);
-  --border-glass-bright: rgba(110, 242, 255, 0.72);
+  --surface-card: rgba(10, 24, 44, 0.56);
+  --surface-card-hover: rgba(16, 40, 70, 0.68);
+  --border-glass: rgba(210, 236, 255, 0.14);
+  --border-glass-bright: rgba(160, 232, 255, 0.38);
 
   /* Text & Accents */
   --text-main: #ffffff;
@@ -958,15 +958,19 @@ html, body {
 }
 
 .gesture-chips-strip {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 4px;
 }
 
 .chip {
-  font-size: 11px;
+  font-size: 10.5px;
   font-family: var(--font-mono);
-  padding: 4px 8px;
+  padding: 4px 6px;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   border-radius: 6px;
   background: rgba(8, 18, 34, 0.68);
   border: 1px solid rgba(200, 232, 255, 0.12);

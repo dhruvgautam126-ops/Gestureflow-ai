@@ -34,11 +34,11 @@ document.addEventListener("DOMContentLoaded", () => {
     const isMac = /Macintosh|Mac OS X/i.test(ua);
     const isWin = /Windows/i.test(ua);
 
-    let label = "🖥️ Desktop PC";
-    if (isTablet) label = "📲 Tablet";
-    else if (isMobile) label = "📱 Mobile";
-    else if (isMac) label = "🍎 macOS";
-    else if (isWin) label = "💻 Windows PC";
+    let label = "Desktop PC";
+    if (isTablet) label = "Tablet";
+    else if (isMobile) label = "Mobile";
+    else if (isMac) label = "macOS";
+    else if (isWin) label = "Windows PC";
 
     const deviceEl = document.getElementById("device-type-label");
     if (deviceEl) deviceEl.textContent = label;
