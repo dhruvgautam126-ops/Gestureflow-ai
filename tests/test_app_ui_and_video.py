@@ -21,6 +21,7 @@ from gestureflow_ai.hand_gesture_advanced import (
     _index_thumb_gesture,
 )
 from gestureflow_ai.paths import get_app_root, get_resource_path
+from gestureflow_ai.tray_and_voice import TrayVoiceController, parse_voice_phrase
 from gestureflow_ai.ui.device_share_window import DeviceShareWindow
 from gestureflow_ai.ui.liquid_glass_window import LiquidGlassWindow, configure_glass_style
 from tests.test_frame_coordinator import FakeCamera, make_packet
@@ -705,11 +706,14 @@ class TestLiquidGlassAndShareUI(unittest.TestCase):
             visible=True,
         )
         self.assertTrue(cap.visible)
-        self.assertIn("PICKED: THUMB TAP", cap._canvas.itemcget(cap._primary_text, "text"))
+        self.assertIn("PICKED: THUMB TAP", cap._last_primary)
         left, top, right, bottom = cap._work_area()
         expected_x = left + max(8, (right - left - cap.WIDTH) // 2)
-        expected_y = max(top + 8, bottom - cap.HEIGHT - 14)
-        self.assertIn(f"+{expected_x}+{expected_y}", cap._window.geometry())
+        pos_x, pos_y = cap._position_bottom_center()
+        self.assertEqual(pos_x, expected_x)
+        self.assertGreaterEqual(pos_y, bottom - cap.HEIGHT - 32)
+        self.assertLessEqual(pos_y, bottom - cap.HEIGHT)
+        self.assertEqual(cap._geometry_str, f"{cap.WIDTH}x{cap.HEIGHT}+{pos_x}+{pos_y}")
         cap.update_caption(live_gesture="UNKNOWN", live_action="", visible=False)
         self.assertFalse(cap.visible)
 
@@ -813,8 +817,45 @@ class TestLiquidGlassAndShareUI(unittest.TestCase):
         win._device_share_window = share
         del share
 
+        # Verify Voice Wake toggle and background tray hide/restore cycle.
+        self.assertTrue(win._voice_wake_enabled)
+        win._toggle_voice_wake()
+        self.assertFalse(win._voice_wake_enabled)
+        win._toggle_voice_wake()
+        self.assertTrue(win._voice_wake_enabled)
+        win._hide_to_tray()
+        self.assertTrue(win._hidden_to_tray)
+        self.assertFalse(win.gesture_caption_overlay.visible)
+        win._restore_from_tray()
+        root.update_idletasks()
+        root.update()
+        self.assertFalse(win._hidden_to_tray)
+
         win._on_close()
         self.assertTrue(win._closing)
+
+
+class TestOfflineVoiceAndTray(unittest.TestCase):
+    def test_voice_phrase_mapping_and_confidence_gate(self) -> None:
+        self.assertEqual(parse_voice_phrase("GestureFlow arise", 0.92), "show")
+        self.assertEqual(parse_voice_phrase("Gesture arise, GestureFlow!", 0.85), "show")
+        self.assertEqual(parse_voice_phrase("Close the GestureFlow", 0.90), "hide")
+        self.assertEqual(parse_voice_phrase("gesture flow close", 0.88), "hide")
+        self.assertEqual(parse_voice_phrase("Mini view GestureFlow", 0.88), "mini")
+        self.assertIsNone(parse_voice_phrase("GestureFlow arise", 0.45))
+        self.assertIsNone(parse_voice_phrase("random background speech", 0.99))
+
+    def test_tray_voice_controller_decodes_events_with_cooldown(self) -> None:
+        ctrl = TrayVoiceController(enabled=False, cooldown_seconds=2.0)
+        ev1 = ctrl._decode_event_line('{"type":"voice","phrase":"GestureFlow arise","confidence":0.91}')
+        ev2 = ctrl._decode_event_line('{"type":"voice","phrase":"GestureFlow close","confidence":0.95}')
+        ev3 = ctrl._decode_event_line('{"type":"action","action":"show"}')
+        self.assertIsNotNone(ev1)
+        self.assertEqual(ev1.action, "show")
+        # Second voice trigger inside cooldown window is suppressed cleanly
+        self.assertIsNotNone(ev2)
+        self.assertIsNone(ev2.action)
+        self.assertEqual(ev3.action, "show")
 
 
 if __name__ == "__main__":

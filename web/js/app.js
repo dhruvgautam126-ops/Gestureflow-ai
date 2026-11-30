@@ -357,7 +357,86 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   wireModal("btn-devices-modal", "devices-modal", ["btn-close-devices", "btn-devices-done"]);
+  wireModal("btn-features-modal", "features-modal", ["btn-close-features", "btn-features-done"]);
   const desktopModalCtrl = wireModal("btn-desktop-modal", "desktop-modal", ["btn-close-desktop", "btn-desktop-done"]);
+
+  // Header Camera Switcher Pill + Menu (supports external / USB webcams)
+  const btnSwitchCam = document.getElementById("btn-switch-camera");
+  const camMenu = document.getElementById("cam-switcher-menu");
+  const camNameEl = document.getElementById("cam-switcher-name");
+
+  function syncCameraButtonUI(cameras, selectedId) {
+    if (camNameEl) {
+      const chosen = (cameras || []).find((c) => c.deviceId === selectedId);
+      camNameEl.textContent = chosen
+        ? chosen.label
+        : (cameras && cameras.length ? cameras[0].label : "Default Camera");
+    }
+    if (!camMenu) return;
+    camMenu.innerHTML = "";
+    const list = cameras && cameras.length
+      ? cameras
+      : [{ deviceId: "", label: "Default Camera" }];
+    list.forEach((cam) => {
+      const item = document.createElement("button");
+      item.type = "button";
+      const isSelected = (selectedId || "") === (cam.deviceId || "");
+      item.className = `cam-switcher-item${isSelected ? " active" : ""}`;
+      const labelSpan = document.createElement("span");
+      labelSpan.textContent = `📷 ${cam.label}`;
+      const checkSpan = document.createElement("span");
+      checkSpan.textContent = isSelected ? "✓" : "";
+      item.appendChild(labelSpan);
+      item.appendChild(checkSpan);
+      item.addEventListener("click", async (ev) => {
+        ev.stopPropagation();
+        camMenu.classList.add("hidden");
+        if (btnSwitchCam) btnSwitchCam.setAttribute("aria-expanded", "false");
+        const started = await tracker.selectCamera(cam.deviceId, true);
+        if (started && btnCamText) {
+          btnCamText.innerHTML = '<span class="hide-xs">Stop </span>Camera';
+        }
+        if (audio) audio.playWaterDrop(640);
+      });
+      camMenu.appendChild(item);
+    });
+
+    const scanItem = document.createElement("button");
+    scanItem.type = "button";
+    scanItem.className = "cam-switcher-item refresh";
+    scanItem.textContent = "🔍 Scan / Unlock Camera Names";
+    scanItem.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      await tracker.populateCameraDevices(true);
+    });
+    camMenu.appendChild(scanItem);
+  }
+
+  tracker.onDevicesUpdated = (cameras, selectedId) => {
+    syncCameraButtonUI(cameras, selectedId);
+  };
+  syncCameraButtonUI(tracker.cameras, tracker.selectedDeviceId);
+
+  if (btnSwitchCam && camMenu) {
+    btnSwitchCam.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const willOpen = camMenu.classList.contains("hidden");
+      if (willOpen) {
+        await tracker.populateCameraDevices(false);
+        camMenu.classList.remove("hidden");
+        btnSwitchCam.setAttribute("aria-expanded", "true");
+      } else {
+        camMenu.classList.add("hidden");
+        btnSwitchCam.setAttribute("aria-expanded", "false");
+      }
+    });
+    document.addEventListener("click", (e) => {
+      if (!e.target.closest("#cam-switcher-wrap")) {
+        camMenu.classList.add("hidden");
+        btnSwitchCam.setAttribute("aria-expanded", "false");
+      }
+    });
+  }
 
   const btnCopyUrl = document.getElementById("btn-copy-url");
   if (btnCopyUrl) {

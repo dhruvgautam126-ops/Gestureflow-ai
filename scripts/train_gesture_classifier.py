@@ -70,24 +70,24 @@ def _synth_hand(label: str, rng: np.random.Generator) -> tuple[np.ndarray, np.nd
             tip = dip + np.array([0.03 * scale, -0.05 * l3, -0.75 * l3])
             world[6], world[7], world[8] = pip, dip, tip
         elif ext_flags[idx]:
-            bend1 = rng.uniform(-0.18, 0.14)
-            bend2 = rng.uniform(-0.14, 0.16)
+            bend1 = rng.uniform(-0.22, 0.24)
+            bend2 = rng.uniform(-0.18, 0.20)
             pos = world[mcp].copy()
             for j, l in enumerate(seg_lens):
                 ang = bend1 * (j + 1)
                 step = np.array(
-                    [math.sin(splay) * l, math.cos(ang) * l, math.sin(bend2) * l * 0.4],
+                    [math.sin(splay) * l, math.cos(ang) * l, math.sin(bend2) * l * 0.45],
                     dtype=np.float64,
                 )
                 pos = pos + step
                 world[mcp + 1 + j] = pos
         else:
-            # Realistic folded / curled finger
+            # Realistic folded or casually relaxed curled finger (beginner-tolerant)
             pos = world[mcp].copy()
             angles = [
-                rng.uniform(0.55, 1.05),
-                rng.uniform(1.85, 2.55),
-                rng.uniform(2.55, 3.05),
+                rng.uniform(0.45, 1.15),
+                rng.uniform(1.65, 2.55),
+                rng.uniform(2.35, 3.05),
             ]
             for j, (l, ang) in enumerate(zip(seg_lens, angles)):
                 step = np.array(

@@ -567,7 +567,15 @@ class MainWindow(ttk.Frame):
             status.fps,
         )
         if status.state == "on":
-            if frame is not None:
+            # Skip pixel video blit when dashboard is iconified/tray-hidden (not in Mini mode),
+            # while continuing to update AI, mouse control, and native screen captions smoothly.
+            preview_hidden = bool(getattr(self, "_hidden_to_tray", False))
+            if not preview_hidden and not getattr(self, "_mini_mode", False):
+                try:
+                    preview_hidden = self.parent.state() == "iconic"
+                except Exception:
+                    preview_hidden = False
+            if frame is not None and not preview_hidden:
                 is_new_frame = frame_seq != self._last_rendered_frame_seq
                 if is_new_frame:
                     now_tick = _time.perf_counter()

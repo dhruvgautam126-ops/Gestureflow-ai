@@ -33,7 +33,9 @@ class HandTracker {
     this.vfcHandle = null;
 
     this.selectedDeviceId = null;
+    this.cameras = [];
     this.onResultsCallback = null;
+    this.onDevicesUpdated = null;
 
     this.connections = [
       [0, 1], [1, 2], [2, 3], [3, 4],
@@ -50,6 +52,11 @@ class HandTracker {
 
     this.initMediaPipe();
     this.populateCameraDevices();
+    if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) {
+      navigator.mediaDevices.addEventListener("devicechange", () => {
+        this.populateCameraDevices();
+      });
+    }
   }
 
   initMediaPipe() {
@@ -82,36 +89,74 @@ class HandTracker {
     }
   }
 
-  async populateCameraDevices() {
-    if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+  async populateCameraDevices(requestPermissionProbe = false) {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return [];
     try {
-      const devices = await navigator.mediaDevices.enumerateDevices();
-      const videoDevices = devices.filter((d) => d.kind === "videoinput");
+      let devices = await navigator.mediaDevices.enumerateDevices();
+      let videoDevices = devices.filter((d) => d.kind === "videoinput");
+
+      const needsLabels = videoDevices.some((d) => !d.label);
+      if (requestPermissionProbe && needsLabels && navigator.mediaDevices.getUserMedia) {
+        try {
+          const probe = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+          probe.getTracks().forEach((t) => t.stop());
+          devices = await navigator.mediaDevices.enumerateDevices();
+          videoDevices = devices.filter((d) => d.kind === "videoinput");
+        } catch (probeErr) {
+          console.warn("Camera label probe declined:", probeErr);
+        }
+      }
+
+      this.cameras = videoDevices.map((device, index) => ({
+        deviceId: device.deviceId,
+        label: device.label || `Camera ${index + 1}`,
+      }));
 
       if (this.cameraSelect) {
-        this.cameraSelect.innerHTML = '<option value="">🎥 Default Camera</option>';
-        videoDevices.forEach((device, index) => {
+        this.cameraSelect.innerHTML = '<option value="">Default Camera</option>';
+        this.cameras.forEach((cam) => {
           const opt = document.createElement("option");
-          opt.value = device.deviceId;
-          opt.textContent = device.label || `Camera ${index + 1}`;
+          opt.value = cam.deviceId;
+          opt.textContent = cam.label;
           this.cameraSelect.appendChild(opt);
         });
-        this.cameraSelect.classList.toggle("hidden", videoDevices.length <= 1);
+        this.cameraSelect.value = this.selectedDeviceId || "";
+        this.cameraSelect.classList.remove("hidden");
 
         if (!this.cameraSelect.dataset.bound) {
           this.cameraSelect.dataset.bound = "1";
           this.cameraSelect.addEventListener("change", (e) => {
-            this.selectedDeviceId = e.target.value;
-            if (this.isActive) {
-              this.stopCamera();
-              this.startCamera();
-            }
+            this.selectCamera(e.target.value, this.isActive);
           });
         }
       }
+
+      if (this.onDevicesUpdated) {
+        this.onDevicesUpdated(this.cameras, this.selectedDeviceId);
+      }
+      return this.cameras;
     } catch (e) {
       console.warn("Could not enumerate camera devices:", e);
+      return [];
     }
+  }
+
+  async selectCamera(deviceId, startIfStopped = false) {
+    this.selectedDeviceId = deviceId || null;
+    if (this.cameraSelect) {
+      this.cameraSelect.value = this.selectedDeviceId || "";
+    }
+    if (this.onDevicesUpdated) {
+      this.onDevicesUpdated(this.cameras, this.selectedDeviceId);
+    }
+    if (this.isActive) {
+      this.stopCamera();
+      return await this.startCamera();
+    }
+    if (startIfStopped) {
+      return await this.startCamera();
+    }
+    return true;
   }
 
   async startCamera() {

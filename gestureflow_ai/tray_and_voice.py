@@ -1,0 +1,494 @@
+"""Offline Windows System Tray and Speech Recognition wake/hide controller."""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import queue
+import re
+import subprocess
+import sys
+import threading
+import time
+from dataclasses import dataclass
+
+VOICE_ARISE_PHRASES: tuple[str, ...] = (
+    "gestureflow arise",
+    "gesture arise gestureflow",
+    "arise gestureflow",
+    "gestureflow open",
+    "open gestureflow",
+    "show gestureflow",
+)
+
+VOICE_CLOSE_PHRASES: tuple[str, ...] = (
+    "gestureflow close",
+    "close gestureflow",
+    "close the gestureflow",
+    "hide gestureflow",
+    "gestureflow hide",
+)
+
+VOICE_MINI_PHRASES: tuple[str, ...] = (
+    "gestureflow mini",
+    "mini view gestureflow",
+    "gestureflow mini view",
+)
+
+ALL_VOICE_PHRASES: tuple[str, ...] = (
+    VOICE_ARISE_PHRASES + VOICE_CLOSE_PHRASES + VOICE_MINI_PHRASES
+)
+
+
+def normalize_voice_phrase(phrase: str) -> str:
+    """Normalize a recognized speech string for deterministic wake-phrase matching."""
+    cleaned = re.sub(r"[^a-z0-9\s]+", " ", str(phrase or "").lower())
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    cleaned = re.sub(r"\bgesture\s+flow\b", "gestureflow", cleaned)
+    return cleaned
+
+
+def parse_voice_phrase(
+    phrase: str,
+    confidence: float = 1.0,
+    min_confidence: float = 0.72,
+) -> str | None:
+    """Map an offline recognized phrase + confidence to 'show', 'hide', 'mini', or None."""
+    if confidence < min_confidence:
+        return None
+    normalized = normalize_voice_phrase(phrase)
+    if not normalized:
+        return None
+    if normalized in VOICE_ARISE_PHRASES:
+        return "show"
+    if normalized in VOICE_CLOSE_PHRASES:
+        return "hide"
+    if normalized in VOICE_MINI_PHRASES:
+        return "mini"
+    return None
+
+
+@dataclass(slots=True)
+class TrayVoiceEvent:
+    """Normalized UI/voice event received from the background host."""
+
+    kind: str  # "action" | "voice" | "status"
+    action: str | None = None
+    phrase: str = ""
+    confidence: float = 0.0
+    voice_available: bool | None = None
+    voice_listening: bool | None = None
+    reason: str = ""
+
+
+def build_powershell_host_script(
+    *,
+    app_title: str = "GestureFlow AI",
+    enable_voice: bool = True,
+) -> str:
+    """Return the self-contained Windows WinForms Tray + System.Speech PowerShell script."""
+    title_escaped = app_title.replace("'", "''")
+    voice_init = "$true" if enable_voice else "$false"
+    choices_literal = ", ".join(f"'{p}'" for p in ALL_VOICE_PHRASES)
+
+    return f"""
+$ErrorActionPreference = 'SilentlyContinue'
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+
+$voiceWanted = {voice_init}
+$voiceAvailable = $false
+$voiceListening = $false
+$engine = $null
+$recognizing = $false
+
+$hiddenForm = New-Object System.Windows.Forms.Form
+$hiddenForm.ShowInTaskbar = $false
+$hiddenForm.WindowState = [System.Windows.Forms.FormWindowState]::Minimized
+$hiddenForm.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedToolWindow
+$hiddenForm.Size = New-Object System.Drawing.Size(1, 1)
+$hiddenForm.StartPosition = [System.Windows.Forms.FormStartPosition]::Manual
+$hiddenForm.Location = New-Object System.Drawing.Point(-32000, -32000)
+$null = $hiddenForm.Handle
+
+function Emit-Json($obj) {{
+    try {{
+        $line = ($obj | ConvertTo-Json -Compress)
+        [Console]::Out.WriteLine($line)
+        [Console]::Out.Flush()
+    }} catch {{}}
+}}
+
+function New-TrayIcon {{
+    $bmp = New-Object System.Drawing.Bitmap(32, 32)
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+    $bgBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 11, 23, 39))
+    $ringPen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(255, 56, 189, 248), 2.5)
+    $coreBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 34, 211, 238))
+    $g.FillEllipse($bgBrush, 1, 1, 30, 30)
+    $g.DrawEllipse($ringPen, 2.5, 2.5, 27, 27)
+    $g.FillEllipse($coreBrush, 11, 11, 10, 10)
+    $g.Dispose()
+    $bgBrush.Dispose()
+    $ringPen.Dispose()
+    $coreBrush.Dispose()
+    $hicon = $bmp.GetHicon()
+    return [System.Drawing.Icon]::FromHandle($hicon)
+}}
+
+$notify = New-Object System.Windows.Forms.NotifyIcon
+$notify.Icon = New-TrayIcon
+$notify.Text = '{title_escaped} (Offline)'
+$notify.Visible = $true
+
+$menu = New-Object System.Windows.Forms.ContextMenuStrip
+$itemOpen = $menu.Items.Add('Open GestureFlow AI')
+$itemMini = $menu.Items.Add('Mini Floating View')
+$itemHide = $menu.Items.Add('Hide to Background')
+$null = $menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
+$itemVoice = New-Object System.Windows.Forms.ToolStripMenuItem('Voice Wake (Offline)')
+$itemVoice.Checked = $voiceWanted
+$null = $menu.Items.Add($itemVoice)
+$null = $menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
+$itemExit = $menu.Items.Add('Exit GestureFlow AI')
+$notify.ContextMenuStrip = $menu
+
+$itemOpen.Add_Click({{ Emit-Json @{{ type='action'; action='show' }} }})
+$itemMini.Add_Click({{ Emit-Json @{{ type='action'; action='mini' }} }})
+$itemHide.Add_Click({{ Emit-Json @{{ type='action'; action='hide' }} }})
+$itemVoice.Add_Click({{ Emit-Json @{{ type='action'; action='toggle_voice' }} }})
+$itemExit.Add_Click({{ Emit-Json @{{ type='action'; action='exit' }} }})
+
+$notify.Add_MouseUp({{
+    param($s, $e)
+    if ($e.Button -eq [System.Windows.Forms.MouseButtons]::Left) {{
+        Emit-Json @{{ type='action'; action='show' }}
+    }}
+}})
+
+function Set-VoiceState([bool]$on) {{
+    $script:voiceWanted = $on
+    $itemVoice.Checked = $on
+    if (-not $script:voiceAvailable -or $null -eq $script:engine) {{
+        $script:voiceListening = $false
+        Emit-Json @{{ type='status'; voice_available=$script:voiceAvailable; voice_listening=$false; reason='Recognizer unavailable' }}
+        return
+    }}
+    try {{
+        if ($on -and -not $script:recognizing) {{
+            $script:engine.RecognizeAsync([System.Speech.Recognition.RecognizeMode]::Multiple)
+            $script:recognizing = $true
+            $script:voiceListening = $true
+        }} elseif (-not $on -and $script:recognizing) {{
+            $script:engine.RecognizeAsyncCancel()
+            $script:recognizing = $false
+            $script:voiceListening = $false
+        }}
+        Emit-Json @{{ type='status'; voice_available=$true; voice_listening=$script:voiceListening; reason='' }}
+    }} catch {{
+        $script:voiceListening = $false
+        Emit-Json @{{ type='status'; voice_available=$false; voice_listening=$false; reason=$_.Exception.Message }}
+    }}
+}}
+
+try {{
+    Add-Type -AssemblyName System.Speech
+    $installed = [System.Speech.Recognition.SpeechRecognitionEngine]::InstalledRecognizers()
+    $chosen = $installed | Where-Object {{ $_.Culture.Name -eq 'en-US' }} | Select-Object -First 1
+    if ($null -eq $chosen) {{ $chosen = $installed | Select-Object -First 1 }}
+    if ($null -ne $chosen) {{
+        $engine = New-Object System.Speech.Recognition.SpeechRecognitionEngine($chosen)
+        $choices = New-Object System.Speech.Recognition.Choices(@({choices_literal}))
+        $gb = New-Object System.Speech.Recognition.GrammarBuilder
+        $gb.Culture = $chosen.Culture
+        $gb.Append($choices)
+        $grammar = New-Object System.Speech.Recognition.Grammar($gb)
+        $engine.LoadGrammar($grammar)
+        $engine.SetInputToDefaultAudioDevice()
+        $engine.BabbleTimeout = [TimeSpan]::FromSeconds(1.5)
+        $engine.EndSilenceTimeout = [TimeSpan]::FromMilliseconds(450)
+        $engine.Add_SpeechRecognized({{
+            param($sender, $args)
+            if ($null -ne $args -and $null -ne $args.Result) {{
+                Emit-Json @{{
+                    type='voice'
+                    phrase=$args.Result.Text
+                    confidence=[Math]::Round([double]$args.Result.Confidence, 4)
+                }}
+            }}
+        }})
+        $voiceAvailable = $true
+        Set-VoiceState $voiceWanted
+    }} else {{
+        Emit-Json @{{ type='status'; voice_available=$false; voice_listening=$false; reason='No offline speech recognizer installed' }}
+    }}
+}} catch {{
+    $voiceAvailable = $false
+    Emit-Json @{{ type='status'; voice_available=$false; voice_listening=$false; reason=$_.Exception.Message }}
+}}
+
+$cmdQueue = [System.Collections.Concurrent.ConcurrentQueue[string]]::new()
+$stdinClosed = $false
+$readerAction = {{
+    try {{
+        while ($true) {{
+            $line = [Console]::In.ReadLine()
+            if ($null -eq $line) {{
+                $script:stdinClosed = $true
+                break
+            }}
+            $cmdQueue.Enqueue($line)
+        }}
+    }} catch {{
+        $script:stdinClosed = $true
+    }}
+}}
+$psThread = [System.Threading.Thread]::new([System.Threading.ThreadStart]$readerAction)
+$psThread.IsBackground = $true
+$psThread.Start()
+
+$timer = New-Object System.Windows.Forms.Timer
+$timer.Interval = 120
+$timer.Add_Tick({{
+    if ($script:stdinClosed) {{
+        $timer.Stop()
+        [System.Windows.Forms.Application]::ExitThread()
+        return
+    }}
+    $msg = $null
+    while ($cmdQueue.TryDequeue([ref]$msg)) {{
+        if ($msg -eq 'QUIT') {{
+            $timer.Stop()
+            [System.Windows.Forms.Application]::ExitThread()
+            return
+        }} elseif ($msg -eq 'VOICE_ON') {{
+            Set-VoiceState $true
+        }} elseif ($msg -eq 'VOICE_OFF') {{
+            Set-VoiceState $false
+        }} elseif ($msg.StartsWith('TRAY_STATUS:')) {{
+            $txt = $msg.Substring(12)
+            if ($txt.Length -gt 62) {{ $txt = $txt.Substring(0, 62) }}
+            $notify.Text = $txt
+        }} elseif ($msg.StartsWith('NOTIFY:')) {{
+            $parts = $msg.Substring(7).Split('|', 2)
+            if ($parts.Length -eq 2) {{
+                $notify.ShowBalloonTip(2400, $parts[0], $parts[1], [System.Windows.Forms.ToolTipIcon]::Info)
+            }}
+        }}
+    }}
+}})
+$timer.Start()
+
+try {{
+    [System.Windows.Forms.Application]::Run($hiddenForm)
+}} finally {{
+    if ($null -ne $engine) {{
+        try {{ $engine.RecognizeAsyncCancel() }} catch {{}}
+        try {{ $engine.Dispose() }} catch {{}}
+    }}
+    $notify.Visible = $false
+    $notify.Dispose()
+    $menu.Dispose()
+    $hiddenForm.Dispose()
+}}
+"""
+
+
+class TrayVoiceController:
+    """Manages an offline Windows system-tray + voice wake background helper."""
+
+    def __init__(
+        self,
+        *,
+        app_title: str = "GestureFlow AI",
+        enable_voice: bool = True,
+        min_confidence: float = 0.72,
+        enabled: bool | None = None,
+        cooldown_seconds: float = 1.4,
+    ) -> None:
+        self.app_title = app_title
+        self.voice_enabled = bool(enable_voice)
+        self.min_confidence = float(min_confidence)
+        self.cooldown_seconds = float(cooldown_seconds)
+        if enabled is None:
+            enabled = sys.platform == "win32" and not os.environ.get("PYTEST_CURRENT_TEST")
+        self.enabled = bool(enabled)
+
+        self.voice_available = False
+        self.voice_listening = False
+        self.last_status_reason = ""
+        self._proc: subprocess.Popen[str] | None = None
+        self._events: queue.Queue[TrayVoiceEvent] = queue.Queue()
+        self._reader_thread: threading.Thread | None = None
+        self._lock = threading.Lock()
+        self._last_voice_action_time = 0.0
+        self._started = False
+
+    def start(self) -> bool:
+        """Launch the Windows Tray + offline Speech host if enabled."""
+        if not self.enabled or sys.platform != "win32":
+            return False
+        if self._started and self._proc is not None and self._proc.poll() is None:
+            return True
+
+        script = build_powershell_host_script(
+            app_title=self.app_title,
+            enable_voice=self.voice_enabled,
+        )
+        encoded = base64.b64encode(script.encode("utf-16le")).decode("ascii")
+        creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+
+        try:
+            self._proc = subprocess.Popen(
+                [
+                    "powershell.exe",
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-STA",
+                    "-WindowStyle",
+                    "Hidden",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-EncodedCommand",
+                    encoded,
+                ],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                bufsize=1,
+                creationflags=creation_flags,
+            )
+        except Exception as exc:
+            self.last_status_reason = str(exc)
+            self._proc = None
+            return False
+
+        self._started = True
+        self._reader_thread = threading.Thread(
+            target=self._read_stdout_loop,
+            name="GestureFlowTrayVoiceReader",
+            daemon=True,
+        )
+        self._reader_thread.start()
+        return True
+
+    def _read_stdout_loop(self) -> None:
+        proc = self._proc
+        if proc is None or proc.stdout is None:
+            return
+        try:
+            for raw_line in proc.stdout:
+                line = raw_line.strip()
+                if not line:
+                    continue
+                event = self._decode_event_line(line)
+                if event is not None:
+                    self._events.put(event)
+        except Exception:
+            pass
+
+    def _decode_event_line(self, line: str) -> TrayVoiceEvent | None:
+        try:
+            payload = json.loads(line)
+        except json.JSONDecodeError:
+            return None
+        if not isinstance(payload, dict):
+            return None
+
+        kind = str(payload.get("type", "")).strip()
+        if kind == "action":
+            action = str(payload.get("action", "")).strip()
+            if not action:
+                return None
+            return TrayVoiceEvent(kind="action", action=action)
+
+        if kind == "voice":
+            phrase = str(payload.get("phrase", ""))
+            confidence = float(payload.get("confidence", 0.0) or 0.0)
+            action = parse_voice_phrase(
+                phrase,
+                confidence=confidence,
+                min_confidence=self.min_confidence,
+            )
+            now = time.monotonic()
+            if action is not None and (now - self._last_voice_action_time) < self.cooldown_seconds:
+                action = None
+            elif action is not None:
+                self._last_voice_action_time = now
+            return TrayVoiceEvent(
+                kind="voice",
+                action=action,
+                phrase=phrase,
+                confidence=confidence,
+            )
+
+        if kind == "status":
+            avail = bool(payload.get("voice_available", False))
+            listening = bool(payload.get("voice_listening", False))
+            reason = str(payload.get("reason", ""))
+            self.voice_available = avail
+            self.voice_listening = listening
+            self.last_status_reason = reason
+            return TrayVoiceEvent(
+                kind="status",
+                voice_available=avail,
+                voice_listening=listening,
+                reason=reason,
+            )
+        return None
+
+    def poll_events(self) -> list[TrayVoiceEvent]:
+        """Drain all pending tray & voice events cleanly from the Tk UI loop."""
+        items: list[TrayVoiceEvent] = []
+        while True:
+            try:
+                items.append(self._events.get_nowait())
+            except queue.Empty:
+                break
+        return items
+
+    def _send_command(self, line: str) -> None:
+        with self._lock:
+            proc = self._proc
+            if proc is None or proc.poll() is not None or proc.stdin is None:
+                return
+            try:
+                proc.stdin.write(line.rstrip("\r\n") + "\n")
+                proc.stdin.flush()
+            except Exception:
+                pass
+
+    def set_voice_enabled(self, enabled: bool) -> None:
+        self.voice_enabled = bool(enabled)
+        self._send_command("VOICE_ON" if self.voice_enabled else "VOICE_OFF")
+
+    def set_tooltip(self, text: str) -> None:
+        clean = str(text or self.app_title).replace("\r", " ").replace("\n", " ")[:62]
+        self._send_command(f"TRAY_STATUS:{clean}")
+
+    def notify(self, title: str, body: str) -> None:
+        t = str(title or self.app_title).replace("|", "-").replace("\n", " ")[:48]
+        b = str(body or "").replace("|", "-").replace("\n", " ")[:180]
+        self._send_command(f"NOTIFY:{t}|{b}")
+
+    def stop(self) -> None:
+        """Stop the voice engine and clean up the system tray icon immediately."""
+        proc = self._proc
+        if proc is None:
+            return
+        self._send_command("QUIT")
+        try:
+            proc.wait(timeout=1.6)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+        self._proc = None
+        self._started = False
+        self.voice_listening = False

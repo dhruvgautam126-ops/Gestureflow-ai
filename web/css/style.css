@@ -10,25 +10,25 @@
   --jelly-rgb-glow: rgba(0, 229, 255, 0.42);
   --jelly-ambient-bg: rgba(0, 229, 255, 0.12);
 
-  /* Deep Liquid Glass Palette */
-  --bg-deep: #01040a;
-  --surface-card: rgba(6, 15, 30, 0.62);
-  --surface-card-hover: rgba(12, 28, 52, 0.72);
-  --border-glass: rgba(140, 220, 255, 0.22);
-  --border-glass-bright: rgba(0, 229, 255, 0.55);
+  /* Ultra-Clear VisionOS Liquid Glass Palette */
+  --bg-deep: #020814;
+  --surface-card: rgba(12, 34, 62, 0.34);
+  --surface-card-hover: rgba(16, 46, 82, 0.44);
+  --border-glass: rgba(175, 240, 255, 0.34);
+  --border-glass-bright: rgba(110, 242, 255, 0.72);
 
   /* Text & Accents */
   --text-main: #ffffff;
-  --text-muted: #b4cde2;
-  --text-dim: #7390ac;
+  --text-muted: #c2dcf2;
+  --text-dim: #84a4c2;
   --accent-cyan: #00e5ff;
   --accent-green: #55ffbb;
   --accent-orange: #ffb703;
   --accent-red: #ff4d6d;
 
-  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --font-mono: 'JetBrains Mono', monospace;
-  --blur-glass: 12px;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, Roboto, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", Consolas, "Courier New", monospace;
+  --blur-glass: 22px;
 }
 
 *, *::before, *::after {
@@ -675,19 +675,119 @@ html, body {
 }
 
 .cam-select {
-  max-width: 112px;
-  font-size: 10px;
+  max-width: 132px;
+  font-size: 11px;
   font-family: var(--font-mono);
-  background: rgba(4, 12, 24, 0.9);
+  background: rgba(10, 28, 52, 0.58);
+  backdrop-filter: blur(12px);
   color: var(--text-main);
   border: 1px solid var(--border-glass);
-  border-radius: 5px;
-  padding: 2px 5px;
+  border-radius: 6px;
+  padding: 2px 6px;
   outline: none;
+  cursor: pointer;
 }
 
 .cam-select.hidden {
   display: none;
+}
+
+/* Header Camera Switcher Pill & Menu */
+.cam-switcher-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.cam-switcher-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 196px;
+}
+
+.cam-switcher-name {
+  max-width: 118px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: inline-block;
+  vertical-align: bottom;
+}
+
+.cam-switcher-arrow {
+  font-size: 11px;
+  opacity: 0.9;
+  transition: transform 0.18s ease;
+}
+
+.cam-switcher-btn[aria-expanded="true"] .cam-switcher-arrow {
+  transform: rotate(180deg);
+}
+
+.cam-switcher-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  min-width: 230px;
+  max-width: 290px;
+  padding: 6px;
+  border-radius: 12px;
+  z-index: 300;
+  background: rgba(8, 24, 46, 0.88);
+  border: 1px solid rgba(155, 240, 255, 0.42);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.52);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cam-switcher-menu.hidden {
+  display: none;
+}
+
+.cam-switcher-item {
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-main);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+
+.cam-switcher-item:hover {
+  background: rgba(56, 189, 248, 0.18);
+  border-color: rgba(110, 231, 255, 0.35);
+}
+
+.cam-switcher-item.active {
+  background: rgba(34, 211, 238, 0.22);
+  border-color: rgba(52, 211, 153, 0.55);
+  color: #ecfeff;
+  font-weight: 600;
+}
+
+.cam-switcher-item.refresh {
+  border-top: 1px solid rgba(175, 240, 255, 0.16);
+  margin-top: 2px;
+  padding-top: 8px;
+  color: #7dd3fc;
+}
+
+.features-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  margin-top: 12px;
 }
 
 .camera-body {

@@ -23,6 +23,7 @@ from PIL import Image, ImageDraw, ImageTk
 from gestureflow_ai.camera.capture import CameraCapture
 from gestureflow_ai.coordinator import DetectorKind
 from gestureflow_ai.hand_gesture_advanced import HAND_CONNECTIONS
+from gestureflow_ai.tray_and_voice import TrayVoiceController
 from gestureflow_ai.ui.device_share_window import DeviceShareWindow
 from gestureflow_ai.ui.main_window import MainWindow as DetectionWindow, REQUESTED_FPS, REQUESTED_HEIGHT, REQUESTED_WIDTH, _font
 from gestureflow_ai.ui.monochrome_widgets import (
@@ -33,7 +34,7 @@ from gestureflow_ai.ui.monochrome_widgets import (
     PillDropdown,
     SegmentedPill,
 )
-from gestureflow_ai.ui.water_effects import WaterBackdrop
+from gestureflow_ai.ui.water_effects import WaterBackdrop, apply_window_clear_glass
 
 
 BG = "#070d18"
@@ -316,7 +317,8 @@ class MiniVideoWindow(tk.Toplevel):
         super().__init__(parent)
         self.overrideredirect(True)
         self.attributes("-topmost", True)
-        self.configure(bg=SKY)
+        self.configure(bg=CYAN)
+        apply_window_clear_glass(self, alpha=0.92)
 
         screen_w = max(800, self.winfo_screenwidth())
         screen_h = max(600, self.winfo_screenheight())
@@ -460,8 +462,14 @@ class LiquidGlassWindow(DetectionWindow):
         self.mirror_preview = True
         self._expo_fullscreen = False
         self._mini_mode = False
+        self._hidden_to_tray = False
+        self._resume_camera_on_restore = False
+        self._voice_wake_enabled = True
         self._mini_window: MiniVideoWindow | None = None
         self._expo_guide_window = None
+        self._tray_hint_shown = False
+        self.tray_voice = TrayVoiceController(enable_voice=True)
+        self.tray_voice.start()
         self._smoothed_landmarks: dict[int, tuple[np.ndarray, float]] = {}
         self._last_overlay_mirror: bool = self.mirror_preview
         self._active_info_tab = "tune"
@@ -475,6 +483,7 @@ class LiquidGlassWindow(DetectionWindow):
         self._camera_scan_results = queue.SimpleQueue()
         self._camera_scan_running = False
         self._camera_notice_override = ""
+        apply_window_clear_glass(self.parent, alpha=0.94)
         self.configure(style="App.TFrame")
         self.columnconfigure(0, weight=1)
         self.rowconfigure(0, weight=1)
@@ -487,8 +496,8 @@ class LiquidGlassWindow(DetectionWindow):
         header = GlassCard(
             backdrop,
             padding=9,
-            tint_rgb=(11, 23, 44),
-            tint_alpha=0.60,
+            tint_rgb=(16, 46, 82),
+            tint_alpha=0.28,
             style_suffix="Header",
         )
         header.body.columnconfigure(1, weight=1)
@@ -537,8 +546,8 @@ class LiquidGlassWindow(DetectionWindow):
         preview = GlassCard(
             backdrop,
             padding=12,
-            tint_rgb=(10, 22, 40),
-            tint_alpha=0.62,
+            tint_rgb=(12, 38, 68),
+            tint_alpha=0.26,
             style_suffix="Preview",
         )
         preview.body.columnconfigure(0, weight=1)
@@ -612,8 +621,8 @@ class LiquidGlassWindow(DetectionWindow):
         footer = GlassCard(
             backdrop,
             padding=8,
-            tint_rgb=(12, 27, 50),
-            tint_alpha=0.58,
+            tint_rgb=(14, 42, 76),
+            tint_alpha=0.26,
             style_suffix="Alt",
         )
         footer.body.columnconfigure(0, weight=1)
@@ -686,13 +695,14 @@ class LiquidGlassWindow(DetectionWindow):
         except Exception:
             pass
         self.after(100, self._poll_camera_scan)
+        self.after(140, self._poll_tray_voice)
 
     def _build_sidebar_card(self, parent: WaterBackdrop) -> GlassCard:
         card = GlassCard(
             parent,
             padding=13,
-            tint_rgb=(11, 24, 46),
-            tint_alpha=0.62,
+            tint_rgb=(15, 44, 80),
+            tint_alpha=0.28,
             style_suffix="Sidebar",
         )
         card.body.columnconfigure(0, weight=1)
@@ -808,7 +818,7 @@ class LiquidGlassWindow(DetectionWindow):
             active_outline="#a7f3d0",
             on_select=self._on_scroll_mode_select,
         )
-        self.scroll_mode_selector.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, 12))
+        self.scroll_mode_selector.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, 8))
 
         self.cursor_speed_slider = MonochromeSlider(
             tune_tab,
@@ -821,7 +831,7 @@ class LiquidGlassWindow(DetectionWindow):
             accent_color=SKY,
             on_change=lambda v: self._apply_tuning(cursor_gain=v),
         )
-        self.cursor_speed_slider.grid(row=2, column=0, sticky="ew", padx=(0, 8), pady=(0, 10))
+        self.cursor_speed_slider.grid(row=2, column=0, sticky="ew", padx=(0, 8), pady=(0, 7))
 
         self.cursor_response_slider = MonochromeSlider(
             tune_tab,
@@ -834,7 +844,7 @@ class LiquidGlassWindow(DetectionWindow):
             accent_color=MINT,
             on_change=lambda v: self._apply_tuning(cursor_smoothing=v / 100.0),
         )
-        self.cursor_response_slider.grid(row=2, column=1, sticky="ew", padx=(8, 0), pady=(0, 10))
+        self.cursor_response_slider.grid(row=2, column=1, sticky="ew", padx=(8, 0), pady=(0, 7))
 
         self.scroll_speed_slider = MonochromeSlider(
             tune_tab,
@@ -847,7 +857,7 @@ class LiquidGlassWindow(DetectionWindow):
             accent_color=VIOLET,
             on_change=lambda v: self._apply_tuning(scroll_speed=v),
         )
-        self.scroll_speed_slider.grid(row=3, column=0, sticky="ew", padx=(0, 8), pady=(0, 12))
+        self.scroll_speed_slider.grid(row=3, column=0, sticky="ew", padx=(0, 8), pady=(0, 8))
 
         self.ai_smooth_slider = MonochromeSlider(
             tune_tab,
@@ -860,27 +870,27 @@ class LiquidGlassWindow(DetectionWindow):
             accent_color=AMBER,
             on_change=lambda v: self._apply_tuning(landmark_smoothing=v / 100.0),
         )
-        self.ai_smooth_slider.grid(row=3, column=1, sticky="ew", padx=(8, 0), pady=(0, 12))
+        self.ai_smooth_slider.grid(row=3, column=1, sticky="ew", padx=(8, 0), pady=(0, 8))
 
         tk.Frame(tune_tab, height=1, bg=DIVIDER).grid(
-            row=4, column=0, columnspan=2, sticky="ew", pady=(0, 10)
+            row=4, column=0, columnspan=2, sticky="ew", pady=(0, 7)
         )
 
         ttk.Label(
             tune_tab,
             text="MIDDLE CLICK ACTION",
             style="InnerTitle.TLabel",
-        ).grid(row=5, column=0, columnspan=2, sticky="w", pady=(0, 6))
+        ).grid(row=5, column=0, columnspan=2, sticky="w", pady=(0, 4))
 
         mid_row = ttk.Frame(tune_tab, style="GlassInner.TFrame")
-        mid_row.grid(row=6, column=0, columnspan=2, sticky="ew")
+        mid_row.grid(row=6, column=0, columnspan=2, sticky="ew", pady=(0, 7))
         mid_row.columnconfigure(0, weight=1)
         self.middle_click_var = tk.StringVar(master=self, value="THREE FINGERS")
         self.middle_click_selector = SegmentedPill(
             mid_row,
             options=(("THREE FINGERS", "3 Fingers"), ("OK SIGN", "OK"), ("ROCK ON", "Rock On")),
             initial="THREE FINGERS",
-            height=28,
+            height=26,
             surface_bg=SURFACE_CARD,
             active_fill=VIOLET,
             active_outline="#ddd6fe",
@@ -894,10 +904,44 @@ class LiquidGlassWindow(DetectionWindow):
             command=self._trigger_middle_click_action,
             variant="primary",
             surface_bg=SURFACE_CARD,
-            width=90,
-            height=28,
+            width=86,
+            height=26,
         )
         self.middle_click_button.grid(row=0, column=1, sticky="e")
+
+        tk.Frame(tune_tab, height=1, bg=DIVIDER).grid(
+            row=7, column=0, columnspan=2, sticky="ew", pady=(0, 7)
+        )
+
+        ttk.Label(
+            tune_tab,
+            text='OFFLINE VOICE ("ARISE" / "CLOSE") & TRAY',
+            style="InnerTitle.TLabel",
+        ).grid(row=8, column=0, columnspan=2, sticky="w", pady=(0, 4))
+
+        voice_row = ttk.Frame(tune_tab, style="GlassInner.TFrame")
+        voice_row.grid(row=9, column=0, columnspan=2, sticky="ew")
+        voice_row.columnconfigure(0, weight=1)
+        self.voice_wake_switch = IOSToggleSwitch(
+            voice_row,
+            label="Voice Wake",
+            initial=True,
+            command=self._toggle_voice_wake,
+            surface_bg=SURFACE_CARD,
+            on_color=CYAN,
+        )
+        self.voice_wake_switch.grid(row=0, column=0, sticky="w")
+
+        self.tray_hide_button = PillButton(
+            voice_row,
+            text="Tray Hide",
+            command=self._hide_to_tray,
+            variant="secondary",
+            surface_bg=SURFACE_CARD,
+            width=86,
+            height=26,
+        )
+        self.tray_hide_button.grid(row=0, column=1, sticky="e")
         self._tab_frames["tune"] = tune_tab
 
         # Tab 2: Clean Gesture Reference with live highlighting
@@ -946,7 +990,7 @@ class LiquidGlassWindow(DetectionWindow):
             ("model", "Model", "Hybrid 3D Landmarks + FP16"),
             ("input", "Video", "1280×720 · 448px AI"),
             ("share", "Handoff", "Wi-Fi LAN · Consent-gated"),
-            ("privacy", "Privacy", "100% offline local CPU"),
+            ("privacy", "Offline", "100% offline CPU & voice"),
         )
         for row_idx, (key, title, initial) in enumerate(spec_rows):
             ttk.Label(specs_tab, text=title, style="InnerMuted.TLabel").grid(
@@ -1109,6 +1153,7 @@ class LiquidGlassWindow(DetectionWindow):
     def _exit_mini_mode(self) -> None:
         """Restore the full dashboard window from the Mini PiP window."""
         self._mini_mode = False
+        self._hidden_to_tray = False
         if self._mini_window is not None:
             try:
                 if self._mini_window.winfo_exists():
@@ -1120,8 +1165,105 @@ class LiquidGlassWindow(DetectionWindow):
         _bring_window_to_front(self.parent)
         self._refresh()
 
+    def _hide_to_tray(self) -> None:
+        """Hide GestureFlow AI cleanly into the taskbar system tray (voice still listens)."""
+        if not self._hidden_to_tray:
+            self._resume_camera_on_restore = self.camera.snapshot().state == "on"
+        self._hidden_to_tray = True
+        self._mini_mode = False
+        if self.gesture_mouse.active:
+            self.gesture_mouse.stop()
+        if self.camera.snapshot().state == "on":
+            self.camera.stop()
+            self.hand_detection.set_enabled(False)
+            self.coordinator.disable(DetectorKind.HAND)
+        if self._mini_window is not None:
+            try:
+                if self._mini_window.winfo_exists():
+                    self._mini_window.withdraw()
+            except tk.TclError:
+                pass
+        try:
+            self.gesture_caption_overlay.hide()
+        except Exception:
+            pass
+        try:
+            self.parent.withdraw()
+        except tk.TclError:
+            pass
+        self.tray_voice.set_tooltip("GestureFlow AI · Tray ('GestureFlow arise' to open)")
+        if not self._tray_hint_shown:
+            self._tray_hint_shown = True
+            self.tray_voice.notify(
+                "GestureFlow AI in Background",
+                "Say 'GestureFlow arise' or click the taskbar tray icon near clock/battery to reopen.",
+            )
+
+    def _restore_from_tray(self, *, to_mini: bool = False) -> None:
+        """Pop GestureFlow AI back onto the desktop display from background tray."""
+        was_hidden = self._hidden_to_tray
+        self._hidden_to_tray = False
+        resume_cam = was_hidden and self._resume_camera_on_restore
+        self._resume_camera_on_restore = False
+        if resume_cam and self.camera.snapshot().state != "on":
+            if self.camera.start():
+                self.coordinator.enable(DetectorKind.HAND)
+                self.hand_detection.set_enabled(True)
+        self._last_rendered_frame_seq = None
+        self._last_rendered_size = None
+        self.tray_voice.set_tooltip("GestureFlow AI (Offline Active)")
+        if to_mini:
+            self._enter_mini_mode()
+        else:
+            self._exit_mini_mode()
+
+    def _toggle_voice_wake(self) -> None:
+        """Enable or pause offline 'GestureFlow arise / close' voice commands."""
+        self._voice_wake_enabled = not self._voice_wake_enabled
+        self.voice_wake_switch.set(self._voice_wake_enabled)
+        self.tray_voice.set_voice_enabled(self._voice_wake_enabled)
+        state = "ON" if self._voice_wake_enabled else "OFF"
+        self._set_camera_notice(
+            f"Offline Voice Wake {state} ('GestureFlow arise' / 'GestureFlow close')."
+        )
+
+    def _poll_tray_voice(self) -> None:
+        """Drain background Windows tray & offline voice events on the Tk main thread."""
+        if getattr(self, "_closing", False):
+            return
+        try:
+            for ev in self.tray_voice.poll_events():
+                if ev.kind == "status":
+                    if self._voice_wake_enabled and ev.voice_available is False and ev.reason:
+                        self._set_camera_notice(f"System Tray ready · Voice note: {ev.reason}")
+                elif ev.action == "show":
+                    self._restore_from_tray(to_mini=False)
+                    if ev.kind == "voice":
+                        self._set_camera_notice(f'Voice command "{ev.phrase}" -> GestureFlow open.')
+                elif ev.action == "hide":
+                    self._hide_to_tray()
+                elif ev.action == "mini":
+                    self._restore_from_tray(to_mini=True)
+                elif ev.action == "toggle_voice":
+                    self._toggle_voice_wake()
+                elif ev.action == "exit":
+                    self._on_close()
+                    return
+        except Exception:
+            pass
+        if not getattr(self, "_closing", False):
+            try:
+                self.after(140, self._poll_tray_voice)
+            except tk.TclError:
+                pass
+
     def _on_close(self) -> None:
         self._mini_mode = False
+        self._hidden_to_tray = False
+        try:
+            self.tray_voice.stop()
+        except Exception:
+            pass
         if self._mini_window is not None:
             try:
                 if self._mini_window.winfo_exists():
@@ -1193,14 +1335,14 @@ class LiquidGlassWindow(DetectionWindow):
             (
                 "Project Evolution (HomeGuardAI -> GestureFlow AI)",
                 "• Evolved from our multi-phase HomeGuardAI architecture (async camera capture, FrameCoordinator, human-body association, persistent hand Track IDs, and volatile memory security principles) into GestureFlow AI.\n"
-                "• Hybrid 3D Vision Engine: MediaPipe FP16 landmarks + a calibrated 26-feature 3D pose model running 100% offline on CPU.\n"
+                "• 100% Offline Desktop Engine: MediaPipe FP16 landmarks + our 26-feature 3D pose model + Windows System.Speech voice wake run completely offline on local CPU.\n"
                 "• Palm-Anchored Pointer: Cursor aiming anchors at the middle of your palm with a fixed endpoint mark, so opening/tapping fingers never pulls the cursor away.",
             ),
             (
-                "What It Can Do",
+                "What It Can Do + Voice & Background Tray",
                 "• Desktop Mouse: Pointing (palm-anchored aim), Thumb Tap on 1st finger (left click), Pinch (drag or tip-tap click), Victory V / Peace (right click), Three Fingers (middle click), Rock On (double click), Closed Fist (lock cursor).\n"
-                "• Slides & Media: Open Hand palm up/down moves 1 slide or page cleanly; Vertical Blade Palm (fingers toward camera, thumb up) swipes left/right across Windows apps; Shaka toggles Play/Pause; OK Sign mutes audio.\n"
-                "• Cross-Laptop Air-Grab & Web 3D Companion: Grab an open file or webpage with a fist on Laptop A and open your fist on Laptop B to paste & open, or drive the interactive 3D Jellyfish canvas.",
+                "• Slides, App Switch & Media: Open Hand palm up/down moves 1 slide or smooth-scrolls; Vertical Blade Palm swipes left/right across Windows apps; Shaka toggles Play/Pause; OK Sign mutes audio.\n"
+                "• Offline Voice & Taskbar Tray: Say 'GestureFlow arise' to pop the app onto the screen or 'GestureFlow close' to hide it into the system tray near the clock/battery arrow, plus LAN Air-Grab handoff & native display captions.",
             ),
         )
         for idx, (title, copy) in enumerate(sections):
@@ -1431,20 +1573,21 @@ class LiquidGlassWindow(DetectionWindow):
             else:
                 badge_text, badge_fg = f"{hand_count} Hand Detected", SKY
 
-        self._configure_cached("start_hand_btn", self.start_hand_button, state="normal" if can_start else "disabled")
-        self._configure_cached("stop_hand_btn", self.stop_hand_button, state="normal" if can_stop else "disabled")
-        self._configure_cached("gesture_ctrl_btn", self.gesture_control_button, state="normal" if camera_on else "disabled")
-        self.gesture_control_button.set(self.gesture_mouse.active)
-        if not self.gesture_mouse.active:
-            self._configure_cached("gesture_badge", self.gesture_badge, text=badge_text, foreground=badge_fg)
+        if not self._mini_mode and not getattr(self, "_hidden_to_tray", False):
+            self._configure_cached("start_hand_btn", self.start_hand_button, state="normal" if can_start else "disabled")
+            self._configure_cached("stop_hand_btn", self.stop_hand_button, state="normal" if can_stop else "disabled")
+            self._configure_cached("gesture_ctrl_btn", self.gesture_control_button, state="normal" if camera_on else "disabled")
+            self.gesture_control_button.set(self.gesture_mouse.active)
+            if not self.gesture_mouse.active:
+                self._configure_cached("gesture_badge", self.gesture_badge, text=badge_text, foreground=badge_fg)
 
-        for pose, lbl in self._gesture_row_labels.items():
-            is_active = camera_on and pose == primary_gesture
-            self._configure_cached(
-                f"g_row_{pose}",
-                lbl,
-                style="InnerActive.TLabel" if is_active else "InnerBody.TLabel",
-            )
+            for pose, lbl in self._gesture_row_labels.items():
+                is_active = camera_on and pose == primary_gesture
+                self._configure_cached(
+                    f"g_row_{pose}",
+                    lbl,
+                    style="InnerActive.TLabel" if is_active else "InnerBody.TLabel",
+                )
 
         now = time.monotonic()
         if self.gesture_mouse.active:
@@ -1481,8 +1624,9 @@ class LiquidGlassWindow(DetectionWindow):
                 visible=bool(camera_on and hand_enabled),
             )
 
-        ai_fps_text = f"{worker_state.processing_fps:.0f}" if (camera_on and worker_state.processing_fps > 0) else "—"
-        self._island_pill.update_metrics(hands=f"{hand_count} / 2", ai=ai_fps_text)
+        if not self._mini_mode and not getattr(self, "_hidden_to_tray", False):
+            ai_fps_text = f"{worker_state.processing_fps:.0f}" if (camera_on and worker_state.processing_fps > 0) else "—"
+            self._island_pill.update_metrics(hands=f"{hand_count} / 2", ai=ai_fps_text)
         if self._mini_mode and self._mini_window is not None:
             try:
                 if self._mini_window.winfo_exists():
@@ -1825,7 +1969,7 @@ class LiquidGlassWindow(DetectionWindow):
                     cv2.line(annotated, (px_c - 22, py_c), (px_c - 32, py_c), (238, 211, 34), 2, cv2.LINE_AA)
                     cv2.line(annotated, (px_c + 22, py_c), (px_c + 32, py_c), (238, 211, 34), 2, cv2.LINE_AA)
 
-        if hud_summary and width >= 180:
+        if hud_summary and width >= 180 and not (self._mini_mode and height < 210):
             self._draw_hud_pill(annotated, hud_summary, hud_color)
 
         self._smoothed_landmarks = {

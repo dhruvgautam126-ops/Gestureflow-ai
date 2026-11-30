@@ -4,11 +4,12 @@
 
 ## What It Has
 
-- **Hybrid 3D Vision Engine**: Combines Google MediaPipe FP16 hand landmarks (`gesture_recognizer.task`) with a calibrated 26-feature 3D pose MLP classifier (`pose_classifier.npz`) running 100% offline on CPU.
+- **Hybrid 3D Vision Engine (100% Offline)**: Combines Google MediaPipe FP16 hand landmarks (`gesture_recognizer.task`) with a calibrated 26-feature 3D pose MLP classifier (`pose_classifier.npz`) running completely offline on CPU.
 - **Zero-Drift Palm-Anchored Pointer**: Aims from the **middle point of the palm** (with both palm-anchor and fingertip-endpoint visual marks) so extending fingers or tapping thumb to click never pulls the cursor off target.
-- **11 Distinct Hand Controls**: Every gesture triggers its own dedicated desktop, presentation, or media action with zero overlap.
+- **12 Distinct Hand Controls**: Every gesture triggers its own dedicated desktop, presentation, or media action with anti-overlap gating.
 - **Dual Scroll Engine**: Switch cleanly in the **Tune** tab between **1-Slide / Page** step (deliberate single-slide/page advance without runaway scrolling) and damped **Smooth Scroll**.
-- **Minimal Aurora Liquid Glass UI & Mini View**: Clean glass dashboard with cached texture rendering, 60 Hz sub-frame pointer interpolation, and an always-on-top **Mini Floating Video Window** when closing the main window.
+- **Crystal Clear Liquid Glass UI, Mini View & Native Display Captions**: Translucent Windows DWM glass dashboard, fast always-on-top **Mini View**, and **Native Win32 Bottom-Center Captions** visible on top of all windows even when minimized.
+- **Offline Voice Wake & Taskbar System Tray**: Toggle **Voice Wake** in the **Tune** tab (`"GestureFlow arise"` / `"Gesture arise, GestureFlow"` to open on screen; `"GestureFlow close"` to hide cleanly into the tray near the clock/battery arrow).
 - **Cross-Laptop Wi-Fi Air-Grab Handoff**: Built-in local LAN server (`device_sharing.py`) + foreground file/page resolver (`air_grab.py`) with 6-digit pickup codes and inline receiver consent.
 
 ## What It Can Do

@@ -1,87 +1,79 @@
 # 🌊 GestureFlow AI
 
-GestureFlow AI is a hybrid 3D computer-vision desktop controller, Wi-Fi cross-device file handoff tool, and interactive browser experience powered by on-device **MediaPipe** hand tracking.
+**GestureFlow AI** is a **100% offline-capable**, hybrid 3D computer-vision desktop controller, voice-activated Windows tray utility, Wi-Fi cross-device Air-Grab file handoff system, and interactive 3D Web companion powered by on-device **MediaPipe** hand tracking.
 
-- **Desktop App (`python -m gestureflow_ai`)**: **Aurora Liquid Glass UI** with a 2-stage vision pipeline (MediaPipe 21-point landmarks + calibrated 26-feature 3D pose MLP classifier), 10 distinct touchless desktop controls, hollow optical pointer reticle, Dual Scroll Engine, **Mini Floating Video Window**, and **Wi-Fi File Handoff & Air-Grab**.
-- **Web App (`web/` · [Live Demo](https://dhruvgautam126-ops.github.io/Gestureflow-ai/))**: 100% client-side MediaPipe Hands + **Three.js Lively-style *Particulate Medusae* 3D Jellyfish** shader background, stabilized optical browser cursor with pinch-to-spin/drag and dwell click, and a follow-along Micro Pet Dog companion.
+- **Desktop App (`python -m gestureflow_ai`) — 100% Offline (No Internet Required):** Ultra-Clear Crystal **Aurora Liquid Glass UI** with translucent Windows DWM glass cards, a 2-stage vision pipeline (MediaPipe 21-point landmarks + calibrated 26-feature 3D pose MLP classifier), **Palm-Anchored Optical Cursor**, **Native Always-On-Top Bottom-Center Display Captions**, **Mini Floating PiP Video Window**, **Offline Windows System Tray + Voice Wake** (`"GestureFlow arise"` / `"GestureFlow close"`), **Dual Scroll Engine**, and **Wi-Fi Air-Grab Handoff**.
+- **Web App (`web/` · [Live GitHub Pages Demo](https://dhruvgautam126-ops.github.io/Gestureflow-ai/)):** Self-hosted **Three.js *Particulate Medusae* 3D Jellyfish** shader canvas, in-browser MediaPipe Hands with **Header External/Integrated Camera Switcher (`📷 Camera ▾`)**, bottom-center live gesture captions, stabilized optical browser cursor with **Tick / Dwell auto-click**, and **Desktop Access Bridge** (`Run_Desktop_Bridge.bat`).
+
+---
+
+## ⚡ 100% Offline Operation & Privacy
+
+- **Zero Internet Required for Core App:** Running the Windows Desktop App (`Run_GestureFlow_AI.bat` or `python -m gestureflow_ai`), all 12 hand gestures, native bottom display captions, tray background mode, offline speech recognition (`System.Speech` `MS-1033-80-DESK`), and local Wi-Fi Air-Grab transfer operate **completely offline on your CPU**. Zero video, frames, landmarks, or audio ever leave your computer.
+- **Self-Hosted Web Assets (`web/`):** Google Fonts external dependencies were removed so `three.min.js`, `hands.js`, `camera_utils.js`, styles, and scripts are bundled directly inside [`web/`](web/). *(Note: live browser tracking fetches MediaPipe `.wasm`/`.tflite` binaries from jsDelivr once or serves from browser cache; the Desktop App bundles the full `.task` + `.npz` offline locally.)*
+
+---
+
+## 🧩 Modules & Things GestureFlow AI Can Do
+
+| Module | File(s) | What It Does |
+| --- | --- | --- |
+| **Gesture Module (Hybrid 3D Vision + MLP)** | [`hand_gesture_advanced.py`](gestureflow_ai/hand_gesture_advanced.py), [`pose_classifier.npz`](models/gesture/pose_classifier.npz) | Combines MediaPipe 21-landmark detection with calibrated 3D joint angles, shaft/blade geometry, beginner-tolerant pose thresholds, and an offline `26 -> 48 -> 10` neural pose classifier (`99.92%` held-out validation). |
+| **Hand Control & Palm Pointer** | [`gesture_mouse_control.py`](gestureflow_ai/gesture_mouse_control.py) | Drives the real Windows mouse via `ctypes` / `user32` (`SendInput`), anchoring cursor aim at the center of the palm with anti-overlap debounce and 60 Hz ballistic smoothing. |
+| **Desktop App (Clear Glass UI & Mini View)** | [`liquid_glass_window.py`](gestureflow_ai/ui/liquid_glass_window.py), [`water_effects.py`](gestureflow_ai/ui/water_effects.py) | Translucent crystal Liquid Glass dashboard, Dynamic Island status pill, live **Tune / Gestures / System** tabs, always-on-top **Mini PiP**, **Native Win32 Bottom-Center Display Captions** (visible above fullscreen apps even when minimized), and click-through optical reticle. |
+| **Offline Voice Wake & System Tray** | [`tray_and_voice.py`](gestureflow_ai/tray_and_voice.py) | Runs silently in the Windows taskbar tray (near clock/battery overflow arrow). Say **`"GestureFlow arise"`** (or `"Gesture arise, GestureFlow"`) to pop open on display, or **`"GestureFlow close"`** to hide cleanly to background tray. Controlled offline via `Voice Wake` toggle & `Tray Hide` button in the **Tune** tab. |
+| **Wi-Fi Air-Grab & LAN Sharing** | [`air_grab.py`](gestureflow_ai/air_grab.py), [`device_sharing.py`](gestureflow_ai/device_sharing.py), [`device_share_window.py`](gestureflow_ai/ui/device_share_window.py) | Grab an active document or webpage with an Open→Fist gesture on Laptop A (`6-digit` code) and release Fist→Open on Laptop B over local Wi-Fi—plus consent-gated 100 MB LAN file sharing. |
+| **Web 3D Companion & External Camera Switcher** | [`web/index.html`](web/index.html), [`web/js/hand-tracker.js`](web/js/hand-tracker.js), [`web/js/gesture-engine.js`](web/js/gesture-engine.js) | Real-time 3D Jellyfish WebGL studio with a prominent **`📷 Camera ▾`** header selector for switching integrated or external USB webcams, plus an optional WebSocket **Desktop Bridge** (`--bridge`). |
+
+---
+
+## 🖐️ Full Hand Controls (Desktop App + Web Match)
+
+| Gesture | Control Action | How It Works |
+| --- | --- | --- |
+| **Palm Center** | **Anchor & Stabilize Aim** | Cursor motion tracks the palm center average `(0, 5, 9, 13, 17)` while a crisp optical mark stays on the fingertip endpoint, so extending or tapping fingers never jerks the cursor. |
+| **Point (`POINTING`)** | **Aim Cursor** | Index finger up aims the cursor smoothly across displays (plus **1.1s Tick / Dwell Auto-Click** ring on the Web app). |
+| **Point Thumb (`THUMB TAP`)** | **Left Click** | Tap thumb onto the side/shaft of the upright 1st (index) finger (`[6]..[8]`) for zero-drift clicking without losing aim. |
+| **Pinch (`PINCH`)** | **Grab / Drag & Tip-Click** | Pinch `[4]`–`[8]` tip-to-tip and move past `DRAG_DEADZONE_NORM` to grab & drag windows/objects (or spin the 3D jellyfish on Web), or quick-release to left-click. |
+| **Victory Sign (`PEACE` V)** | **Right Click** | Swing open the index + middle fingers into a clean **V** shape for instant context-menu right click while palm anchor holds steady. |
+| **Three Fingers (`THREE FINGERS`)** | **Middle Click** | Extend 3 fingers for middle click / open-in-new-tab (customizable in the **Tune** tab). |
+| **Rock On (`ROCK ON`)** | **Double Click** | Index + pinky extended triggers an instant double click to open files or folders. |
+| **Open Hand (`OPEN HAND`)** | **Slide / Scroll** | **Dual Scroll Engine**: move flat palm slightly up or down for **1-Slide / Page** presentation stepping or continuous **Smooth Scroll**. |
+| **App Switch (`APP SWITCH`)** | **Switch Open Apps (L/R)** | Hold palm vertically as a sideways blade (4 fingers facing camera, thumb straight up) and swipe horizontally left/right for Windows `Alt+Tab` app switching. |
+| **Shaka (`SHAKA`)** | **Play / Pause** | Thumb + pinky toggles media playback (or pauses tracking on Web). |
+| **OK Sign (`OK SIGN`)** | **Mute / Unmute** | Thumb + index loop with 3 fingers open toggles system audio mute. |
+| **Closed Fist (`CLOSED FIST`)** | **Lock Cursor / Air-Grab** | Safely locks pointer without accidental clicks, or triggers Open→Fist Air-Grab during cross-laptop transfer. |
+
+---
+
+## 🎙️ UI, Voice Wake & Taskbar Tray Settings
+
+1. **Tune Tab (Desktop App):** Adjust **Open-Palm Scroll Mode** (`1-Slide / Page` vs `Smooth Scroll`), **Cursor Speed**, **Response**, **Scroll Step**, **AI Stability**, **Middle Click Action** (`3 Fingers` / `OK` / `Rock On`), and toggle **Offline Voice Wake (`ON`/`OFF`)** or click **Tray Hide**.
+2. **Voice Commands (100% Offline Windows `System.Speech`):**
+   - Say **`"Gesture arise, GestureFlow"`** or **`"GestureFlow arise"`** → pops GestureFlow AI onto your screen (and resumes camera tracking if it was active before hiding).
+   - Say **`"Close the GestureFlow"`** or **`"GestureFlow close"`** → cleanly pauses the camera and minimizes GestureFlow AI into the Windows taskbar system tray overflow arrow (`^` near clock/battery).
+   - Click the tray icon anytime (or right-click → **Open GestureFlow AI** / **Mini Floating View** / **Exit**).
+3. **Always-On-Top Bottom Captions:** Shows `LIVE` and `PICKED` gesture + action natively on top of all windows (even fullscreen slides or minimized/Mini View) at the bottom-center of your display.
 
 ---
 
 ## 🚀 Quick Start
 
-### 1. Desktop App (Windows / Python 3.10–3.14)
+### 1. Windows Desktop App (100% Offline)
 
-Double-click **`Run_GestureFlow_AI.bat`** (auto-detects `.gestureflow_env` or system Python; pass `--console` for terminal output) or run from PowerShell:
+Double-click **`Run_GestureFlow_AI.bat`** (or pass `--console`) or run:
 
 ```powershell
 python -m gestureflow_ai
 ```
 
-If using a local `.gestureflow_env` virtual environment:
+Install dependencies from [`requirements.txt`](requirements.txt) (`pip install -r requirements.txt`). For macOS Apple Silicon, see [`requirements-macos.txt`](requirements-macos.txt).
 
-```powershell
-.\.gestureflow_env\Scripts\python.exe -m gestureflow_ai
-```
+### 2. Website & External Camera Switcher (`web/`)
 
-Install Python runtime dependencies from [`requirements.txt`](requirements.txt) (or [`requirements-macos.txt`](requirements-macos.txt) on Apple Silicon):
-
-```powershell
-pip install -r requirements.txt
-```
-
-See also [`GestureFlow_AI_Complete_Exhibition_Project.pdf`](GestureFlow_AI_Complete_Exhibition_Project.pdf) (65-page merged HomeGuardAI archive + GestureFlow AI continuation PDF), [`EXHIBITION_PROJECT.md`](EXHIBITION_PROJECT.md), and [`GUIDE.md`](GUIDE.md) for a quick feature & gesture walkthrough.
-
-### 2. In-Browser Web App (`web/`)
-
-- **GitHub Pages (Live):** <https://dhruvgautam126-ops.github.io/Gestureflow-ai/> (auto-deployed from `web/` via [`.github/workflows/deploy-pages.yml`](.github/workflows/deploy-pages.yml)).
-- **Run Locally:**
-  ```powershell
-  python -m http.server 8000
-  # Open http://localhost:8000/web/index.html in Chrome, Edge, or Safari
-  ```
-- **Optional Full Desktop Cursor From Website:** Launch **`Run_Desktop_Bridge.bat`** (or `python -m gestureflow_ai --bridge`), click **🖥️ Desktop** in the website navbar, paste the Session Token, and connect to drive the full Windows OS cursor from the browser camera.
-
----
-
-## 🖐️ Desktop Hand Controls (Palm-Anchored Precision)
-
-Powered by Google MediaPipe Gesture Recognizer ([`gesture_recognizer.task`](models/gesture/gesture_recognizer.task)), calibrated 3D pose MLP ([`pose_classifier.npz`](models/gesture/pose_classifier.npz)), and palm-origin stabilization:
-
-| Hand Sign | Action | Notes |
-| --- | --- | --- |
-| `POINTING` | Aim cursor | Tracks the **middle point of the palm** `(0, 5, 9, 13, 17)` with ballistic curve & `60 Hz` sub-frame interpolation so extending fingers never pulls the pointer |
-| `THUMB TAP` | Left click | Tap thumb onto the side of the first finger (`[6]..[8]`) for zero-drift clicking |
-| `PINCH` | Grab & drag / Tip click | Hold `[4]`–`[8]` and move past `DRAG_DEADZONE_NORM` to drag, or quick tip-tap & release to left-click |
-| `PEACE` | Right click | Swing open first + middle fingers into a **Victory V** while palm anchor locks cursor in place |
-| `THREE FINGERS` | Middle click | Configurable in the **Tune** tab |
-| `ROCK ON` | Double click | Quick open / double-click trigger |
-| `OPEN HAND` | Scroll / slide | **Dual Scroll Engine**: choose **1-Slide / Page** or continuous **Smooth Scroll** |
-| `APP SWITCH` | Switch Windows apps | Hold vertical sideways blade palm (4 fingers facing camera, thumb straight up) & move horizontally left/right for `Alt+Tab` |
-| `THUMBS UP` | Left click (alt) | Alternate pose-locked left click |
-| `SHAKA` | Play / pause | Media play/pause toggle |
-| `OK SIGN` | Mute / unmute | System volume mute toggle |
-| `CLOSED FIST` | Lock cursor | Safely freezes pointer without accidental clicks |
-
-> **Note:** Active OS pointer injection in [`GestureMouseController`](gestureflow_ai/gesture_mouse_control.py) targets Windows (`ctypes` / `user32`). A CoreGraphics Quartz input bridge is also included in [`gestureflow_ai/mac_desktop_input.py`](gestureflow_ai/mac_desktop_input.py).
-
----
-
-## ✨ Desktop App Features
-
-- **Aurora Liquid Glass Dashboard ([`liquid_glass_window.py`](gestureflow_ai/ui/liquid_glass_window.py)):** Dynamic Island status header, multi-color 21-point hand skeletons, 3 workspace tabs (**Tune** | **Gestures** | **System**), live tuning sliders (`Cursor Speed`, response/smoothing, and palm scroll), **Expo Mode** (`F11` / `Esc`), **Expo Info** guide, and an always-on-top **Mini View** when closing the main window.
-- **Optical Pointer Reticle ([`water_effects.py`](gestureflow_ai/ui/water_effects.py)):** Transparent click-through reticle with precision crosshair ticks and mode state colors.
-- **30 FPS Capture & Frame Coordinator ([`coordinator.py`](gestureflow_ai/coordinator.py), [`capture.py`](gestureflow_ai/camera/capture.py), [`noise_cleaner.py`](gestureflow_ai/camera/noise_cleaner.py)):** Hardware MJPG webcam capture, persistent multi-hand ID tracking, velocity-adaptive smoothing, mirror toggle, and optional bilateral noise cleaner.
-- **Wi-Fi File Handoff & Bidirectional Air-Grab ([`device_sharing.py`](gestureflow_ai/device_sharing.py), [`air_grab.py`](gestureflow_ai/air_grab.py), [`device_share_window.py`](gestureflow_ai/ui/device_share_window.py)):**
-  - Direct LAN sharing up to 100 MB with UDP discovery (`Scan Wi-Fi`), `/health` connection testing, 8-digit pairing code, inline non-blocking consent banner, and saves to `Documents\GestureFlow AI\Received` (or a custom directory).
-  - **Air-Grab Cross-Laptop Transfer:** Arm on **Laptop A**, show `OPEN HAND` → `CLOSED FIST` over an active file or webpage to stage it with a **6-digit pickup code** (optionally closing the foreground viewer), then on **Laptop B** on the same Wi-Fi show `CLOSED FIST` → `OPEN HAND` (or paste with code) to download and open it immediately.
-
----
-
-## 🌐 Web App Features (`web/`)
-
-- **Lively *Particulate Medusae* 3D Jellyfish ([`web/js/jellyfish3d.js`](web/js/jellyfish3d.js)):** Custom WebGL Fresnel GLSL bell shader with scalloped margin ripples, 4 internal gastric pouches, 32 meridian ribs, 8 oral-arm ribbons, 40 spin-velocity-reactive tentacles, and flowing ocean RGB lighting; drag or pinch anywhere to rotate 360° and click for propulsion pulses.
-- **Stabilized Browser Pointer & 9 Interactions ([`web/js/virtual-cursor.js`](web/js/virtual-cursor.js), [`web/js/gesture-engine.js`](web/js/gesture-engine.js)):** Tilt-invariant landmark recognizer (`☝️ Point`, `🤏 Pinch` drag/tap-click, `👍 Click`, `✊ Right`, `🖐️ Scroll`, `✌️ Double`, `👎 Back`, `🤟 Pause`, `⏱️ Dwell` `1.1s` auto-click ring) plus water-ripple wake particles.
-- **Micro Pet Dog & Procedural Audio ([`web/js/pet-dog.js`](web/js/pet-dog.js), [`web/js/audio-engine.js`](web/js/audio-engine.js)):** Pixel-art puppy following the cursor (click to curl up asleep/wake up) and Web Audio UI chimes.
+- **Live GitHub Pages:** <https://dhruvgautam126-ops.github.io/Gestureflow-ai/> (deployed from `web/` via [`.github/workflows/deploy-pages.yml`](.github/workflows/deploy-pages.yml)).
+- **Switch External Webcams on the Website:** Click the header **`📷 Default Camera ▾`** pill (or the dropdown in the floating Webcam window) to pick any integrated or external USB camera plugged into your PC.
+- **Control Full Windows Desktop from the Website (Optional Localhost Bridge):** Launch `Run_Desktop_Bridge.bat` (`python -m gestureflow_ai --bridge`), click **🖥️ Desktop**, and paste the Session Token.
 
 ---
 
@@ -91,14 +83,11 @@ Powered by Google MediaPipe Gesture Recognizer ([`gesture_recognizer.task`](mode
   ```powershell
   powershell -ExecutionPolicy Bypass -File .\scripts\build_dist.ps1
   ```
-  Target Windows 10/11 PCs unzip and run **`Install_GestureFlow_AI.bat`** to create `.gestureflow_env`, install dependencies, verify the model, create a Desktop shortcut, and launch the app. Add `-BuildExe` to build via [`scripts/GestureFlowAI.spec`](scripts/GestureFlowAI.spec) (`PyInstaller` required).
-
-- **Retrain the 3D Pose MLP Classifier** (`26 -> 48 -> 10`, exported to [`models/gesture/pose_classifier.npz`](models/gesture/pose_classifier.npz)):
+- **Retrain the 3D Pose MLP Classifier** (`26 -> 48 -> 10` exported to [`models/gesture/pose_classifier.npz`](models/gesture/pose_classifier.npz)):
   ```powershell
   python scripts/train_gesture_classifier.py
   ```
-
-- **Run Test Suite:**
+- **Run Pytest Verification Suite:**
   ```powershell
   python -m pytest tests -v --tb=short
   ```
@@ -109,20 +98,20 @@ Powered by Google MediaPipe Gesture Recognizer ([`gesture_recognizer.task`](mode
 
 ```text
 GestureFlow AI/
-├── gestureflow_ai/          # Core Python package (vision, pointer, Air-Grab, Liquid Glass UI)
-├── models/gesture/          # MediaPipe gesture_recognizer.task & 3D MLP pose_classifier.npz
+├── gestureflow_ai/          # Vision, palm pointer, Air-Grab, Clear Glass UI, Tray & Voice
+├── models/gesture/          # Offline MediaPipe gesture_recognizer.task & 3D MLP pose_classifier.npz
 ├── scripts/                 # Portable/EXE builder (build_dist.ps1) & MLP trainer
-├── tests/                   # Pytest suites (UI, pipeline, Wi-Fi Air-Grab, coordinator, hand IDs)
-├── web/                     # Pure-browser 3D Jellyfish + MediaPipe Hands web experience
+├── tests/                   # Pytest suites (UI, captions, tray/voice, pipeline, Air-Grab, hand IDs)
+├── web/                     # Self-hosted 3D Jellyfish WebGL + Camera Switcher + Desktop Bridge UI
 ├── EXHIBITION_PROJECT.md    # Complete HomeGuardAI -> GestureFlow AI exhibition dossier & script
-├── GestureFlow_AI_Complete_Exhibition_Project.pdf # 65-page merged HomeGuardAI + GestureFlow AI PDF
+├── GestureFlow_AI_Complete_Exhibition_Project.pdf # Complete merged Part 1 (HomeGuardAI) + Part 2 (GestureFlow AI) PDF
 ├── GUIDE.md                 # Feature & Air-Grab workflow quick guide
 ├── Install_GestureFlow_AI.bat
 ├── Run_Desktop_Bridge.bat   # Optional localhost bridge for browser -> Windows OS cursor
 ├── Run_GestureFlow_AI.bat
-├── requirements.txt         # Runtime Python dependencies
-├── requirements-macos.txt   # macOS Apple Silicon pinned runtime dependencies
-└── SECURITY.md              # Security & disclosure policy
+├── requirements.txt
+├── requirements-macos.txt
+└── SECURITY.md
 ```
 
 ## 📄 Model, License & Security

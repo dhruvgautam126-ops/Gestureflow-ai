@@ -41,7 +41,7 @@ PERSON_TRACK_REID_MAX_SPEED = 900.0
 PERSON_TRACK_AMBIGUITY_MARGIN = 0.15
 GESTURE_HISTORY_SIZE = 3
 GESTURE_CONFIRM_HITS = 2
-FRAME_SAMPLE_INTERVAL = 1.0 / 60.0
+FRAME_SAMPLE_INTERVAL = 1.0 / 35.0
 POSE_INFERENCE_EVERY_N_FRAMES = 8
 MAX_POSE_ASSOCIATION_AGE = 0.85
 HAND_INFERENCE_MAX_WIDTH = 400
@@ -690,15 +690,15 @@ def _classify_3d_hand_pose(
         is_ext = (
             np.isfinite(pip_ang)
             and np.isfinite(dip_ang)
-            and pip_ang >= 136.0
-            and dip_ang >= 126.0
+            and pip_ang >= 126.0
+            and dip_ang >= 115.0
             and tip_palm >= 0.78
             and tip_palm > pip_palm + 0.04
         )
         is_curl = (not is_ext) and (
             not np.isfinite(pip_ang)
-            or (pip_ang <= 124.0 and tip_palm <= 1.05)
-            or tip_palm <= pip_palm + 0.03
+            or (pip_ang <= 130.0 and tip_palm <= 1.08)
+            or tip_palm <= pip_palm + 0.04
         )
         extended.append(is_ext)
         curled.append(is_curl)
@@ -720,17 +720,23 @@ def _classify_3d_hand_pose(
         return "OK SIGN"
 
     if tip_gap_ratio <= 0.39 and mid_curl and ring_curl and pinky_curl:
-        return "PINCH"
+        # Preserve THUMB TAP when index is straight and thumb rests on PIP/DIP shaft below tip
+        tip_dist = float(np.linalg.norm(world[4] - world[8]))
+        dip_dist = float(np.linalg.norm(world[4] - world[7]))
+        pip_dist = float(np.linalg.norm(world[4] - world[6]))
+        thumb_on_shaft = idx_ext and min(pip_dist, dip_dist) < tip_dist * 0.92 and tip_gap_ratio > 0.22
+        if not thumb_on_shaft:
+            return "PINCH"
 
     # Vertical sideways blade hand (4 fingers open toward camera + thumb straight up)
     # -> Horizontal app switching (must run before generic OPEN HAND).
     blade_four_open = all(
         np.isfinite(pa)
         and np.isfinite(da)
-        and pa >= 122.0
-        and da >= 110.0
-        and tp >= 0.88
-        and tp > pp + 0.10
+        and pa >= 120.0
+        and da >= 108.0
+        and tp >= 0.80
+        and tp > pp + 0.04
         for pa, da, tp, pp in finger_metrics
     )
     if blade_four_open and thumb_out:
@@ -740,12 +746,18 @@ def _classify_3d_hand_pose(
         )
         knuckle_dy = float(image[17, 1] - image[5, 1])
         knuckle_dx = abs(float(image[17, 0] - image[5, 0]))
-        knuckles_vertical = knuckle_dy >= max(0.055, knuckle_dx * 1.35)
+        knuckles_vertical = knuckle_dy >= max(0.050, knuckle_dx * 1.15)
+        hand_x_span = float(np.max(image[:21, 0]) - np.min(image[:21, 0]))
+        hand_y_span = max(float(np.max(image[:21, 1]) - np.min(image[:21, 1])), 1e-4)
+        narrow_blade = (hand_x_span / hand_y_span) <= 0.48 and knuckle_dy >= 0.030
         palm_nrm = np.cross(world[5] - world[0], world[17] - world[0])
         nrm_len = float(np.linalg.norm(palm_nrm))
-        sideways_palm = nrm_len > 1e-6 and abs(float(palm_nrm[0]) / nrm_len) >= 0.60
-        tips_toward_camera = float(world[12, 2] - world[9, 2]) <= -0.020
-        if thumb_blade_up and knuckles_vertical and (sideways_palm or tips_toward_camera):
+        sideways_palm = nrm_len > 1e-6 and abs(float(palm_nrm[0]) / nrm_len) >= 0.42
+        tips_toward_camera = (
+            float(world[12, 2] - world[9, 2]) <= -0.018
+            or float(image[8, 2] - image[5, 2]) <= -0.014
+        )
+        if thumb_blade_up and (narrow_blade or (knuckles_vertical and (sideways_palm or tips_toward_camera))):
             return "APP SWITCH"
 
     if idx_ext and mid_ext and ring_ext and pinky_ext:
@@ -755,6 +767,18 @@ def _classify_3d_hand_pose(
         return "THREE FINGERS"
 
     if idx_ext and mid_ext and ring_curl and pinky_curl:
+        return "PEACE"
+
+    if (
+        idx_ext
+        and mid_ext
+        and not ring_ext
+        and not pinky_ext
+        and (
+            neural_label == "PEACE"
+            or finger_metrics[2][2] <= finger_metrics[1][2] - 0.25
+        )
+    ):
         return "PEACE"
 
     if idx_ext and mid_curl and ring_curl and pinky_ext:
@@ -775,9 +799,9 @@ def _classify_3d_hand_pose(
         idx_ready = idx_ext or (
             np.isfinite(idx_pip_ang)
             and np.isfinite(idx_dip_ang)
-            and idx_pip_ang >= 120.0
-            and idx_dip_ang >= 110.0
-            and idx_tip_palm >= 0.78
+            and idx_pip_ang >= 112.0
+            and idx_dip_ang >= 102.0
+            and idx_tip_palm >= 0.76
             and idx_tip_palm > idx_pip_palm + 0.04
         )
         if idx_ready:
@@ -787,23 +811,23 @@ def _classify_3d_hand_pose(
             ratio_3d = seg_3d / palm_width
             closer_idx_3d = (
                 float(np.linalg.norm(world[4] - world[7]))
-                <= float(np.linalg.norm(world[4] - world[9])) * 1.10
+                <= float(np.linalg.norm(world[4] - world[9])) * 1.15
             )
-            thumb_tap_3d = ratio_3d <= 0.38 and t_3d >= 0.12 and closer_idx_3d
+            thumb_tap_3d = ratio_3d <= 0.42 and t_3d >= 0.12 and closer_idx_3d
 
             palm_2d = float(np.linalg.norm(image[5, :2] - image[17, :2]))
             thumb_tap_2d = False
-            if palm_2d >= 0.04 and ratio_3d <= 0.52:
+            if palm_2d >= 0.04 and ratio_3d <= 0.56:
                 seg_2d, t_2d = _point_segment_distance_and_t(
                     image[4, :2], image[6, :2], image[8, :2]
                 )
                 ratio_2d = seg_2d / palm_2d
                 closer_idx_2d = (
                     float(np.linalg.norm(image[4, :2] - image[7, :2]))
-                    <= float(np.linalg.norm(image[4, :2] - image[9, :2])) * 1.15
+                    <= float(np.linalg.norm(image[4, :2] - image[9, :2])) * 1.18
                 )
                 thumb_tap_2d = (
-                    ratio_2d <= 0.30 and t_2d >= 0.12 and closer_idx_2d
+                    ratio_2d <= 0.34 and t_2d >= 0.12 and closer_idx_2d
                 )
 
             if thumb_tap_3d or thumb_tap_2d:

@@ -10,7 +10,7 @@ import tkinter as tk
 from ctypes import wintypes
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter, ImageTk
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageTk
 
 
 class WaterBackdrop(tk.Canvas):
@@ -68,18 +68,18 @@ class WaterBackdrop(tk.Canvas):
         height: int,
         *,
         radius: int = 22,
-        tint_rgb: tuple[int, int, int] = (13, 27, 48),
-        tint_alpha: float = 0.58,
-        sheen_alpha: float = 0.14,
+        tint_rgb: tuple[int, int, int] = (16, 46, 82),
+        tint_alpha: float = 0.28,
+        sheen_alpha: float = 0.24,
     ) -> tuple[ImageTk.PhotoImage | None, str]:
-        """Slice frosted backdrop at (x, y, width, height) into a vibrant glass panel."""
+        """Slice frosted backdrop at (x, y, width, height) into a crystal-clear glass panel."""
         if (
             self._base_image is None
             or self._frosted_image is None
             or width < 4
             or height < 4
         ):
-            return None, "#10233d"
+            return None, "#143154"
 
         bw, bh = self._base_image.size
         x1 = max(0, min(bw - 1, int(x)))
@@ -100,9 +100,10 @@ class WaterBackdrop(tk.Canvas):
 
         yy = np.linspace(0.0, 1.0, height, dtype=np.float32)[:, None, None]
         xx = np.linspace(0.0, 1.0, width, dtype=np.float32)[None, :, None]
-        top_sheen = np.exp(-((yy / 0.22) ** 2)) * (0.76 + 0.24 * (1.0 - xx))
-        bottom_bounce = np.exp(-(((1.0 - yy) / 0.16) ** 2)) * 0.28
-        highlight = (top_sheen + bottom_bounce) * sheen_alpha * 255.0
+        top_sheen = np.exp(-((yy / 0.24) ** 2)) * (0.78 + 0.22 * (1.0 - xx))
+        diagonal_glint = np.exp(-(((xx * 0.72 + yy * 0.95 - 0.36) / 0.20) ** 2)) * 0.34
+        bottom_bounce = np.exp(-(((1.0 - yy) / 0.16) ** 2)) * 0.32
+        highlight = (top_sheen + diagonal_glint + bottom_bounce) * sheen_alpha * 255.0
         blended[..., :3] = np.clip(blended[..., :3] + highlight, 0, 255)
         blended[..., 3] = 255.0
         glass_fill = Image.fromarray(blended.astype(np.uint8), mode="RGBA")
@@ -122,7 +123,7 @@ class WaterBackdrop(tk.Canvas):
         ImageDraw.Draw(shadow_small).rounded_rectangle(
             (1, 2, max(2, sw - 1), max(3, sh - 1)),
             radius=sr,
-            fill=(3, 8, 18, 130),
+            fill=(2, 8, 20, 108),
         )
         shadow_layer = shadow_small.filter(ImageFilter.GaussianBlur(radius=2)).resize(
             (width, height), Image.Resampling.BILINEAR
@@ -145,19 +146,19 @@ class WaterBackdrop(tk.Canvas):
         rim_draw.rounded_rectangle(
             (1, 1, max(2, width - 2), max(2, height - 2)),
             radius=r,
-            outline=(118, 224, 248, 135),
+            outline=(140, 238, 255, 178),
             width=1,
         )
         rim_draw.rounded_rectangle(
             (2, 2, max(3, width - 3), max(3, height - 3)),
             radius=max(2, r - 1),
-            outline=(190, 248, 255, 42),
+            outline=(224, 252, 255, 86),
             width=1,
         )
         rim_draw.line(
             (r + 6, 2, max(r + 8, width - r - 6), 2),
-            fill=(195, 250, 255, 200),
-            width=1,
+            fill=(238, 254, 255, 225),
+            width=2,
         )
         composed = Image.alpha_composite(composed, rim_layer)
         return ImageTk.PhotoImage(composed.convert("RGB")), center_hex
@@ -169,10 +170,10 @@ class WaterBackdrop(tk.Canvas):
         yy, xx = np.mgrid[0:1:complex(texture_height), 0:1:complex(texture_width)]
         stops = np.asarray(
             [
-                (8, 15, 30),
-                (11, 25, 48),
-                (12, 34, 62),
-                (10, 18, 38),
+                (7, 17, 34),
+                (10, 32, 62),
+                (12, 48, 84),
+                (9, 24, 52),
             ],
             dtype=np.float32,
         )
@@ -180,16 +181,20 @@ class WaterBackdrop(tk.Canvas):
         low = np.floor(segment).astype(np.int32).clip(0, len(stops) - 2)
         mix = (segment - low)[..., None]
         color = stops[low] * (1.0 - mix) + stops[low + 1] * mix
-        sky_glow = np.exp(-(((xx - 0.18) / 0.42) ** 2 + ((yy - 0.14) / 0.45) ** 2))
+        sky_glow = np.exp(-(((xx - 0.16) / 0.42) ** 2 + ((yy - 0.14) / 0.44) ** 2))
+        mint_glow = np.exp(-(((xx - 0.56) / 0.36) ** 2 + ((yy - 0.50) / 0.40) ** 2))
         violet_glow = np.exp(-(((xx - 0.86) / 0.44) ** 2 + ((yy - 0.85) / 0.50) ** 2))
-        color += np.asarray((12, 54, 86), dtype=np.float32) * sky_glow[..., None]
-        color += np.asarray((28, 22, 68), dtype=np.float32) * violet_glow[..., None]
+        caustic_ribbon = np.exp(-(((yy - 0.34 - 0.24 * xx) / 0.14) ** 2))
+        color += np.asarray((18, 92, 138), dtype=np.float32) * sky_glow[..., None]
+        color += np.asarray((14, 78, 82), dtype=np.float32) * mint_glow[..., None]
+        color += np.asarray((44, 36, 114), dtype=np.float32) * violet_glow[..., None]
+        color += np.asarray((14, 62, 96), dtype=np.float32) * caustic_ribbon[..., None]
         pixels = np.clip(color, 0, 255).astype(np.uint8)
 
         base_small = Image.fromarray(pixels, mode="RGB")
-        frosted_small = base_small.filter(ImageFilter.GaussianBlur(radius=14))
+        frosted_small = base_small.filter(ImageFilter.GaussianBlur(radius=12))
         frosted_arr = np.clip(
-            np.asarray(frosted_small, dtype=np.float32) * 1.12 + 10.0, 0, 255
+            np.asarray(frosted_small, dtype=np.float32) * 1.18 + 18.0, 0, 255
         ).astype(np.uint8)
         self._base_source = base_small
         self._frosted_source = Image.fromarray(frosted_arr, mode="RGB")
@@ -248,7 +253,44 @@ class WaterBackdrop(tk.Canvas):
             self._animate_after_id = self.after(28, self._animate)
 
 
+class _BLENDFUNCTION(ctypes.Structure):
+    _fields_ = [
+        ("BlendOp", ctypes.c_ubyte),
+        ("BlendFlags", ctypes.c_ubyte),
+        ("SourceConstantAlpha", ctypes.c_ubyte),
+        ("AlphaFormat", ctypes.c_ubyte),
+    ]
+
+
+class _SIZE(ctypes.Structure):
+    _fields_ = [("cx", ctypes.c_long), ("cy", ctypes.c_long)]
+
+
+class _BITMAPINFOHEADER(ctypes.Structure):
+    _fields_ = [
+        ("biSize", wintypes.DWORD),
+        ("biWidth", ctypes.c_long),
+        ("biHeight", ctypes.c_long),
+        ("biPlanes", wintypes.WORD),
+        ("biBitCount", wintypes.WORD),
+        ("biCompression", wintypes.DWORD),
+        ("biSizeImage", wintypes.DWORD),
+        ("biXPelsPerMeter", ctypes.c_long),
+        ("biYPelsPerMeter", ctypes.c_long),
+        ("biClrUsed", wintypes.DWORD),
+        ("biClrImportant", wintypes.DWORD),
+    ]
+
+
+class _BITMAPINFO(ctypes.Structure):
+    _fields_ = [
+        ("bmiHeader", _BITMAPINFOHEADER),
+        ("bmiColors", wintypes.DWORD * 3),
+    ]
+
+
 _OVERLAY_WIN32_APIS = None
+_LAYERED_WIN32_APIS = None
 
 
 def _overlay_win32_apis():
@@ -287,6 +329,86 @@ def _overlay_win32_apis():
     sys_param.restype = wintypes.BOOL
     _OVERLAY_WIN32_APIS = (get_long, set_long, get_cursor, set_pos, sys_param)
     return _OVERLAY_WIN32_APIS
+
+
+def _layered_win32_apis():
+    """Return cached Win32/GDI32 functions for native per-pixel alpha display windows."""
+    global _LAYERED_WIN32_APIS
+    if _LAYERED_WIN32_APIS is not None:
+        return _LAYERED_WIN32_APIS
+    user32 = ctypes.windll.user32
+    gdi32 = ctypes.windll.gdi32
+    user32.CreateWindowExW.argtypes = [
+        wintypes.DWORD,
+        wintypes.LPCWSTR,
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        wintypes.HWND,
+        wintypes.HMENU,
+        wintypes.HINSTANCE,
+        wintypes.LPVOID,
+    ]
+    user32.CreateWindowExW.restype = wintypes.HWND
+    user32.DestroyWindow.argtypes = [wintypes.HWND]
+    user32.DestroyWindow.restype = wintypes.BOOL
+    user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.ShowWindow.restype = wintypes.BOOL
+    user32.GetDC.argtypes = [wintypes.HWND]
+    user32.GetDC.restype = wintypes.HDC
+    user32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
+    user32.ReleaseDC.restype = ctypes.c_int
+    user32.UpdateLayeredWindow.argtypes = [
+        wintypes.HWND,
+        wintypes.HDC,
+        ctypes.POINTER(wintypes.POINT),
+        ctypes.POINTER(_SIZE),
+        wintypes.HDC,
+        ctypes.POINTER(wintypes.POINT),
+        wintypes.COLORREF,
+        ctypes.POINTER(_BLENDFUNCTION),
+        wintypes.DWORD,
+    ]
+    user32.UpdateLayeredWindow.restype = wintypes.BOOL
+    gdi32.CreateCompatibleDC.argtypes = [wintypes.HDC]
+    gdi32.CreateCompatibleDC.restype = wintypes.HDC
+    gdi32.DeleteDC.argtypes = [wintypes.HDC]
+    gdi32.DeleteDC.restype = wintypes.BOOL
+    gdi32.CreateDIBSection.argtypes = [
+        wintypes.HDC,
+        ctypes.POINTER(_BITMAPINFO),
+        wintypes.UINT,
+        ctypes.POINTER(ctypes.c_void_p),
+        wintypes.HANDLE,
+        wintypes.DWORD,
+    ]
+    gdi32.CreateDIBSection.restype = wintypes.HBITMAP
+    gdi32.SelectObject.argtypes = [wintypes.HDC, wintypes.HGDIOBJ]
+    gdi32.SelectObject.restype = wintypes.HGDIOBJ
+    gdi32.DeleteObject.argtypes = [wintypes.HGDIOBJ]
+    gdi32.DeleteObject.restype = wintypes.BOOL
+    _LAYERED_WIN32_APIS = (user32, gdi32)
+    return _LAYERED_WIN32_APIS
+
+
+def _caption_fonts():
+    for bold_name in ("segoeuib.ttf", "arialbd.ttf"):
+        try:
+            f_pri = ImageFont.truetype(bold_name, 14)
+            break
+        except OSError:
+            f_pri = None
+    for reg_name in ("segoeui.ttf", "arial.ttf"):
+        try:
+            f_sec = ImageFont.truetype(reg_name, 11)
+            break
+        except OSError:
+            f_sec = None
+    default_f = ImageFont.load_default()
+    return f_pri or default_f, f_sec or default_f
 
 
 def _apply_click_through_window(window: tk.Toplevel) -> None:
@@ -513,73 +635,62 @@ class WaterCursorOverlay:
 
 
 class GestureCaptionOverlay:
-    """Floating bottom-center on-screen caption showing live & picked gestures."""
+    """Native display-top bottom-center glass pill showing live & picked gestures."""
 
-    KEY = "#ff00fe"
-    WIDTH = 470
-    HEIGHT = 56
+    WIDTH = 492
+    HEIGHT = 60
 
     def __init__(self, parent) -> None:
         self.parent = parent
         self.visible = False
         self._last_render_key: tuple | None = None
         self._positioned_work_area: tuple[int, int, int, int] | None = None
+        self._geometry_str = f"{self.WIDTH}x{self.HEIGHT}+0+0"
+        self._last_primary = ""
+        self._last_secondary = ""
+        self._last_topmost_at = 0.0
+        self._flow_step = 0
+        self._native_hwnd: int = 0
+        self._window = None
+        self._canvas = None
 
-        self._window = tk.Toplevel(parent)
-        self._window.overrideredirect(True)
-        self._window.configure(bg=self.KEY)
-        self._window.attributes("-topmost", True)
-        try:
-            self._window.attributes("-transparentcolor", self.KEY)
-        except tk.TclError:
-            pass
+        if sys.platform == "win32":
+            try:
+                user32, _gdi32 = _layered_win32_apis()
+                ex_style = (
+                    0x00080000  # WS_EX_LAYERED
+                    | 0x00000020  # WS_EX_TRANSPARENT (click-through)
+                    | 0x00000008  # WS_EX_TOPMOST
+                    | 0x00000080  # WS_EX_TOOLWINDOW (no taskbar icon)
+                    | 0x08000000  # WS_EX_NOACTIVATE
+                )
+                hwnd = user32.CreateWindowExW(
+                    ex_style,
+                    "STATIC",
+                    "GestureFlowCaption",
+                    0x80000000,  # WS_POPUP (hidden until camera/AI starts)
+                    0,
+                    0,
+                    self.WIDTH,
+                    self.HEIGHT,
+                    None,  # Detached from Tk root minimize ownership
+                    None,
+                    None,
+                    None,
+                )
+                self._native_hwnd = int(hwnd or 0)
+            except Exception:
+                self._native_hwnd = 0
 
-        self._canvas = tk.Canvas(
-            self._window,
-            width=self.WIDTH,
-            height=self.HEIGHT,
-            bg=self.KEY,
-            borderwidth=0,
-            highlightthickness=0,
-        )
-        self._canvas.pack()
+        if not self._native_hwnd:
+            self._window = tk.Toplevel(parent)
+            self._window.overrideredirect(True)
+            self._window.configure(bg="#0b1628")
+            self._window.attributes("-topmost", True)
+            self._window.withdraw()
 
-        # Rounded frosted glass capsule background
-        w, h, r = self.WIDTH - 2, self.HEIGHT - 2, 18
-        pts = [
-            1 + r, 1, w - r, 1, w, 1, w, 1 + r,
-            w, h - r, w, h, w - r, h, 1 + r, h,
-            1, h, 1, h - r, 1, 1 + r, 1, 1,
-        ]
-        self._pill_bg = self._canvas.create_polygon(
-            pts,
-            smooth=True,
-            fill="#0b1628",
-            outline="#38bdf8",
-            width=2,
-        )
-        self._status_dot = self._canvas.create_oval(
-            18, 22, 28, 32, fill="#38bdf8", outline=""
-        )
-        self._primary_text = self._canvas.create_text(
-            self.WIDTH // 2 + 6,
-            21,
-            text="",
-            fill="#f1f5f9",
-            font=("Segoe UI", 10, "bold"),
-            anchor="center",
-        )
-        self._secondary_text = self._canvas.create_text(
-            self.WIDTH // 2 + 6,
-            40,
-            text="",
-            fill="#94a3b8",
-            font=("Segoe UI", 8),
-            anchor="center",
-        )
+        self._fonts = _caption_fonts()
         self._position_bottom_center()
-        self._window.withdraw()
-        _apply_click_through_window(self._window)
 
     def _work_area(self) -> tuple[int, int, int, int]:
         if sys.platform == "win32":
@@ -595,19 +706,138 @@ class GestureCaptionOverlay:
                     )
             except Exception:
                 pass
-        screen_w = max(800, int(self._window.winfo_screenwidth()))
-        screen_h = max(600, int(self._window.winfo_screenheight()))
+        screen_w = max(800, int(self.parent.winfo_screenwidth()))
+        screen_h = max(600, int(self.parent.winfo_screenheight()))
         return (0, 0, screen_w, max(120, screen_h - 48))
 
-    def _position_bottom_center(self) -> None:
+    def _position_bottom_center(self) -> tuple[int, int]:
         left, top, right, bottom = self._work_area()
-        area = (left, top, right, bottom)
-        if area == self._positioned_work_area:
-            return
-        self._positioned_work_area = area
         pos_x = left + max(8, (right - left - self.WIDTH) // 2)
-        pos_y = max(top + 8, bottom - self.HEIGHT - 14)
-        self._window.geometry(f"{self.WIDTH}x{self.HEIGHT}+{pos_x}+{pos_y}")
+        pos_y = max(top + 8, bottom - self.HEIGHT - 12)
+        self._geometry_str = f"{self.WIDTH}x{self.HEIGHT}+{pos_x}+{pos_y}"
+        if (left, top, right, bottom) != self._positioned_work_area:
+            self._positioned_work_area = (left, top, right, bottom)
+            if self._native_hwnd:
+                try:
+                    _, _, _, set_pos, _ = _overlay_win32_apis()
+                    set_pos(
+                        wintypes.HWND(self._native_hwnd),
+                        wintypes.HWND(-1),
+                        pos_x,
+                        pos_y,
+                        self.WIDTH,
+                        self.HEIGHT,
+                        0x0010 | 0x0001,  # SWP_NOACTIVATE | SWP_NOSIZE
+                    )
+                except Exception:
+                    pass
+            elif self._window is not None:
+                try:
+                    self._window.geometry(self._geometry_str)
+                except tk.TclError:
+                    pass
+        return pos_x, pos_y
+
+    def _render_capsule_rgba(
+        self,
+        primary: str,
+        secondary: str,
+        border_rgb: tuple[int, int, int],
+        dot_rgb: tuple[int, int, int],
+        picked_fresh: bool,
+        flow_phase: int,
+    ) -> Image.Image:
+        w, h = self.WIDTH, self.HEIGHT
+        img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(img)
+
+        # Soft outer drop shadow + frosted dark navy capsule
+        draw.rounded_rectangle((3, 5, w - 3, h - 1), radius=24, fill=(2, 8, 18, 125))
+        draw.rounded_rectangle(
+            (4, 2, w - 4, h - 5),
+            radius=23,
+            fill=(9, 20, 39, 232),
+            outline=(*border_rgb, 235),
+            width=2,
+        )
+        # Inner top glass highlight
+        draw.line((26, 4, w - 26, 4), fill=(195, 245, 255, 75), width=1)
+
+        # Flowing accent bar along lower rim so state transitions feel alive
+        track_x1, track_x2 = 34, w - 34
+        span = max(40, track_x2 - track_x1)
+        pulse_w = 56 if picked_fresh else 34
+        offset = (flow_phase * 9) % max(1, span - pulse_w)
+        draw.line((track_x1, h - 7, track_x2, h - 7), fill=(30, 58, 95, 110), width=2)
+        draw.line(
+            (track_x1 + offset, h - 7, track_x1 + offset + pulse_w, h - 7),
+            fill=(*dot_rgb, 235),
+            width=2,
+        )
+
+        # Luminous status orb
+        cx, cy = 26, h // 2 - 2
+        draw.ellipse((cx - 8, cy - 8, cx + 8, cy + 8), fill=(*dot_rgb, 60))
+        draw.ellipse((cx - 4, cy - 4, cx + 4, cy + 4), fill=(*dot_rgb, 255))
+
+        f_pri, f_sec = self._fonts
+        text_cx = w // 2 + 10
+        draw.text((text_cx, 18), primary[:56], font=f_pri, fill=(244, 248, 255, 255), anchor="mm")
+        sec_color = (209, 226, 246, 245) if picked_fresh else (148, 168, 194, 235)
+        draw.text((text_cx, 38), secondary[:66], font=f_sec, fill=sec_color, anchor="mm")
+        return img
+
+    def _blit_native(self, img: Image.Image, pos_x: int, pos_y: int) -> None:
+        if not self._native_hwnd:
+            return
+        try:
+            user32, gdi32 = _layered_win32_apis()
+            w, h = img.size
+            rgba = np.asarray(img, dtype=np.uint8).copy()
+            # Premultiply BGR channels by alpha for UpdateLayeredWindow (AC_SRC_ALPHA)
+            alpha = rgba[..., 3:4].astype(np.float32) / 255.0
+            bgra = np.empty((h, w, 4), dtype=np.uint8)
+            bgra[..., 0] = np.clip(rgba[..., 2] * alpha[..., 0], 0, 255).astype(np.uint8)
+            bgra[..., 1] = np.clip(rgba[..., 1] * alpha[..., 0], 0, 255).astype(np.uint8)
+            bgra[..., 2] = np.clip(rgba[..., 0] * alpha[..., 0], 0, 255).astype(np.uint8)
+            bgra[..., 3] = rgba[..., 3]
+
+            screen_dc = user32.GetDC(None)
+            mem_dc = gdi32.CreateCompatibleDC(screen_dc)
+            bmi = _BITMAPINFO()
+            bmi.bmiHeader.biSize = ctypes.sizeof(_BITMAPINFOHEADER)
+            bmi.bmiHeader.biWidth = w
+            bmi.bmiHeader.biHeight = -h  # Top-down DIB
+            bmi.bmiHeader.biPlanes = 1
+            bmi.bmiHeader.biBitCount = 32
+            bmi.bmiHeader.biCompression = 0  # BI_RGB
+
+            bits_ptr = ctypes.c_void_p()
+            h_bmp = gdi32.CreateDIBSection(mem_dc, ctypes.byref(bmi), 0, ctypes.byref(bits_ptr), None, 0)
+            old_bmp = gdi32.SelectObject(mem_dc, h_bmp)
+            ctypes.memmove(bits_ptr, bgra.ctypes.data, bgra.nbytes)
+
+            pt_dst = wintypes.POINT(pos_x, pos_y)
+            pt_src = wintypes.POINT(0, 0)
+            sz = _SIZE(w, h)
+            blend = _BLENDFUNCTION(0, 0, 255, 1)  # AC_SRC_OVER, AC_SRC_ALPHA
+            user32.UpdateLayeredWindow(
+                wintypes.HWND(self._native_hwnd),
+                screen_dc,
+                ctypes.byref(pt_dst),
+                ctypes.byref(sz),
+                mem_dc,
+                ctypes.byref(pt_src),
+                0,
+                ctypes.byref(blend),
+                0x00000002,  # ULW_ALPHA
+            )
+            gdi32.SelectObject(mem_dc, old_bmp)
+            gdi32.DeleteObject(h_bmp)
+            gdi32.DeleteDC(mem_dc)
+            user32.ReleaseDC(None, screen_dc)
+        except Exception:
+            pass
 
     def update_caption(
         self,
@@ -619,31 +849,36 @@ class GestureCaptionOverlay:
         picked_fresh: bool = False,
         visible: bool = True,
     ) -> None:
-        if sys.platform != "win32" and not visible:
-            return
         if not visible:
             if self.visible:
                 self.visible = False
                 self._last_render_key = None
-                try:
-                    self._window.withdraw()
-                except tk.TclError:
-                    pass
+                if self._native_hwnd:
+                    try:
+                        user32, _ = _layered_win32_apis()
+                        user32.ShowWindow(wintypes.HWND(self._native_hwnd), 0)  # SW_HIDE
+                    except Exception:
+                        pass
+                elif self._window is not None:
+                    try:
+                        self._window.withdraw()
+                    except tk.TclError:
+                        pass
             return
 
         if picked_fresh and picked_gesture:
-            dot_color = "#fbbf24" if picked_gesture == "PEACE" else "#34d399"
-            border_color = dot_color
+            dot_rgb = (251, 191, 36) if picked_gesture == "PEACE" else (52, 211, 153)
+            border_rgb = dot_rgb
             primary = f"PICKED: {picked_gesture}  ·  {picked_action}"
             if live_gesture and live_gesture not in ("UNKNOWN", picked_gesture):
-                secondary = f"Live now: {live_gesture}  ({live_action})"
+                secondary = f"Live now: {live_gesture} ({live_action})"
             else:
                 secondary = f"Active: {live_gesture}" if live_gesture and live_gesture != "UNKNOWN" else "Ready for next gesture"
         elif live_gesture and live_gesture != "UNKNOWN":
-            dot_color = "#22d3ee" if live_gesture == "APP SWITCH" else (
-                "#64748b" if live_gesture == "CLOSED FIST" else "#38bdf8"
+            dot_rgb = (34, 211, 238) if live_gesture == "APP SWITCH" else (
+                (100, 116, 139) if live_gesture == "CLOSED FIST" else (56, 189, 248)
             )
-            border_color = dot_color
+            border_rgb = dot_rgb
             primary = f"NOW: {live_gesture}  ·  {live_action}"
             secondary = (
                 f"Last picked: {picked_gesture} ({picked_action})"
@@ -651,44 +886,101 @@ class GestureCaptionOverlay:
                 else "Show one hand clearly"
             )
         else:
-            dot_color = "#64748b"
-            border_color = "#1e3a5f"
+            dot_rgb = (100, 116, 139)
+            border_rgb = (40, 82, 132)
             primary = "READY  ·  Show one hand cleanly"
             secondary = (
                 f"Last picked: {picked_gesture} ({picked_action})"
                 if picked_gesture
-                else "Gesture captions appear here live"
+                else "Bottom captions stay on top of all windows"
             )
 
-        render_key = (primary, secondary, dot_color, border_color)
-        if render_key != self._last_render_key:
-            self._last_render_key = render_key
-            try:
-                self._canvas.itemconfigure(self._pill_bg, outline=border_color)
-                self._canvas.itemconfigure(self._status_dot, fill=dot_color)
-                self._canvas.itemconfigure(self._primary_text, text=primary[:58])
-                self._canvas.itemconfigure(
-                    self._secondary_text,
-                    text=secondary[:66],
-                    fill="#cbd5e1" if picked_fresh else "#94a3b8",
-                )
-            except tk.TclError:
-                return
+        self._last_primary = primary
+        self._last_secondary = secondary
+        now = time.monotonic()
+        flow_bucket = int(now * 10) % 24
+        pos_x, pos_y = self._position_bottom_center()
+        render_key = (primary, secondary, dot_rgb, border_rgb, flow_bucket, pos_x, pos_y)
 
-        if not self.visible:
+        if render_key != self._last_render_key or not self.visible:
+            self._last_render_key = render_key
+            if self._native_hwnd:
+                img = self._render_capsule_rgba(
+                    primary, secondary, border_rgb, dot_rgb, picked_fresh, flow_bucket
+                )
+                self._blit_native(img, pos_x, pos_y)
+
+        if not self.visible or (now - self._last_topmost_at) >= 0.45:
+            was_visible = self.visible
             self.visible = True
-            try:
-                self._position_bottom_center()
-                _apply_click_through_window(self._window)
-                self._window.deiconify()
-                _apply_click_through_window(self._window)
-                self._window.lift()
-            except tk.TclError:
-                pass
+            self._last_topmost_at = now
+            if self._native_hwnd:
+                try:
+                    user32, _ = _layered_win32_apis()
+                    _, _, _, set_pos, _ = _overlay_win32_apis()
+                    if not was_visible:
+                        user32.ShowWindow(wintypes.HWND(self._native_hwnd), 8)  # SW_SHOWNA
+                    set_pos(
+                        wintypes.HWND(self._native_hwnd),
+                        wintypes.HWND(-1),
+                        pos_x,
+                        pos_y,
+                        self.WIDTH,
+                        self.HEIGHT,
+                        0x0010 | 0x0040,  # SWP_NOACTIVATE | SWP_SHOWWINDOW
+                    )
+                except Exception:
+                    pass
+            elif self._window is not None and not was_visible:
+                try:
+                    self._window.deiconify()
+                    self._window.lift()
+                except tk.TclError:
+                    pass
 
     def destroy(self) -> None:
-        try:
-            self.visible = False
-            self._window.destroy()
-        except tk.TclError:
-            pass
+        self.visible = False
+        if self._native_hwnd:
+            try:
+                user32, _ = _layered_win32_apis()
+                user32.DestroyWindow(wintypes.HWND(self._native_hwnd))
+            except Exception:
+                pass
+            self._native_hwnd = 0
+        if self._window is not None:
+            try:
+                self._window.destroy()
+            except tk.TclError:
+                pass
+            self._window = None
+
+
+def apply_window_clear_glass(window: tk.Misc, *, alpha: float = 0.94) -> None:
+    """Apply smooth translucent glass opacity and Windows 11 DWM rounded crystal rim."""
+    try:
+        clamped = max(0.75, min(1.0, float(alpha)))
+        window.attributes("-alpha", clamped)
+    except tk.TclError:
+        pass
+    if sys.platform != "win32":
+        return
+    try:
+        window.update_idletasks()
+        hwnd = int(ctypes.windll.user32.GetParent(window.winfo_id()) or window.winfo_id())
+        if not hwnd:
+            return
+        dwm = ctypes.windll.dwmapi
+        corner_round = ctypes.c_int(2)  # DWMWCP_ROUND
+        dwm.DwmSetWindowAttribute(
+            wintypes.HWND(hwnd), 33, ctypes.byref(corner_round), ctypes.sizeof(corner_round)
+        )
+        border_bgr = ctypes.c_uint32(0x00F6DC6B)  # Luminous icy cyan crystal rim
+        dwm.DwmSetWindowAttribute(
+            wintypes.HWND(hwnd), 34, ctypes.byref(border_bgr), ctypes.sizeof(border_bgr)
+        )
+        caption_bgr = ctypes.c_uint32(0x0024140A)  # Deep sapphire glass title bar
+        dwm.DwmSetWindowAttribute(
+            wintypes.HWND(hwnd), 35, ctypes.byref(caption_bgr), ctypes.sizeof(caption_bgr)
+        )
+    except Exception:
+        pass

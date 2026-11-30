@@ -10,7 +10,7 @@ GestureFlow AI runs **100% client-side in your browser** on **Windows, macOS, iP
 
 ### 1. Native In-Browser MediaPipe Tracking ([`js/hand-tracker.js`](js/hand-tracker.js))
 - Powered by **Google MediaPipe Hands** tracking up to **2 hands** with **21 3D landmarks** per hand and cyan optical fingertip reticles.
-- Automatic `loadedmetadata` resolution sync, camera mirror toggle (`🔄`), minimize/draggable webcam window, and multi-camera dropdown switcher when multiple cameras are available.
+- Automatic `loadedmetadata` resolution sync, camera mirror toggle (`🔄`), minimize/draggable webcam window, and an always-visible header **External / Integrated Camera Switcher (`📷 Camera ▾`)** with live USB plug-and-play detection + device label unlock (`Scan`).
 
 ### 2. Stabilized Palm-Anchored Pointer & Unified Interactions ([`js/virtual-cursor.js`](js/virtual-cursor.js), [`js/gesture-engine.js`](js/gesture-engine.js))
 - Anchors aiming on the **middle point of the palm** (`0, 5, 9, 13, 17`), locks cursor during non-pointing/transition frames, enforces anti-overlap neutral/cooldown gating (`280 ms`), and shows centered **bottom-of-screen `PICKED` / `NOW` live captions**:
@@ -63,5 +63,5 @@ python -m http.server 8000
 
 ## 📱 Mobile, Tablet & Full Desktop Bridge
 - Responsive phone & tablet layout with GPU-deformed bell/plankton shaders, fast `modelComplexity: 0` WASM tracking, `touch-action: none` 360° swipe canvas, and a compact **`28×28px` touch & hand pointer**.
-- Use the camera dropdown selector inside the tracker header when switching front/rear lenses.
-- **Full Windows Desktop Access:** Click **🖥️ Desktop** in the header and connect to the authenticated localhost bridge (`Run_Desktop_Bridge.bat` / `python -m gestureflow_ai --bridge`) using its Session Token, or run `Run_GestureFlow_AI.bat` directly.
+- Use the header **`📷 Default Camera ▾`** switcher pill (or the dropdown inside the tracker card) to switch integrated, external USB, or phone front/rear lenses anytime.
+- **Full Windows Desktop Access (100% Offline):** Click **🖥️ Desktop** in the header and connect to the authenticated localhost bridge (`Run_Desktop_Bridge.bat` / `python -m gestureflow_ai --bridge`) using its Session Token, or run `Run_GestureFlow_AI.bat` directly for zero-internet CPU hand gestures + offline voice wake (`"GestureFlow arise"` / `"GestureFlow close"`) + System Tray mode.

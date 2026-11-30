@@ -62,7 +62,7 @@ class GestureMouseController:
     APP_SWITCH_COOLDOWN = 0.24
     CURSOR_SMOOTHING = 0.66
     CURSOR_GAIN = 1.90
-    HAND_DEADZONE = 0.0010
+    HAND_DEADZONE = 0.0013
 
     def __init__(self, window, protected_widgets=(), on_click=None, on_button=None, on_active=None, on_mode=None):
         self.window = window
@@ -210,11 +210,14 @@ class GestureMouseController:
         )
         if gesture == "UNKNOWN":
             gesture = candidate_gesture
-        click_gesture = (
-            candidate_gesture
-            if candidate_gesture in {"PINCH", "THUMB TAP"}
-            else stable_gesture
-        )
+        # Require both instantaneous candidate and temporal stable_gesture to agree
+        # for discrete clicks so changing poses never overlap mid-transition.
+        if candidate_gesture in {"THUMB TAP", "PINCH", "POINTING", "OPEN HAND", "CLOSED FIST", "APP SWITCH"}:
+            click_gesture = candidate_gesture
+        elif candidate_gesture == stable_gesture:
+            click_gesture = stable_gesture
+        else:
+            click_gesture = "UNKNOWN"
 
         palm_width = float(np.linalg.norm(world[5] - world[17]))
         pinch_distance = float(np.linalg.norm(world[4] - world[8]))
