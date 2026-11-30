@@ -54,11 +54,12 @@ CORAL = "#fb7185"
 VIDEO_BG = "#081220"
 
 GESTURE_ACTIONS = {
-    "POINTING": ("Aim cursor", SKY),
-    "PINCH": ("Grab & drag", MINT),
+    "POINTING": ("Aim (palm anchor)", SKY),
+    "THUMB TAP": ("Left click", MINT),
+    "PINCH": ("Drag / Tip tap", MINT),
+    "PEACE": ("Right click (V)", AMBER),
     "OPEN HAND": ("1-Slide / Scroll", VIOLET),
-    "THUMBS UP": ("Left click", MINT),
-    "PEACE": ("Right click", AMBER),
+    "THUMBS UP": ("Left click (alt)", MINT),
     "THREE FINGERS": ("Middle click", VIOLET),
     "ROCK ON": ("Double click", SKY),
     "SHAKA": ("Play / pause", CYAN),
@@ -898,20 +899,21 @@ class LiquidGlassWindow(DetectionWindow):
         gestures_tab = ttk.Frame(info_panel, style="GlassInner.TFrame")
         gestures_tab.columnconfigure((0, 1), weight=1)
         gesture_rows = (
-            ("POINTING", "Aim cursor"),
-            ("PINCH", "Grab & drag"),
+            ("POINTING", "Aim (palm anchor)"),
+            ("THUMB TAP", "Left click (tap 1st)"),
+            ("PINCH", "Drag / Tip click"),
+            ("PEACE", "Right click (V)"),
             ("OPEN HAND", "1-Slide / Scroll"),
-            ("THUMBS UP", "Left click"),
-            ("PEACE", "Right click (2 fingers)"),
+            ("CLOSED FIST", "Lock cursor"),
             ("THREE FINGERS", "Middle click"),
             ("ROCK ON", "Double click"),
             ("SHAKA", "Play / pause"),
             ("OK SIGN", "Mute audio"),
-            ("CLOSED FIST", "Lock cursor"),
+            ("THUMBS UP", "Left click (alt)"),
         )
         for row_idx, (pose, action) in enumerate(gesture_rows):
-            col_group = 0 if row_idx < 5 else 1
-            r = row_idx if row_idx < 5 else row_idx - 5
+            col_group = 0 if row_idx < 6 else 1
+            r = row_idx if row_idx < 6 else row_idx - 6
             lbl = ttk.Label(
                 gestures_tab,
                 text=f"●  {pose.title()}\n    {action}",
@@ -923,7 +925,7 @@ class LiquidGlassWindow(DetectionWindow):
                 column=col_group,
                 sticky="nw",
                 padx=(0, 10 if col_group == 0 else 0),
-                pady=6,
+                pady=4,
             )
             self._gesture_row_labels[pose] = lbl
         self._tab_frames["gestures"] = gestures_tab
@@ -1181,17 +1183,16 @@ class LiquidGlassWindow(DetectionWindow):
 
         sections = (
             (
-                "What It Has",
+                "Project Evolution (HomeGuardAI -> GestureFlow AI)",
+                "• Evolved from our multi-phase HomeGuardAI architecture (async camera capture, FrameCoordinator, human-body association, persistent hand Track IDs, and volatile memory security principles) into GestureFlow AI.\n"
                 "• Hybrid 3D Vision Engine: MediaPipe FP16 landmarks + a calibrated 26-feature 3D pose model running 100% offline on CPU.\n"
-                "• 10 Distinct Hand Controls: Every sign has its own dedicated action—zero overlapping triggers.\n"
-                "• Dual Scroll Modes: Switch between 1-Slide / Page step and damped Smooth Scroll.\n"
-                "• Mini Floating Preview & Wi-Fi Air-Grab: Keep video visible when minimized and share files across Wi-Fi laptops.",
+                "• Palm-Anchored Pointer: Cursor aiming anchors at the middle of your palm with a fixed endpoint mark, so opening/tapping fingers never pulls the cursor away.",
             ),
             (
                 "What It Can Do",
-                "• Desktop Mouse: Pointing (aim), Pinch (drag), Thumbs Up (left click), Peace / 2 fingers open (right click), Three Fingers (middle click), Rock On (double click), Closed Fist (lock cursor).\n"
+                "• Desktop Mouse: Pointing (palm-anchored aim), Thumb Tap on 1st finger (left click), Pinch (drag or tip-tap click), Victory V / Peace (right click), Three Fingers (middle click), Rock On (double click), Closed Fist (lock cursor).\n"
                 "• Slides & Media: Open Hand palm up/down moves 1 slide or page cleanly; Shaka toggles Play/Pause; OK Sign mutes audio.\n"
-                "• Cross-Laptop Air-Grab: Grab an open file or webpage with a fist on Laptop A, then open your fist on Laptop B to paste & open it.",
+                "• Cross-Laptop Air-Grab & Web 3D Companion: Grab an open file or webpage with a fist on Laptop A and open your fist on Laptop B to paste & open, or drive the interactive 3D Jellyfish canvas.",
             ),
         )
         for idx, (title, copy) in enumerate(sections):
@@ -1670,7 +1671,7 @@ class LiquidGlassWindow(DetectionWindow):
             prev_entry = self._smoothed_landmarks.get(track_key)
             if prev_entry is not None and (now - prev_entry[1]) <= 0.35:
                 delta = float(np.mean(np.linalg.norm(pts_arr - prev_entry[0], axis=1)))
-                alpha = float(np.clip(0.62 + delta * 14.0, 0.62, 0.96))
+                alpha = float(np.clip(0.50 + delta * 14.0, 0.50, 0.96))
                 pts_arr = alpha * pts_arr + (1.0 - alpha) * prev_entry[0]
             self._smoothed_landmarks[track_key] = (pts_arr, now)
 
@@ -1682,6 +1683,13 @@ class LiquidGlassWindow(DetectionWindow):
                 y = max(0, min(height - 1, int(round(float(py) * (height - 1)))))
                 xy.append((x, y))
                 visible.append(in_frame)
+
+            palm_norm = np.mean(pts_arr[[0, 5, 9, 13, 17]], axis=0)
+            palm_in_frame = 0.0 <= float(palm_norm[0]) <= 1.0 and 0.0 <= float(palm_norm[1]) <= 1.0
+            palm_xy = (
+                max(0, min(width - 1, int(round(float(palm_norm[0]) * (width - 1))))),
+                max(0, min(height - 1, int(round(float(palm_norm[1]) * (height - 1))))),
+            )
 
             color = palette[index % len(palette)]
             for first, second in HAND_CONNECTIONS:
@@ -1706,16 +1714,45 @@ class LiquidGlassWindow(DetectionWindow):
                 )
                 hud_summary = f"{gesture}  ·  {action}" if gesture != "UNKNOWN" else "Hand detected"
                 hud_color = (153, 211, 52) if gesture != "UNKNOWN" else palette[0]
+
+            # Middle-of-palm pointer anchor mark + endpoint link (remains steady as fingers extend).
+            if palm_in_frame:
+                anchor_color = (
+                    (56, 189, 248)
+                    if gesture == "PEACE"
+                    else (153, 211, 52)
+                    if gesture in ("THUMB TAP", "PINCH", "POINTING")
+                    else color
+                )
+                px_c, py_c = palm_xy
+                if visible[8]:
+                    cv2.line(annotated, palm_xy, xy[8], (120, 190, 225), 1, cv2.LINE_AA)
+                cv2.circle(annotated, palm_xy, 12, anchor_color, 2, cv2.LINE_AA)
+                cv2.circle(annotated, palm_xy, 6, (10, 20, 36), -1, cv2.LINE_AA)
+                cv2.circle(annotated, palm_xy, 4, (255, 255, 255), -1, cv2.LINE_AA)
+                for dx, dy in ((-15, -10), (10, 15)):
+                    cv2.line(annotated, (px_c + dx, py_c), (px_c + dy, py_c), anchor_color, 1, cv2.LINE_AA)
+                    cv2.line(annotated, (px_c, py_c + dx), (px_c, py_c + dy), anchor_color, 1, cv2.LINE_AA)
+
+            # Endpoint mark at last fingertip + active click feedback rings.
+            if visible[8]:
+                ex, ey = xy[8]
+                cv2.circle(annotated, (ex, ey), 11, (248, 189, 56), 1, cv2.LINE_AA)
+                for dx, dy in ((-14, -8), (8, 14)):
+                    cv2.line(annotated, (ex + dx, ey), (ex + dy, ey), (255, 248, 240), 1, cv2.LINE_AA)
+                    cv2.line(annotated, (ex, ey + dx), (ex, ey + dy), (255, 248, 240), 1, cv2.LINE_AA)
+
             if gesture in ("PINCH", "OK SIGN") and visible[4] and visible[8]:
                 cv2.line(annotated, xy[4], xy[8], (153, 211, 52), 2, cv2.LINE_AA)
                 mid = ((xy[4][0] + xy[8][0]) // 2, (xy[4][1] + xy[8][1]) // 2)
                 cv2.circle(annotated, mid, 9, (153, 211, 52), 2, cv2.LINE_AA)
-            elif gesture == "POINTING" and visible[8]:
-                px, py = xy[8]
-                cv2.circle(annotated, (px, py), 13, (248, 189, 56), 1, cv2.LINE_AA)
-                for dx, dy in ((-16, -9), (9, 16)):
-                    cv2.line(annotated, (px + dx, py), (px + dy, py), (255, 248, 240), 1, cv2.LINE_AA)
-                    cv2.line(annotated, (px, py + dx), (px, py + dy), (255, 248, 240), 1, cv2.LINE_AA)
+            elif gesture == "THUMB TAP" and visible[4] and visible[7]:
+                cv2.line(annotated, xy[4], xy[7], (153, 211, 52), 2, cv2.LINE_AA)
+                mid = ((xy[4][0] + xy[7][0]) // 2, (xy[4][1] + xy[7][1]) // 2)
+                cv2.circle(annotated, mid, 9, (153, 211, 52), 2, cv2.LINE_AA)
+            elif gesture == "PEACE" and visible[8] and visible[12]:
+                cv2.line(annotated, xy[6], xy[12], (56, 189, 248), 1, cv2.LINE_AA)
+                cv2.circle(annotated, xy[12], 10, (56, 189, 248), 2, cv2.LINE_AA)
 
         if hud_summary and width >= 300:
             self._draw_hud_pill(annotated, hud_summary, hud_color)

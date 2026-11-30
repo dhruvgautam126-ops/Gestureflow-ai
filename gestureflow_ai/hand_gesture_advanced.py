@@ -618,18 +618,33 @@ def _index_thumb_gesture(
     return _classify_3d_hand_pose(image_points, world_points)
 
 
+def _point_segment_distance_and_t(
+    point: np.ndarray,
+    start: np.ndarray,
+    end: np.ndarray,
+) -> tuple[float, float]:
+    """Return shortest distance from point to segment [start, end] and clamp t in [0, 1]."""
+    seg = end - start
+    seg_len_sq = float(np.dot(seg, seg))
+    if seg_len_sq < 1e-9:
+        return float(np.linalg.norm(point - start)), 0.0
+    t = max(0.0, min(1.0, float(np.dot(point - start, seg)) / seg_len_sq))
+    closest = start + t * seg
+    return float(np.linalg.norm(point - closest)), t
+
+
 def _classify_3d_hand_pose(
     image_points: np.ndarray,
     world_points: np.ndarray,
     *,
     neural_label: str = UNKNOWN,
 ) -> str | None:
-    """Classify 10 orthogonal hand gestures using 3D joint geometry + MLP/model hint.
+    """Classify orthogonal hand gestures using 3D joint geometry + MLP/model hint.
 
     Using metric 3D landmarks makes recognition angle-tolerant compared to
     image-plane heuristics alone and supports our full desktop + slide sign set:
-    OK SIGN, PINCH, POINTING, PEACE, THREE FINGERS, OPEN HAND, ROCK ON, SHAKA,
-    THUMBS UP, and CLOSED FIST.
+    OK SIGN, PINCH, THUMB TAP, POINTING, PEACE (V), THREE FINGERS, OPEN HAND,
+    ROCK ON, SHAKA, THUMBS UP, and CLOSED FIST.
     """
     image = np.asarray(image_points, dtype=np.float64)
     world = np.asarray(world_points, dtype=np.float64)
@@ -662,11 +677,14 @@ def _classify_3d_hand_pose(
     )
     extended = []
     curled = []
+    index_metrics: tuple[float, float, float, float] | None = None
     for mcp, pip, dip, tip in finger_chains:
         pip_ang = _joint_angle(world[mcp], world[pip], world[dip])
         dip_ang = _joint_angle(world[pip], world[dip], world[tip])
         tip_palm = float(np.linalg.norm(world[tip] - palm_center) / palm_width)
         pip_palm = float(np.linalg.norm(world[pip] - palm_center) / palm_width)
+        if mcp == 5:
+            index_metrics = (pip_ang, dip_ang, tip_palm, pip_palm)
         is_ext = (
             np.isfinite(pip_ang)
             and np.isfinite(dip_ang)
@@ -699,7 +717,7 @@ def _classify_3d_hand_pose(
     if tip_gap_ratio <= 0.42 and mid_ext and ring_ext and pinky_ext:
         return "OK SIGN"
 
-    if tip_gap_ratio <= 0.40 and mid_curl and ring_curl and pinky_curl:
+    if tip_gap_ratio <= 0.39 and mid_curl and ring_curl and pinky_curl:
         return "PINCH"
 
     if idx_ext and mid_ext and ring_ext and pinky_ext:
@@ -716,6 +734,52 @@ def _classify_3d_hand_pose(
 
     if idx_curl and mid_curl and ring_curl and pinky_ext and thumb_out:
         return "SHAKA"
+
+    # Thumb tapping on the side/shaft of the first (index) finger -> Left click.
+    if (
+        index_metrics is not None
+        and not idx_curl
+        and mid_curl
+        and ring_curl
+        and pinky_curl
+    ):
+        idx_pip_ang, idx_dip_ang, idx_tip_palm, idx_pip_palm = index_metrics
+        idx_ready = idx_ext or (
+            np.isfinite(idx_pip_ang)
+            and np.isfinite(idx_dip_ang)
+            and idx_pip_ang >= 120.0
+            and idx_dip_ang >= 110.0
+            and idx_tip_palm >= 0.78
+            and idx_tip_palm > idx_pip_palm + 0.04
+        )
+        if idx_ready:
+            seg_3d, t_3d = _point_segment_distance_and_t(
+                world[4], world[6], world[8]
+            )
+            ratio_3d = seg_3d / palm_width
+            closer_idx_3d = (
+                float(np.linalg.norm(world[4] - world[7]))
+                <= float(np.linalg.norm(world[4] - world[9])) * 1.10
+            )
+            thumb_tap_3d = ratio_3d <= 0.38 and t_3d >= 0.12 and closer_idx_3d
+
+            palm_2d = float(np.linalg.norm(image[5, :2] - image[17, :2]))
+            thumb_tap_2d = False
+            if palm_2d >= 0.04 and ratio_3d <= 0.52:
+                seg_2d, t_2d = _point_segment_distance_and_t(
+                    image[4, :2], image[6, :2], image[8, :2]
+                )
+                ratio_2d = seg_2d / palm_2d
+                closer_idx_2d = (
+                    float(np.linalg.norm(image[4, :2] - image[7, :2]))
+                    <= float(np.linalg.norm(image[4, :2] - image[9, :2])) * 1.15
+                )
+                thumb_tap_2d = (
+                    ratio_2d <= 0.30 and t_2d >= 0.12 and closer_idx_2d
+                )
+
+            if thumb_tap_3d or thumb_tap_2d:
+                return "THUMB TAP"
 
     if idx_ext and mid_curl and ring_curl and pinky_curl:
         return "POINTING"

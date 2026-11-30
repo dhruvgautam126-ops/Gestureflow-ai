@@ -274,7 +274,7 @@ class MainWindow(ttk.Frame):
         self.gesture_control_button.grid(row=2, column=0, sticky="ew", pady=(6, 0))
         self.gesture_guide = ttk.Label(
             hand_frame,
-            text="POINTING: index + thumb open; aim with index tip\nPINCH: hold/drag  ·  OPEN HAND: release + move palm up/down scroll\nTHUMBS UP: left-click  ·  PEACE (2 fingers open): right-click",
+            text="POINTING: aim from palm center\nTHUMB TAP / PINCH: left-click & drag  ·  PEACE (V): right-click\nOPEN HAND: release + move palm up/down scroll",
             font=("Segoe UI", 8),
             foreground=MUTED,
             anchor="center",
@@ -767,20 +767,32 @@ class MainWindow(ttk.Frame):
         x0 = max(0, (width - display_width) // 2)
         y0 = max(0, (height - display_height) // 2)
         self._rgb_canvas[y0:y0 + display_height, x0:x0 + display_width] = rgb
-        if self._frame_corner_radius > 0:
-            mask_key = (display_width, display_height, self._frame_corner_radius)
+        r = min(self._frame_corner_radius, display_width // 2, display_height // 2)
+        if r > 0:
+            mask_key = (r,)
             if self._corner_mask_key != mask_key:
-                mask_img = Image.new("L", (display_width, display_height), 0)
+                box = 2 * r
+                mask_img = Image.new("L", (box, box), 0)
                 ImageDraw.Draw(mask_img).rounded_rectangle(
-                    (0, 0, max(1, display_width - 1), max(1, display_height - 1)),
-                    radius=self._frame_corner_radius,
+                    (0, 0, box - 1, box - 1),
+                    radius=r,
                     fill=255,
                 )
-                self._corner_mask = np.asarray(mask_img, dtype=np.uint8) == 0
+                zero = np.asarray(mask_img, dtype=np.uint8) == 0
+                self._corner_mask = (
+                    zero[:r, :r],
+                    zero[:r, r:],
+                    zero[r:, :r],
+                    zero[r:, r:],
+                )
                 self._corner_mask_key = mask_key
             if self._corner_mask is not None:
+                tl, tr, bl, br = self._corner_mask
                 region = self._rgb_canvas[y0:y0 + display_height, x0:x0 + display_width]
-                region[self._corner_mask] = self._video_bg_rgb
+                region[:r, :r][tl] = self._video_bg_rgb
+                region[:r, -r:][tr] = self._video_bg_rgb
+                region[-r:, :r][bl] = self._video_bg_rgb
+                region[-r:, -r:][br] = self._video_bg_rgb
         fitted = Image.fromarray(self._rgb_canvas)
         if (
             self._photo is None

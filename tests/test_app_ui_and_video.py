@@ -159,6 +159,10 @@ class TestPathsAndPipeline(unittest.TestCase):
         self.assertEqual(_index_thumb_gesture(image, _rig({0, 1, 2})), "THREE FINGERS")
         self.assertEqual(_index_thumb_gesture(image, _rig({0, 3})), "ROCK ON")
         self.assertEqual(_index_thumb_gesture(image, _rig({3}, thumb_out=True)), "SHAKA")
+        tap_rig = _rig({0})
+        tap_rig[4] = [-0.042, 0.178, 0.005]
+        self.assertEqual(_index_thumb_gesture(image, tap_rig), "THUMB TAP")
+        self.assertEqual(_index_thumb_gesture(image, _rig({0})), "POINTING")
 
         # Verify trained 3D MLP pose classifier loads and recognizes distinct classes.
         from gestureflow_ai.pose_classifier import predict_trained_pose
@@ -286,6 +290,29 @@ class TestVerticalPalmScrollAndNewActions(unittest.TestCase):
             self.assertEqual([f for f, _ in dummy.events], [0x0008, 0x0010])
             self.assertIn("right click", msg_right.lower())
 
+            # THUMB TAP (2 frames) -> left click (0x0002, 0x0004) without moving cursor
+            dummy.events.clear()
+            ctrl.update(*self._hand("POINTING"), source_seq=30)
+            msg_left = ctrl.update(*self._hand("THUMB TAP"), source_seq=31)
+            self.assertEqual(dummy.events, [])
+            msg_left = ctrl.update(*self._hand("THUMB TAP"), source_seq=32)
+            self.assertEqual([f for f, _ in dummy.events], [0x0002, 0x0004])
+            self.assertIn("left click", msg_left.lower())
+            # Holding THUMB TAP or sliding without opening finger must NOT double-click.
+            dummy.events.clear()
+            ctrl.update(*self._hand("THUMB TAP"), source_seq=33)
+            self.assertEqual(dummy.events, [])
+
+            # Hybrid fast tap: 1 frame THUMB TAP -> 1 frame PINCH -> OPEN HAND release = 1 Left Click.
+            ctrl.update(*self._hand("POINTING"), source_seq=34)
+            dummy.events.clear()
+            ctrl.update(*self._hand("THUMB TAP"), source_seq=35)
+            cand_pinch, trk_pinch = self._hand("PINCH")
+            cand_pinch[0].world_points[8] = [0.02, 0.0, 0.0]
+            ctrl.update(cand_pinch, trk_pinch, source_seq=36)
+            ctrl.update(*self._hand("OPEN HAND"), source_seq=37)
+            self.assertEqual([f for f, _ in dummy.events], [0x0002, 0x0004])
+
             # THREE FINGERS (2 frames) -> middle click (0x0020 down, 0x0040 up)
             dummy.events.clear()
             ctrl.update(*self._hand("THREE FINGERS"), source_seq=4)
@@ -403,10 +430,22 @@ class TestVerticalPalmScrollAndNewActions(unittest.TestCase):
             ctrl._cursor = (500.0, 400.0)
             ctrl._target_cursor = (500.0, 400.0)
 
-            def _pointing_hand(x: float, y: float, gap: float = 0.09, gesture: str = "POINTING"):
+            def _pointing_hand(
+                palm_x: float,
+                palm_y: float,
+                *,
+                tip_x: float | None = None,
+                tip_y: float | None = None,
+                gap: float = 0.09,
+                gesture: str = "POINTING",
+            ):
                 pts = np.full((21, 3), 0.5, dtype=np.float32)
-                pts[6, :2] = [x, y]
-                pts[8, :2] = [x, y]
+                pts[[0, 5, 9, 13, 17], 0] = palm_x
+                pts[[0, 5, 9, 13, 17], 1] = palm_y
+                tx = palm_x if tip_x is None else tip_x
+                ty = palm_y if tip_y is None else tip_y
+                pts[6, :2] = [tx, ty]
+                pts[8, :2] = [tx, ty]
                 world = np.zeros((21, 3), dtype=np.float32)
                 world[5] = [0.0, 0.0, 0.0]
                 world[17] = [0.1, 0.0, 0.0]
@@ -428,24 +467,44 @@ class TestVerticalPalmScrollAndNewActions(unittest.TestCase):
 
             ctrl.update(*_pointing_hand(0.50, 0.50), source_seq=1)
             ctrl._pointer_anchor_ts = ctrl._last_hand_seen - 0.033
-            # Tiny precision movement yields gentle sub-linear delta & emits "pointing" mode.
+            # Tiny palm movement yields gentle sub-linear delta & emits "pointing" mode.
             ctrl.update(*_pointing_hand(0.503, 0.50), source_seq=2)
             small_shift = ctrl._target_cursor[0] - 500.0
             self.assertGreater(small_shift, 0.0)
             self.assertLess(small_shift, 5.0)
             self.assertEqual(modes[-1], "pointing")
+            self.assertEqual(ctrl._pointer_mode, "palm")
 
-            # Fast sweep through a 1-frame UNKNOWN motion-blur stays in index mode cleanly.
+            # Fast palm sweep while POINTING covers broad distance cleanly.
             ctrl._pointer_anchor_ts = ctrl._last_hand_seen - 0.033
             prev_x = ctrl._target_cursor[0]
-            ctrl.update(*_pointing_hand(0.535, 0.50, gesture="UNKNOWN"), source_seq=3)
+            ctrl.update(*_pointing_hand(0.535, 0.50), source_seq=3)
             self.assertGreater(ctrl._target_cursor[0] - prev_x, 40.0)
-            self.assertEqual(ctrl._pointer_mode, "index")
+            self.assertEqual(ctrl._pointer_mode, "palm")
 
-            # Pre-pinch finger curl (gap shrinking inside 0.56) cushions vertical dive.
+            # Extending/moving fingers at a stationary palm (even with UNKNOWN transition)
+            # keeps cursor glued to its last resting spot without drifting!
+            resting = tuple(ctrl._target_cursor)
+            resting_cursor = tuple(dummy.cursor)
+            ctrl._pointer_anchor_ts = ctrl._last_hand_seen - 0.033
+            ctrl.update(
+                *_pointing_hand(0.535, 0.50, tip_x=0.62, tip_y=0.35),
+                source_seq=4,
+            )
+            self.assertEqual(tuple(ctrl._target_cursor), resting)
+            self.assertEqual(tuple(dummy.cursor), resting_cursor)
+            ctrl._pointer_anchor_ts = ctrl._last_hand_seen - 0.033
+            ctrl.update(
+                *_pointing_hand(0.535, 0.50, tip_x=0.64, tip_y=0.30, gesture="UNKNOWN"),
+                source_seq=5,
+            )
+            self.assertEqual(tuple(ctrl._target_cursor), resting)
+            self.assertEqual(tuple(dummy.cursor), resting_cursor)
+
+            # Pre-pinch thumb approach while moving palm gently cushions vertical dive.
             start_y = ctrl._target_cursor[1]
             ctrl._pointer_anchor_ts = ctrl._last_hand_seen - 0.033
-            ctrl.update(*_pointing_hand(0.535, 0.520, gap=0.048), source_seq=4)
+            ctrl.update(*_pointing_hand(0.535, 0.520, gap=0.048), source_seq=6)
             cushioned_dy = ctrl._target_cursor[1] - start_y
             self.assertLess(cushioned_dy, 12.0)
 
@@ -514,23 +573,24 @@ class TestLiquidGlassAndShareUI(unittest.TestCase):
         self.assertEqual(win.gesture_mouse.middle_click_gesture, "THREE FINGERS")
 
         pts = np.full((21, 3), 0.5, dtype=np.float32)
-        candidate = SimpleNamespace(
-            image_points=pts,
-            bbox=(100, 100, 220, 220),
-            gesture="PEACE",
-        )
-        track = SimpleNamespace(
-            track_id=1,
-            stable_gesture="PEACE",
-            person_id=None,
-            associated_side="RIGHT",
-        )
         frame = np.zeros((240, 320, 3), dtype=np.uint8)
-        for mirror in (True, False):
-            win.mirror_preview = mirror
-            out = win._draw_hand_overlays(frame, (candidate,), (track,), copy_frame=True)
-            self.assertEqual(out.shape, frame.shape)
-            self.assertGreater(int(out.sum()), 0)
+        for gesture_name in ("PEACE", "THUMB TAP"):
+            candidate = SimpleNamespace(
+                image_points=pts,
+                bbox=(100, 100, 220, 220),
+                gesture=gesture_name,
+            )
+            track = SimpleNamespace(
+                track_id=1,
+                stable_gesture=gesture_name,
+                person_id=None,
+                associated_side="RIGHT",
+            )
+            for mirror in (True, False):
+                win.mirror_preview = mirror
+                out = win._draw_hand_overlays(frame, (candidate,), (track,), copy_frame=True)
+                self.assertEqual(out.shape, frame.shape)
+                self.assertGreater(int(out.sum()), 0)
 
         # Verify rounded-corner _show_frame works cleanly.
         win._show_frame(np.full((240, 320, 3), 180, dtype=np.uint8))

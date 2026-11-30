@@ -29,7 +29,7 @@ Install Python runtime dependencies from [`requirements.txt`](requirements.txt) 
 pip install -r requirements.txt
 ```
 
-See also [`GUIDE.md`](GUIDE.md) for a quick feature & gesture walkthrough.
+See also [`EXHIBITION_PROJECT.md`](EXHIBITION_PROJECT.md) (complete HomeGuardAI → GestureFlow AI exhibition showcase & live demo script) and [`GUIDE.md`](GUIDE.md) for a quick feature & gesture walkthrough.
 
 ### 2. In-Browser Web App (`web/`)
 
@@ -43,19 +43,20 @@ See also [`GUIDE.md`](GUIDE.md) for a quick feature & gesture walkthrough.
 
 ---
 
-## 🖐️ Desktop Hand Controls (10 Signs)
+## 🖐️ Desktop Hand Controls (Palm-Anchored Precision)
 
-Powered by Google MediaPipe Gesture Recognizer ([`gesture_recognizer.task`](models/gesture/gesture_recognizer.task)) + calibrated 3D pose MLP ([`pose_classifier.npz`](models/gesture/pose_classifier.npz)):
+Powered by Google MediaPipe Gesture Recognizer ([`gesture_recognizer.task`](models/gesture/gesture_recognizer.task)), calibrated 3D pose MLP ([`pose_classifier.npz`](models/gesture/pose_classifier.npz)), and palm-origin stabilization:
 
 | Hand Sign | Action | Notes |
 | --- | --- | --- |
-| `POINTING` | Aim cursor | Hybrid index tip+knuckle anchor (`0.72 * tip[8] + 0.28 * pip[6]`), ballistic curve, `60 Hz` sub-frame interpolation |
-| `PINCH` | Grab & drag | Pre-pinch stabilization damps trigger jitter before pinch engages |
-| `THUMBS UP` | Left click | Pose-locked click without cursor drift |
-| `PEACE` | Right click | 2 fingers open (index + middle) for dedicated right-click |
+| `POINTING` | Aim cursor | Tracks the **middle point of the palm** `(0, 5, 9, 13, 17)` with ballistic curve & `60 Hz` sub-frame interpolation so extending fingers never pulls the pointer |
+| `THUMB TAP` | Left click | Tap thumb onto the side of the first finger (`[6]..[8]`) for zero-drift clicking |
+| `PINCH` | Grab & drag / Tip click | Hold `[4]`–`[8]` and move past `DRAG_DEADZONE_NORM` to drag, or quick tip-tap & release to left-click |
+| `PEACE` | Right click | Swing open first + middle fingers into a **Victory V** while palm anchor locks cursor in place |
 | `THREE FINGERS` | Middle click | Configurable in the **Tune** tab |
 | `ROCK ON` | Double click | Quick open / double-click trigger |
 | `OPEN HAND` | Scroll / slide | **Dual Scroll Engine**: choose **1-Slide / Page** or continuous **Smooth Scroll** |
+| `THUMBS UP` | Left click (alt) | Alternate pose-locked left click |
 | `SHAKA` | Play / pause | Media play/pause toggle |
 | `OK SIGN` | Mute / unmute | System volume mute toggle |
 | `CLOSED FIST` | Lock cursor | Safely freezes pointer without accidental clicks |
@@ -112,6 +113,7 @@ GestureFlow AI/
 ├── scripts/                 # Portable/EXE builder (build_dist.ps1) & MLP trainer
 ├── tests/                   # Pytest suites (UI, pipeline, Wi-Fi Air-Grab, coordinator, hand IDs)
 ├── web/                     # Pure-browser 3D Jellyfish + MediaPipe Hands web experience
+├── EXHIBITION_PROJECT.md    # Complete HomeGuardAI -> GestureFlow AI exhibition dossier & script
 ├── GUIDE.md                 # Feature & Air-Grab workflow quick guide
 ├── Install_GestureFlow_AI.bat
 ├── Run_Desktop_Bridge.bat   # Optional localhost bridge for browser -> Windows OS cursor

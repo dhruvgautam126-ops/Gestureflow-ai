@@ -21,6 +21,7 @@ New-Item -ItemType Directory -Path $PortableDir -Force | Out-Null
 $TopFiles = @(
     'README.md',
     'GUIDE.md',
+    'EXHIBITION_PROJECT.md',
     'requirements.txt',
     'SECURITY.md',
     'Run_GestureFlow_AI.bat',

@@ -10,10 +10,12 @@ from ctypes import wintypes
 
 import numpy as np
 
-_NEUTRAL_CLICK_RESET_GESTURES = frozenset({"POINTING", "OPEN HAND", "CLOSED FIST", "PINCH"})
+_NEUTRAL_CLICK_RESET_GESTURES = frozenset({"POINTING", "OPEN HAND", "CLOSED FIST"})
 _HOLD_CURSOR_GESTURES = frozenset({
+    "UNKNOWN",
     "CLOSED FIST",
     "THUMBS UP",
+    "THUMB TAP",
     "PEACE",
     "THREE FINGERS",
     "ROCK ON",
@@ -27,12 +29,14 @@ _HOLD_CURSOR_GESTURES = frozenset({
 class GestureMouseController:
     """Map one tracked hand to the Windows desktop cursor, scroll, and clicks.
 
-    POINTING aims with the index fingertip; PINCH grabs and drags (stationary
-    pinch+release clicks cleanly); OPEN HAND releases drag and smoothly scrolls
-    (1-Slide/Page step or Continuous Smooth); THUMBS UP left-clicks; PEACE
-    (2 fingers open) right-clicks; THREE FINGERS middle-clicks; ROCK ON
-    double-clicks; SHAKA toggles play/pause; OK SIGN mutes volume; CLOSED FIST
-    safely locks/pauses the cursor without accidental clicks.
+    POINTING aims stably from the middle point of the palm so extending or
+    curling fingers never pulls the cursor off its last resting spot.
+    THUMB TAP (thumb tapping on the first finger) left-clicks cleanly;
+    PINCH grabs and drags (and tip-tapping + releasing inside deadzone also
+    left-clicks); PEACE (opening first + middle fingers into a Victory V)
+    right-clicks; OPEN HAND releases drag and scrolls; THREE FINGERS
+    middle-clicks; ROCK ON double-clicks; SHAKA toggles play/pause; OK SIGN
+    mutes volume; CLOSED FIST safely locks/pauses the cursor.
     """
 
     PINCH_DOWN_RATIO = 0.40
@@ -87,6 +91,7 @@ class GestureMouseController:
         self._pending_click_gesture = "UNKNOWN"
         self._pending_click_hits = 0
         self._fired_click_gesture = "UNKNOWN"
+        self._thumb_tap_cooldown = False
         self._last_source_seq: int | None = None
         self.cursor_gain = float(self.CURSOR_GAIN)
         self.cursor_smoothing = float(self.CURSOR_SMOOTHING)
@@ -177,17 +182,17 @@ class GestureMouseController:
         stable_gesture = stable_gesture.upper().replace("_", " ")
         candidate_gesture = str(getattr(candidate, "gesture", "UNKNOWN") or "UNKNOWN")
         candidate_gesture = candidate_gesture.upper().replace("_", " ")
-        # Precise pointer/pinch poses bypass temporal history for snappy aiming.
+        # Precise pointer/pinch/thumb-tap poses bypass temporal history for snappy control.
         gesture = (
             candidate_gesture
-            if candidate_gesture in {"POINTING", "PINCH"}
+            if candidate_gesture in {"POINTING", "PINCH", "THUMB TAP"}
             else stable_gesture
         )
         if gesture == "UNKNOWN":
             gesture = candidate_gesture
         click_gesture = (
             candidate_gesture
-            if candidate_gesture in {"POINTING", "PINCH"}
+            if candidate_gesture in {"PINCH", "THUMB TAP"}
             else stable_gesture
         )
 
@@ -204,22 +209,16 @@ class GestureMouseController:
         else:
             self._unknown_pointer_frames = 0
 
+        # Always drive cursor aiming from the palm center so opening/curling
+        # fingers to form V (right-click) or thumb-tap (left-click) never pulls
+        # the cursor away from its resting spot.
         pointing_pose = (
             gesture == "POINTING"
-            or (
-                gesture == "UNKNOWN"
-                and self._pointer_mode == "index"
-                and not pinch_active
-                and self._unknown_pointer_frames <= 1
-            )
+            and candidate_gesture == "POINTING"
+            and not pinch_active
         )
-        pointer_mode = "index" if pointing_pose else "palm"
-        if pointing_pose:
-            # Blend fingertip (8) with PIP joint (6) to cut distal depth wobble while staying crisp.
-            anchor_x = float(0.72 * points[8, 0] + 0.28 * points[6, 0])
-            anchor_y = float(0.72 * points[8, 1] + 0.28 * points[6, 1])
-        else:
-            anchor_x, anchor_y = self._palm_anchor(points)
+        pointer_mode = "palm"
+        anchor_x, anchor_y = self._palm_anchor(points)
         if not all(
             0.0 <= value <= 1.0
             for value in (anchor_x, anchor_y, wrist_x, wrist_y)
@@ -228,10 +227,22 @@ class GestureMouseController:
             return "Keep the hand in view."
 
         open_palm = stable_gesture == "OPEN HAND"
-        grab_signal = gesture == "PINCH" and pinch_active
+        if (
+            self._thumb_tap_cooldown
+            and candidate_gesture not in {"THUMB TAP", "PINCH"}
+            and pinch_ratio >= self.PINCH_UP_RATIO
+        ):
+            self._thumb_tap_cooldown = False
+
+        grab_signal = (
+            gesture == "PINCH"
+            and pinch_active
+            and not self._thumb_tap_cooldown
+        )
         release_signal = open_palm or pinch_ratio >= self.PINCH_UP_RATIO
         gesture_holds_cursor = (
-            gesture in _HOLD_CURSOR_GESTURES
+            not pointing_pose
+            or gesture in _HOLD_CURSOR_GESTURES
             or candidate_gesture in _HOLD_CURSOR_GESTURES
         )
 
@@ -242,10 +253,13 @@ class GestureMouseController:
             return "Could not read the current cursor position."
         if self._target_cursor is None:
             self._target_cursor = self._cursor
+        if gesture_holds_cursor and not self._pressed:
+            # Freeze glide target immediately at the resting cursor position.
+            self._target_cursor = self._cursor
         first_hand_frame = self._pointer_hand_position is None
         pointer_mode_changed = self._pointer_mode != pointer_mode
         if first_hand_frame or pointer_mode_changed:
-            # Anchor at the current cursor when switching poses so pointer never jumps.
+            # Anchor at the current palm origin when acquiring a hand cleanly.
             self._pointer_hand_position = (anchor_x, anchor_y)
             self._pointer_anchor_ts = now
             self._prev_pinch_ratio = pinch_ratio
@@ -274,7 +288,7 @@ class GestureMouseController:
                     else:
                         curve = min(1.65, 1.25 + 0.40 * min(1.0, (speed_norm - 0.65) / 0.70))
 
-                    # Pre-pinch stabilization: cushion fingertip dive while thumb & index close together.
+                    # Pre-pinch / pre-tap stabilization: cushion motion if thumb is closing onto index.
                     if (
                         pointing_pose
                         and math.isfinite(pinch_ratio)
@@ -294,6 +308,12 @@ class GestureMouseController:
 
         if not self._pressed:
             if grab_signal:
+                if (
+                    self._pending_click_gesture == "THUMB TAP"
+                    and self._pending_click_hits >= 1
+                ):
+                    # Bridge fast side-to-tip thumb tap without dropping the frame count.
+                    self._grab_hits = max(self._grab_hits, 1)
                 self._grab_hits += 1
                 self._release_hits = 0
             else:
@@ -378,27 +398,35 @@ class GestureMouseController:
                 and click_gesture != self._fired_click_gesture
                 and not self._pressed
             ):
-                self._fired_click_gesture = click_gesture
-                if not self._is_protected_target(*screen_point):
-                    if click_gesture == "PEACE":
-                        self._click(left=False)
-                        self._notify_click(screen_point)
-                    elif click_gesture == self.middle_click_gesture:
-                        self._click_button("middle")
-                        self._notify_click(screen_point)
-                    elif click_gesture == "THUMBS UP":
-                        self._click(left=True)
-                        self._notify_click(screen_point)
-                    elif click_gesture == "ROCK ON":
-                        self._click(left=True)
-                        self._click(left=True)
-                        self._notify_click(screen_point)
-                    elif click_gesture == "OK SIGN":
-                        self._press_media_key(0xAD)  # VK_VOLUME_MUTE
-                        self._notify_click(screen_point)
-                    elif click_gesture == "SHAKA":
-                        self._press_media_key(0xB3)  # VK_MEDIA_PLAY_PAUSE
-                        self._notify_click(screen_point)
+                if click_gesture == "THUMB TAP":
+                    if not self._thumb_tap_cooldown:
+                        self._fired_click_gesture = click_gesture
+                        self._thumb_tap_cooldown = True
+                        if not self._is_protected_target(*screen_point):
+                            self._click(left=True)
+                            self._notify_click(screen_point)
+                else:
+                    self._fired_click_gesture = click_gesture
+                    if not self._is_protected_target(*screen_point):
+                        if click_gesture == "PEACE":
+                            self._click(left=False)
+                            self._notify_click(screen_point)
+                        elif click_gesture == self.middle_click_gesture:
+                            self._click_button("middle")
+                            self._notify_click(screen_point)
+                        elif click_gesture == "THUMBS UP":
+                            self._click(left=True)
+                            self._notify_click(screen_point)
+                        elif click_gesture == "ROCK ON":
+                            self._click(left=True)
+                            self._click(left=True)
+                            self._notify_click(screen_point)
+                        elif click_gesture == "OK SIGN":
+                            self._press_media_key(0xAD)  # VK_VOLUME_MUTE
+                            self._notify_click(screen_point)
+                        elif click_gesture == "SHAKA":
+                            self._press_media_key(0xB3)  # VK_MEDIA_PLAY_PAUSE
+                            self._notify_click(screen_point)
         self._previous_gesture = gesture
         if self._pressed or grab_signal:
             self._notify_mode("pinch")
@@ -406,7 +434,7 @@ class GestureMouseController:
             self._notify_mode("scroll")
         elif gesture == "CLOSED FIST":
             self._notify_mode("locked")
-        elif gesture == "POINTING":
+        elif pointing_pose:
             self._notify_mode("pointing")
         else:
             self._notify_mode("idle")
@@ -419,18 +447,20 @@ class GestureMouseController:
             mode_label = "1-Slide step" if self.scroll_mode == "page" else "Smooth scroll"
             return f"Open hand ({mode_label}) · Move palm up or down"
         if gesture == "POINTING":
-            return "Pointing · Aim · 2 fingers (Peace) to right-click"
+            return "Pointing (palm anchor) · Thumb tap: left click · V: right click"
+        if gesture == "THUMB TAP":
+            return "THUMB TAP · Left click"
         if gesture == "PINCH":
-            return "Pinch · Hold to drag · Open hand to release"
+            return "Pinch · Tap for left click or hold & move to drag"
         if gesture == "CLOSED FIST":
             return "Cursor locked safely · Extend index to resume"
         if gesture == "PEACE":
-            return "PEACE (2 fingers) · Right click"
+            return "PEACE (Victory V) · Right click"
         if gesture == self.middle_click_gesture:
             return f"{gesture} · Middle click"
         if gesture in {"THUMBS UP", "THREE FINGERS", "ROCK ON", "SHAKA", "OK SIGN"}:
             return f"{gesture} active · Extend index to aim"
-        return "Extend index finger to aim · Pinch to drag"
+        return "Extend index finger to aim · Thumb tap to left-click"
 
     @staticmethod
     def _palm_anchor(points: np.ndarray) -> tuple[float, float]:
@@ -715,6 +745,7 @@ class GestureMouseController:
         self._pending_click_gesture = "UNKNOWN"
         self._pending_click_hits = 0
         self._fired_click_gesture = "UNKNOWN"
+        self._thumb_tap_cooldown = False
         self._last_source_seq = None
         if not keep_track:
             self._track_id = None

@@ -28,6 +28,8 @@ class WaterBackdrop(tk.Canvas):
         self._photo = None
         self._base_image: Image.Image | None = None
         self._frosted_image: Image.Image | None = None
+        self._base_source: Image.Image | None = None
+        self._frosted_source: Image.Image | None = None
         self._texture_size = (0, 0)
         self._ripples: list[tuple[float, float, float, int, int]] = []
         self._stopped = False
@@ -113,15 +115,18 @@ class WaterBackdrop(tk.Canvas):
             int(center_rgb[2]),
         )
 
-        shadow_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-        shadow_draw = ImageDraw.Draw(shadow_layer)
         r = min(radius, max(4, min(width, height) // 4))
-        shadow_draw.rounded_rectangle(
-            (2, 4, max(3, width - 2), max(5, height - 1)),
-            radius=r,
+        sw, sh = max(4, width // 2), max(4, height // 2)
+        sr = max(2, r // 2)
+        shadow_small = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
+        ImageDraw.Draw(shadow_small).rounded_rectangle(
+            (1, 2, max(2, sw - 1), max(3, sh - 1)),
+            radius=sr,
             fill=(3, 8, 18, 130),
         )
-        shadow_layer = shadow_layer.filter(ImageFilter.GaussianBlur(radius=4))
+        shadow_layer = shadow_small.filter(ImageFilter.GaussianBlur(radius=2)).resize(
+            (width, height), Image.Resampling.BILINEAR
+        )
         composed = Image.alpha_composite(base_patch, shadow_layer)
 
         mask = Image.new("L", (width, height), 0)
@@ -157,15 +162,10 @@ class WaterBackdrop(tk.Canvas):
         composed = Image.alpha_composite(composed, rim_layer)
         return ImageTk.PhotoImage(composed.convert("RGB")), center_hex
 
-    def _on_resize(self, _event=None) -> None:
-        width, height = self.winfo_width(), self.winfo_height()
-        if width < 2 or height < 2:
-            return
-        texture_width = max(360, min(960, width // 2))
-        texture_height = max(220, round(texture_width * height / width))
-        if (width, height) == self._texture_size and self._base_image is not None:
-            return
-        self._texture_size = (width, height)
+    def _ensure_gradient_sources(self) -> tuple[Image.Image, Image.Image]:
+        if self._base_source is not None and self._frosted_source is not None:
+            return self._base_source, self._frosted_source
+        texture_width, texture_height = 420, 260
         yy, xx = np.mgrid[0:1:complex(texture_height), 0:1:complex(texture_width)]
         stops = np.asarray(
             [
@@ -186,19 +186,26 @@ class WaterBackdrop(tk.Canvas):
         color += np.asarray((28, 22, 68), dtype=np.float32) * violet_glow[..., None]
         pixels = np.clip(color, 0, 255).astype(np.uint8)
 
-        water_image = Image.fromarray(pixels, mode="RGB").resize(
-            (width, height), Image.Resampling.BILINEAR
-        )
-        self._base_image = water_image
-        frosted_small = Image.fromarray(pixels, mode="RGB").filter(
-            ImageFilter.GaussianBlur(radius=14)
-        )
+        base_small = Image.fromarray(pixels, mode="RGB")
+        frosted_small = base_small.filter(ImageFilter.GaussianBlur(radius=14))
         frosted_arr = np.clip(
             np.asarray(frosted_small, dtype=np.float32) * 1.12 + 10.0, 0, 255
         ).astype(np.uint8)
-        self._frosted_image = Image.fromarray(frosted_arr, mode="RGB").resize(
-            (width, height), Image.Resampling.BILINEAR
-        )
+        self._base_source = base_small
+        self._frosted_source = Image.fromarray(frosted_arr, mode="RGB")
+        return self._base_source, self._frosted_source
+
+    def _on_resize(self, _event=None) -> None:
+        width, height = self.winfo_width(), self.winfo_height()
+        if width < 2 or height < 2:
+            return
+        if (width, height) == self._texture_size and self._base_image is not None:
+            return
+        self._texture_size = (width, height)
+        base_small, frosted_small = self._ensure_gradient_sources()
+        water_image = base_small.resize((width, height), Image.Resampling.BILINEAR)
+        self._base_image = water_image
+        self._frosted_image = frosted_small.resize((width, height), Image.Resampling.BILINEAR)
         self._photo = ImageTk.PhotoImage(water_image)
         self.itemconfigure(self._image_id, image=self._photo)
 
@@ -244,6 +251,8 @@ class WaterBackdrop(tk.Canvas):
 class WaterCursorOverlay:
     """Hollow optical precision reticle following the gesture-controlled cursor."""
 
+    _WIN32_APIS = None
+
     KEY = "#ff00fe"
     SIZE = 58
     MODE_COLORS = {
@@ -253,6 +262,34 @@ class WaterCursorOverlay:
         "locked": ("#64748b", "#94a3b8"),
         "idle": ("#22d3ee", "#bae6fd"),
     }
+
+    @classmethod
+    def _win32(cls):
+        if cls._WIN32_APIS is not None:
+            return cls._WIN32_APIS
+        user32 = ctypes.windll.user32
+        get_long = user32.GetWindowLongW
+        get_long.argtypes = [wintypes.HWND, ctypes.c_int]
+        get_long.restype = ctypes.c_long
+        set_long = user32.SetWindowLongW
+        set_long.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_long]
+        set_long.restype = ctypes.c_long
+        get_cursor = user32.GetCursorPos
+        get_cursor.argtypes = [ctypes.POINTER(wintypes.POINT)]
+        get_cursor.restype = wintypes.BOOL
+        set_pos = user32.SetWindowPos
+        set_pos.argtypes = [
+            wintypes.HWND,
+            wintypes.HWND,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            wintypes.UINT,
+        ]
+        set_pos.restype = wintypes.BOOL
+        cls._WIN32_APIS = (get_long, set_long, get_cursor, set_pos)
+        return cls._WIN32_APIS
 
     def __init__(self, parent):
         self.parent = parent
@@ -346,14 +383,8 @@ class WaterCursorOverlay:
         if sys.platform != "win32":
             return
         try:
-            user32 = ctypes.windll.user32
+            get_long, set_long, _, _ = self._win32()
             hwnd = wintypes.HWND(self._window.winfo_id())
-            get_long = user32.GetWindowLongW
-            get_long.argtypes = [wintypes.HWND, ctypes.c_int]
-            get_long.restype = ctypes.c_long
-            set_long = user32.SetWindowLongW
-            set_long.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_long]
-            set_long.restype = ctypes.c_long
             style = get_long(hwnd, -20)
             style |= 0x00000020 | 0x00000080 | 0x00080000 | 0x08000000
             set_long(hwnd, -20, style)
@@ -366,11 +397,8 @@ class WaterCursorOverlay:
             return
         self._tick_after_id = None
         try:
-            user32 = ctypes.windll.user32
+            _, _, get_cursor_pos, set_window_pos = self._win32()
             point = wintypes.POINT()
-            get_cursor_pos = user32.GetCursorPos
-            get_cursor_pos.argtypes = [ctypes.POINTER(wintypes.POINT)]
-            get_cursor_pos.restype = wintypes.BOOL
             get_cursor_pos(ctypes.byref(point))
             now = time.monotonic()
             moved = True
@@ -384,17 +412,6 @@ class WaterCursorOverlay:
             self._last_cursor = (point.x, point.y, now)
             if moved or self._last_drawn_state is None:
                 hwnd = wintypes.HWND(self._window.winfo_id())
-                set_window_pos = user32.SetWindowPos
-                set_window_pos.argtypes = [
-                    wintypes.HWND,
-                    wintypes.HWND,
-                    ctypes.c_int,
-                    ctypes.c_int,
-                    ctypes.c_int,
-                    ctypes.c_int,
-                    wintypes.UINT,
-                ]
-                set_window_pos.restype = wintypes.BOOL
                 set_window_pos(
                     hwnd,
                     wintypes.HWND(-1),
