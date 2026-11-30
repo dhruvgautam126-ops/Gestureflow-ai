@@ -71,11 +71,13 @@ def parse_voice_phrase(
     normalized = normalize_voice_phrase(phrase)
     if not normalized:
         return None
-    if normalized in VOICE_ARISE_PHRASES:
+    # Normalize the target sets at match time so raw phrases like "gesture flow mini"
+    # and "mini gesture flow" are matched correctly after the regex substitution.
+    if normalized in {normalize_voice_phrase(p) for p in VOICE_ARISE_PHRASES}:
         return "show"
-    if normalized in VOICE_CLOSE_PHRASES:
+    if normalized in {normalize_voice_phrase(p) for p in VOICE_CLOSE_PHRASES}:
         return "hide"
-    if normalized in VOICE_MINI_PHRASES:
+    if normalized in {normalize_voice_phrase(p) for p in VOICE_MINI_PHRASES}:
         return "mini"
     return None
 
@@ -540,14 +542,19 @@ class TrayVoiceController:
         with self._lock:
             if self._proc is not None and self._proc.poll() is None:
                 return False  # Still alive — do nothing
-        # Process is dead; reset state and restart
-        self._proc = None
-        self._started = False
+            # Reset inside the lock so _send_command won't see a stale dead proc
+            self._proc = None
+            self._started = False
         ok = self.start()
         if ok:
-            # Re-sync voice + autostart state into the newly spawned host
-            self._send_command("VOICE_ON" if self.voice_enabled else "VOICE_OFF")
-            self._send_command("AUTOSTART_ON" if self.autostart_enabled else "AUTOSTART_OFF")
+            # Re-sync voice + autostart state after a short spin so the PowerShell
+            # host has time to init its message loop before we write to stdin.
+            def _sync_after_start() -> None:
+                self._send_command("VOICE_ON" if self.voice_enabled else "VOICE_OFF")
+                self._send_command("AUTOSTART_ON" if self.autostart_enabled else "AUTOSTART_OFF")
+
+            t = threading.Thread(target=lambda: (time.sleep(0.4), _sync_after_start()), daemon=True)
+            t.start()
         return ok
 
     def stop(self) -> None:
