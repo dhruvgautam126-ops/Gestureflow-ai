@@ -67,7 +67,7 @@ class HandTracker {
         maxNumHands: 1,
         // Lite model runs ~2x faster on phones and midrange laptops with smooth tracking
         modelComplexity: 0,
-        minDetectionConfidence: 0.45,
+        minDetectionConfidence: 0.36,
         minTrackingConfidence: 0.42,
       });
 
@@ -346,6 +346,33 @@ class HandTracker {
           ctx.fill();
         }
       }
+
+      // Draw middle-of-palm pointer origin mark + subtle link to fingertip endpoint
+      const palmIdxs = [0, 5, 9, 13, 17];
+      let pmx = 0;
+      let pmy = 0;
+      for (let k = 0; k < palmIdxs.length; k++) {
+        pmx += landmarks[palmIdxs[k]].x * w;
+        pmy += landmarks[palmIdxs[k]].y * h;
+      }
+      pmx /= 5.0;
+      pmy /= 5.0;
+      ctx.beginPath();
+      ctx.moveTo(pmx, pmy);
+      ctx.lineTo(landmarks[8].x * w, landmarks[8].y * h);
+      ctx.strokeStyle = "rgba(120, 210, 240, 0.45)";
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(pmx, pmy, 9, 0, Math.PI * 2);
+      ctx.strokeStyle = "#34d399";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.fillStyle = "#ffffff";
+      ctx.beginPath();
+      ctx.arc(pmx, pmy, 3.2, 0, Math.PI * 2);
+      ctx.fill();
     });
 
     ctx.restore();

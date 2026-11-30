@@ -50,6 +50,13 @@ class TestDesktopBridgeSecurityAndMapping:
         assert cands[0].gesture == "PEACE"
         assert tracks[0].stable_gesture == "PEACE"
 
+        for web_pose in ("THUMB TAP", "APP SWITCH", "PEACE"):
+            c2, t2, _ = build_hand_pair_from_payload(
+                {"landmarks": _sample_landmarks(), "gesture": web_pose, "mirror": True, "seq": 43}
+            )
+            assert c2[0].gesture == web_pose
+            assert t2[0].stable_gesture == web_pose
+
     def test_http_bridge_enforces_token_and_routes_landmarks(self):
         mock_ctrl = MagicMock()
         mock_ctrl.active = True

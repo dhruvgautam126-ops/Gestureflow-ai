@@ -29,7 +29,7 @@ Install Python runtime dependencies from [`requirements.txt`](requirements.txt) 
 pip install -r requirements.txt
 ```
 
-See also [`EXHIBITION_PROJECT.md`](EXHIBITION_PROJECT.md) (complete HomeGuardAI → GestureFlow AI exhibition showcase & live demo script) and [`GUIDE.md`](GUIDE.md) for a quick feature & gesture walkthrough.
+See also [`GestureFlow_AI_Complete_Exhibition_Project.pdf`](GestureFlow_AI_Complete_Exhibition_Project.pdf) (65-page merged HomeGuardAI archive + GestureFlow AI continuation PDF), [`EXHIBITION_PROJECT.md`](EXHIBITION_PROJECT.md), and [`GUIDE.md`](GUIDE.md) for a quick feature & gesture walkthrough.
 
 ### 2. In-Browser Web App (`web/`)
 
@@ -115,6 +115,7 @@ GestureFlow AI/
 ├── tests/                   # Pytest suites (UI, pipeline, Wi-Fi Air-Grab, coordinator, hand IDs)
 ├── web/                     # Pure-browser 3D Jellyfish + MediaPipe Hands web experience
 ├── EXHIBITION_PROJECT.md    # Complete HomeGuardAI -> GestureFlow AI exhibition dossier & script
+├── GestureFlow_AI_Complete_Exhibition_Project.pdf # 65-page merged HomeGuardAI + GestureFlow AI PDF
 ├── GUIDE.md                 # Feature & Air-Grab workflow quick guide
 ├── Install_GestureFlow_AI.bat
 ├── Run_Desktop_Bridge.bat   # Optional localhost bridge for browser -> Windows OS cursor

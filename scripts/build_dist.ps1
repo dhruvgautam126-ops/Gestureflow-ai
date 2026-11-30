@@ -22,6 +22,7 @@ $TopFiles = @(
     'README.md',
     'GUIDE.md',
     'EXHIBITION_PROJECT.md',
+    'GestureFlow_AI_Complete_Exhibition_Project.pdf',
     'requirements.txt',
     'SECURITY.md',
     'Run_GestureFlow_AI.bat',

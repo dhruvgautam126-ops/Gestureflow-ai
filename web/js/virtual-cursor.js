@@ -224,25 +224,31 @@ class VirtualCursor {
   updateFromHand(landmarks, evalResult, isMirrored = true, now = performance.now()) {
     if (!landmarks || landmarks.length < 21) return;
 
-    const tip = landmarks[8];
-    const pip = landmarks[6];
-    const anchorX = tip.x * 0.72 + pip.x * 0.28;
-    const anchorY = tip.y * 0.72 + pip.y * 0.28;
+    // Aim exclusively from the middle point of the palm (landmarks 0, 5, 9, 13, 17)
+    // so opening fingers to form V or tapping thumb never pulls the cursor off target.
+    const palmAnchor =
+      evalResult && evalResult.palmCenter
+        ? evalResult.palmCenter
+        : (() => {
+            const idxs = [0, 5, 9, 13, 17];
+            let sx = 0;
+            let sy = 0;
+            for (const i of idxs) {
+              sx += landmarks[i].x;
+              sy += landmarks[i].y;
+            }
+            return { x: sx / 5.0, y: sy / 5.0 };
+          })();
+    const anchorX = palmAnchor.x;
+    const anchorY = palmAnchor.y;
 
     const gesture = evalResult ? evalResult.gesture : "UNKNOWN";
     const isPinching = Boolean(evalResult && evalResult.isPinching);
     const pinchRatio = evalResult && typeof evalResult.pinchRatio === "number" ? evalResult.pinchRatio : 1.0;
 
-    let canMove = false;
-    if (gesture === "POINTING" || isPinching) {
-      canMove = true;
-      this.unknownGraceFrames = 0;
-    } else if (gesture === "UNKNOWN" && this.unknownGraceFrames < 1 && now - this.lastHandSeenAt < 180) {
-      canMove = true;
-      this.unknownGraceFrames += 1;
-    } else {
-      this.unknownGraceFrames = 0;
-    }
+    // Lock cursor position cleanly during finger transitions or non-pointing poses.
+    const canMove = gesture === "POINTING" || isPinching;
+    this.unknownGraceFrames = 0;
 
     if (canMove) {
       this.setHandTarget(anchorX, anchorY, isMirrored, pinchRatio);
@@ -266,21 +272,27 @@ class VirtualCursor {
     this.cursorEl.classList.toggle("mode-pointing", gesture === "POINTING" && !isPinching);
     this.cursorEl.classList.toggle("mode-pinch", Boolean(isPinching));
     this.cursorEl.classList.toggle("mode-scroll", gesture === "OPEN HAND" && !isPinching);
+    this.cursorEl.classList.toggle("mode-switch", gesture === "APP SWITCH" && !isPinching);
     this.cursorEl.classList.toggle(
       "mode-locked",
-      !isPinching && gesture !== "POINTING" && gesture !== "OPEN HAND"
+      !isPinching && gesture !== "POINTING" && gesture !== "OPEN HAND" && gesture !== "APP SWITCH"
     );
 
     if (this.cursorLabel) {
       const labelMap = {
-        POINTING: "☝️ POINT",
+        POINTING: "☝️ PALM AIM",
+        "THUMB TAP": "👍 TAP CLICK",
         PINCH: "🤏 DRAG",
+        PEACE: "✌️ RIGHT (V)",
         "OPEN HAND": "🖐️ SCROLL",
-        "THUMBS UP": "👍 CLICK",
-        "CLOSED FIST": "✊ RIGHT",
-        VICTORY: "✌️ DOUBLE",
+        "APP SWITCH": "✋ SWAP APPS",
+        "THREE FINGERS": "3️⃣ MIDDLE",
+        "ROCK ON": "🤟 DOUBLE",
+        SHAKA: "🤙 PAUSE",
+        "OK SIGN": "👌 MUTE",
+        "THUMBS UP": "👍 LEFT",
         "THUMBS DOWN": "👎 BACK",
-        "I LOVE YOU": "🤟 PAUSE",
+        "CLOSED FIST": "🔒 LOCKED",
         UNKNOWN: "✋ HOLD",
       };
       this.cursorLabel.textContent = labelMap[gesture] || gesture;
@@ -400,8 +412,13 @@ class VirtualCursor {
           target.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy, button: 0 }));
         }
       }
+    } else if (type === "middle") {
+      this.createRipple(cx, cy, { radius: 10, maxRadius: 88, speed: 3.6, color: "#a78bfa", alpha: 0.8 });
+      if (target) {
+        target.dispatchEvent(new MouseEvent("auxclick", { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy, button: 1 }));
+      }
     } else if (type === "right") {
-      this.createRipple(cx, cy, { radius: 10, maxRadius: 90, speed: 3.6, color: "#0088ff", alpha: 0.8 });
+      this.createRipple(cx, cy, { radius: 10, maxRadius: 90, speed: 3.6, color: "#fbbf24", alpha: 0.8 });
       if (target) {
         target.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy, button: 2 }));
       }

@@ -23,6 +23,8 @@ document.addEventListener("DOMContentLoaded", () => {
   let dwellBadgeUntil = 0;
   let lastHudKey = "";
   let lastPinchDisplayed = "";
+  let pickedGestureState = { gesture: "", action: "", until: 0 };
+  let lastCaptionKey = "";
 
   // 1. Platform / Device Badge
   function detectPlatform() {
@@ -74,10 +76,11 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!hands || hands.length === 0) {
       updateGestureHUD(
         isTrackingPaused ? "TRACKING PAUSED" : "NO HAND DETECTED",
-        isTrackingPaused ? "Show 🤟 to resume tracking" : "Show your hand to the camera",
+        isTrackingPaused ? "Show 🤙 Shaka to resume tracking" : "Show your hand to the camera",
         isTrackingPaused ? "⏸️" : "🖐️",
         1.0
       );
+      updateBottomCaption("READY", "Show one hand clearly", false);
       gestures.resetDwell();
       cursor.hide();
       if (bridge && bridge.connected) bridge.notifyNoHand();
@@ -91,7 +94,7 @@ document.addEventListener("DOMContentLoaded", () => {
         ? results.multiHandedness[0].label
         : "Right";
 
-    const evalResult = gestures.evaluate(landmarks, handedness);
+    const evalResult = gestures.evaluate(landmarks, worldLandmarks, tracker.isMirror, handedness);
     const now = performance.now();
 
     if (isTrackingPaused) {
@@ -100,11 +103,12 @@ document.addEventListener("DOMContentLoaded", () => {
       if (bridge && bridge.connected) bridge.notifyNoHand();
       updateGestureHUD(
         "TRACKING PAUSED",
-        "Show 🤟 again to resume",
+        "Show 🤙 Shaka again to resume",
         "⏸️",
         evalResult.pinchRatio,
-        "I LOVE YOU"
+        "SHAKA"
       );
+      updateBottomCaption("PAUSED", "Show Shaka 🤙 to resume", true);
       return;
     }
 
@@ -121,21 +125,68 @@ document.addEventListener("DOMContentLoaded", () => {
     const gestureInfo = getGestureDisplayInfo(evalResult.gesture);
     const activeChip = now < dwellBadgeUntil ? "DWELL" : evalResult.gesture;
     updateGestureHUD(evalResult.gesture, gestureInfo.desc, gestureInfo.icon, evalResult.pinchRatio, activeChip);
+    updateBottomCaption(evalResult.gesture, gestureInfo.desc, true);
   };
 
   function getGestureDisplayInfo(gesture) {
     const map = {
-      POINTING: { icon: "☝️", desc: "Aim with index tip to move cursor" },
-      PINCH: { icon: "🤏", desc: "Hold to drag or tap-pinch to click" },
-      "THUMBS UP": { icon: "👍", desc: "Left-click target element" },
-      "CLOSED FIST": { icon: "✊", desc: "Right-click / lock cursor on desktop" },
-      "OPEN HAND": { icon: "🖐️", desc: "Move hand up/down to scroll & glide" },
-      VICTORY: { icon: "✌️", desc: "Double-click action" },
+      POINTING: { icon: "☝️", desc: "Palm-centered aim · Keep target locked when clicking" },
+      "THUMB TAP": { icon: "👍", desc: "Thumb tapped 1st finger · Left click" },
+      PINCH: { icon: "🤏", desc: "Hold & move to drag · Tip-tap for click" },
+      PEACE: { icon: "✌️", desc: "Victory V (2 fingers open) · Right click" },
+      "OPEN HAND": { icon: "🖐️", desc: "Move palm up/down to scroll & glide" },
+      "APP SWITCH": { icon: "✋", desc: "Vertical blade palm · Swipe L/R to switch views/apps" },
+      "THREE FINGERS": { icon: "3️⃣", desc: "Middle click / propulsion burst" },
+      "ROCK ON": { icon: "🤟", desc: "Double click action" },
+      SHAKA: { icon: "🤙", desc: "Pause / Resume tracking" },
+      "OK SIGN": { icon: "👌", desc: "Mute / Unmute chimes" },
+      "THUMBS UP": { icon: "👍", desc: "Left-click target element (alt)" },
       "THUMBS DOWN": { icon: "👎", desc: "Close popup or navigate back" },
-      "I LOVE YOU": { icon: "🤟", desc: "Pause / Resume tracking" },
+      "CLOSED FIST": { icon: "🔒", desc: "Cursor locked safely · Extend index to aim" },
       UNKNOWN: { icon: "✋", desc: "Form a clear gesture" },
     };
     return map[gesture] || { icon: "✋", desc: "Form a gesture" };
+  }
+
+  function updateBottomCaption(liveGesture, liveAction, cameraRunning) {
+    const el = document.getElementById("bottom-gesture-caption");
+    const dotEl = document.getElementById("bottom-caption-dot");
+    const priEl = document.getElementById("bottom-caption-primary");
+    const secEl = document.getElementById("bottom-caption-secondary");
+    if (!el || !priEl || !secEl) return;
+
+    if (!cameraRunning) {
+      el.classList.add("hidden");
+      return;
+    }
+    el.classList.remove("hidden");
+
+    const now = performance.now();
+    const isPickedFresh = pickedGestureState.gesture && now < pickedGestureState.until;
+    el.classList.toggle("is-picked", Boolean(isPickedFresh));
+
+    let primary = "";
+    let secondary = "";
+    if (isPickedFresh) {
+      primary = `PICKED: ${pickedGestureState.gesture} · ${pickedGestureState.action}`;
+      secondary = liveGesture && liveGesture !== "UNKNOWN" ? `Now: ${liveGesture} (${liveAction})` : "Ready for next gesture";
+    } else if (liveGesture && liveGesture !== "UNKNOWN") {
+      primary = `NOW: ${liveGesture} · ${liveAction}`;
+      secondary = pickedGestureState.gesture ? `Last picked: ${pickedGestureState.gesture} (${pickedGestureState.action})` : "Unified palm-anchored gestures active";
+    } else {
+      primary = "READY · Show hand cleanly";
+      secondary = pickedGestureState.gesture ? `Last picked: ${pickedGestureState.gesture} (${pickedGestureState.action})` : "Captions update live below";
+    }
+
+    const key = `${isPickedFresh}|${primary}|${secondary}`;
+    if (key === lastCaptionKey) return;
+    lastCaptionKey = key;
+
+    if (dotEl) {
+      dotEl.style.background = isPickedFresh ? "#34d399" : liveGesture === "APP SWITCH" ? "#22d3ee" : "#38bdf8";
+    }
+    priEl.textContent = primary;
+    secEl.textContent = secondary;
   }
 
   function updateGestureHUD(name, desc, icon, pinchRatio, activeChipName = name) {
@@ -169,11 +220,18 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   // 4. Gesture Action Callbacks (paused automatically when Desktop Bridge is driving OS cursor)
+  gestures.onPickedGesture = (gesture, actionText) => {
+    pickedGestureState = { gesture, action: actionText, until: performance.now() + 1250 };
+  };
+
   gestures.onClickAction = (type) => {
     if (isTrackingPaused || (bridge && bridge.connected)) return;
     if (type === "dwell") {
       dwellBadgeUntil = performance.now() + 900;
       cursor.dispatchClick("left");
+    } else if (type === "middle") {
+      cursor.dispatchClick("middle");
+      jellyfish.triggerPropulsionPulse();
     } else {
       cursor.dispatchClick(type);
     }
@@ -184,6 +242,9 @@ document.addEventListener("DOMContentLoaded", () => {
     if (action === "TOGGLE_PAUSE") {
       isTrackingPaused = !isTrackingPaused;
       if (audio) audio.playGestureTone("pause");
+    } else if (action === "TOGGLE_MUTE") {
+      const btnMute = document.getElementById("btn-toggle-audio");
+      if (btnMute) btnMute.click();
     } else if (action === "BACK" && !isTrackingPaused && !(bridge && bridge.connected)) {
       const devicesModal = document.getElementById("devices-modal");
       const desktopModal = document.getElementById("desktop-modal");
@@ -200,6 +261,16 @@ document.addEventListener("DOMContentLoaded", () => {
         jellyfish.triggerPropulsionPulse();
       }
     }
+  };
+
+  gestures.onAppSwitchAction = (forward) => {
+    if (isTrackingPaused || (bridge && bridge.connected)) return;
+    // In standalone web mode, cycle tech drawer / camera window / 3D jellyfish impulse cleanly
+    jellyfish.triggerPropulsionPulse();
+    if (typeof jellyfish.nudgeDepth === "function") {
+      jellyfish.nudgeDepth(forward ? -48 : 48);
+    }
+    if (audio) audio.playWaterDrop(forward ? 660 : 520);
   };
 
   gestures.onScrollAction = (deltaY) => {
@@ -232,6 +303,7 @@ document.addEventListener("DOMContentLoaded", () => {
     } else {
       if (btnCamText) btnCamText.innerHTML = '<span class="hide-xs">Start </span>Camera';
       if (btnToggleCam) btnToggleCam.classList.remove("btn-danger");
+      updateBottomCaption("OFF", "", false);
       cursor.hide();
       if (bridge && bridge.connected) bridge.notifyNoHand();
     }

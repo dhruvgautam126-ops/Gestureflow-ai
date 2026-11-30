@@ -12,8 +12,8 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
 
-  <link rel="stylesheet" href="css/style.css?v=5">
-  <link rel="stylesheet" href="css/brand-additions.css?v=5">
+  <link rel="stylesheet" href="css/style.css?v=6">
+  <link rel="stylesheet" href="css/brand-additions.css?v=6">
 
   <!-- Local Self-Contained Libraries -->
   <script src="js/three.min.js?v=5"></script>
@@ -206,14 +206,17 @@
       </div>
 
       <div class="gesture-chips-strip">
-        <span class="chip" data-gesture="POINTING" title="Point index to move cursor">☝️ Point</span>
-        <span class="chip" data-gesture="PINCH" title="Pinch to drag or tap-click">🤏 Pinch</span>
-        <span class="chip" data-gesture="THUMBS UP" title="Thumbs-up to left-click">👍 Click</span>
-        <span class="chip" data-gesture="CLOSED FIST" title="Fist to right-click">✊ Right</span>
+        <span class="chip" data-gesture="POINTING" title="Palm-anchored cursor aim">☝️ Palm Aim</span>
+        <span class="chip" data-gesture="THUMB TAP" title="Tap thumb onto 1st finger to left-click">👍 Tap Click</span>
+        <span class="chip" data-gesture="PEACE" title="Swing V-sign (2 fingers) to right-click">✌️ Right (V)</span>
+        <span class="chip" data-gesture="PINCH" title="Pinch to drag 3D jellyfish or tap-click">🤏 Drag</span>
         <span class="chip" data-gesture="OPEN HAND" title="Flat palm moves up/down to scroll">🖐️ Scroll</span>
-        <span class="chip" data-gesture="VICTORY" title="V-sign to double-click">✌️ Double</span>
-        <span class="chip" data-gesture="THUMBS DOWN" title="Thumbs-down to go back or close modal">👎 Back</span>
-        <span class="chip" data-gesture="I LOVE YOU" title="Pause or resume gesture tracking">🤟 Pause</span>
+        <span class="chip" data-gesture="APP SWITCH" title="Vertical sideways palm swipe L/R to switch apps/views">✋ Swap</span>
+        <span class="chip" data-gesture="THREE FINGERS" title="Three fingers open for middle-click/pulse">3️⃣ Middle</span>
+        <span class="chip" data-gesture="ROCK ON" title="Rock-On sign to double-click">🤟 Double</span>
+        <span class="chip" data-gesture="SHAKA" title="Thumb + pinky to pause/resume tracking">🤙 Pause</span>
+        <span class="chip" data-gesture="OK SIGN" title="OK sign to mute/unmute audio">👌 Mute</span>
+        <span class="chip" data-gesture="CLOSED FIST" title="Fist safely locks cursor in place">🔒 Lock</span>
         <span class="chip" data-gesture="DWELL" title="Hold steady 1.1s while pointing for auto-click">⏱️ Dwell</span>
       </div>
     </div>
@@ -268,6 +271,15 @@
       <div class="modal-footer">
         <button class="btn btn-primary" id="btn-devices-done">✅ Done</button>
       </div>
+    </div>
+  </div>
+
+  <!-- Bottom-Center Live & Picked Gesture Caption -->
+  <div id="bottom-gesture-caption" class="bottom-gesture-caption hidden" aria-live="polite">
+    <span id="bottom-caption-dot" class="bottom-caption-dot"></span>
+    <div class="bottom-caption-copy">
+      <div id="bottom-caption-primary" class="bottom-caption-primary">READY · Show hand cleanly</div>
+      <div id="bottom-caption-secondary" class="bottom-caption-secondary">Captions update live below</div>
     </div>
   </div>
 
@@ -354,7 +366,7 @@
         <div class="device-access-box">
           <div class="access-instruction">
             <strong>🚀 Option B — Standalone Native Desktop App (Lowest Latency):</strong>
-            <p style="margin-top:4px;">Double-click <code>Run_GestureFlow_AI.bat</code> (or run <code>python -m gestureflow_ai</code>) for direct native Windows cursor injection, the 10-sign calibrated 3D pose engine, Mini Floating Video Window, and Wi-Fi Air-Grab file sharing.</p>
+            <p style="margin-top:4px;">Double-click <code>Run_GestureFlow_AI.bat</code> (or run <code>python -m gestureflow_ai</code>) for direct native Windows cursor injection, the calibrated 3D pose engine (including palm-anchored aiming, Thumb-Tap Left Click, V-Sign Right Click &amp; Vertical Palm App Switch), Mini Floating Video Window, and Wi-Fi Air-Grab file sharing.</p>
           </div>
         </div>
       </div>
@@ -365,14 +377,14 @@
   </div>
 
   <!-- Scripts -->
-  <script src="js/brand-script.js?v=5"></script>
-  <script src="js/audio-engine.js?v=5"></script>
-  <script src="js/jellyfish3d.js?v=5"></script>
-  <script src="js/pet-dog.js?v=5"></script>
-  <script src="js/gesture-engine.js?v=5"></script>
-  <script src="js/hand-tracker.js?v=5"></script>
-  <script src="js/virtual-cursor.js?v=5"></script>
-  <script src="js/desktop-bridge.js?v=5"></script>
-  <script src="js/app.js?v=5"></script>
+  <script src="js/brand-script.js?v=6"></script>
+  <script src="js/audio-engine.js?v=6"></script>
+  <script src="js/jellyfish3d.js?v=6"></script>
+  <script src="js/pet-dog.js?v=6"></script>
+  <script src="js/gesture-engine.js?v=6"></script>
+  <script src="js/hand-tracker.js?v=6"></script>
+  <script src="js/virtual-cursor.js?v=6"></script>
+  <script src="js/desktop-bridge.js?v=6"></script>
+  <script src="js/app.js?v=6"></script>
 </body>
 </html>

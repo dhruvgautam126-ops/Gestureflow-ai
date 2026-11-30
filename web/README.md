@@ -12,17 +12,20 @@ GestureFlow AI runs **100% client-side in your browser** on **Windows, macOS, iP
 - Powered by **Google MediaPipe Hands** tracking up to **2 hands** with **21 3D landmarks** per hand and cyan optical fingertip reticles.
 - Automatic `loadedmetadata` resolution sync, camera mirror toggle (`🔄`), minimize/draggable webcam window, and multi-camera dropdown switcher when multiple cameras are available.
 
-### 2. Stabilized Optical Pointer & 9 Interactions ([`js/virtual-cursor.js`](js/virtual-cursor.js), [`js/gesture-engine.js`](js/gesture-engine.js))
-- Uses a hybrid index tip + PIP knuckle anchor (`0.72 * tip[8] + 0.28 * pip[6]`), radial micro-deadzone, pre-pinch jitter damping, `dt`-normalized smoothing, and pose-locking during click/scroll gestures:
-  1. **☝️ Point (`POINTING`)** — Index extended (tilt-invariant): Move optical cursor & hover elements.
-  2. **🤏 Pinch (`PINCH`)** — Thumb + index pinch (`ratio < 0.42`): Dispatch real DOM drag (`mousedown`/`mousemove`/`mouseup`) to spin the 3D jellyfish, drag panels, or quick tap-click buttons.
-  3. **👍 Click (`THUMBS UP`)** — Thumb up, fingers curled: Left-click target element.
-  4. **✊ Right (`CLOSED FIST`)** — All fingers curled: Context-menu / right-click trigger.
-  5. **🖐️ Scroll (`OPEN HAND`)** — Flat palm up/down: Scroll modals/pages & gently glide 3D camera depth.
-  6. **✌️ Double (`VICTORY`)** — Index + middle V-sign: Double-click trigger.
-  7. **👎 Back (`THUMBS DOWN`)** — Thumb down: Close open modal/drawer, go back in history, or trigger jellyfish pulse.
-  8. **🤟 Pause (`I LOVE YOU`)** — Thumb, index, pinky extended: Pause/resume cursor tracking without stopping the camera.
-  9. **⏱️ Dwell (`DWELL`)** — Hold steady in `POINTING` mode for `1.1s` to auto-click using the synchronized SVG progress ring (`#cursor-dwell-fill`).
+### 2. Stabilized Palm-Anchored Pointer & Unified Interactions ([`js/virtual-cursor.js`](js/virtual-cursor.js), [`js/gesture-engine.js`](js/gesture-engine.js))
+- Anchors aiming on the **middle point of the palm** (`0, 5, 9, 13, 17`), locks cursor during non-pointing/transition frames, enforces anti-overlap neutral/cooldown gating (`280 ms`), and shows centered **bottom-of-screen `PICKED` / `NOW` live captions**:
+  1. **☝️ Palm Aim (`POINTING`)** — Index extended: Aim cursor from palm center without fingertip drift when opening fingers to click.
+  2. **👍 Tap Click (`THUMB TAP`)** — Tap thumb onto the side of the first finger: Crisp Left-click.
+  3. **✌️ Right (`PEACE` V)** — Swing open index + middle fingers (V-sign): Dedicated Right-click.
+  4. **🤏 Drag (`PINCH`)** — Thumb + index pinch (`ratio <= 0.40`): Dispatch real DOM drag (`mousedown`/`mousemove`/`mouseup`) to spin the 3D jellyfish or quick tap-click.
+  5. **🖐️ Scroll (`OPEN HAND`)** — Flat palm up/down: Scroll modals/pages & glide 3D camera depth.
+  6. **✋ Swap (`APP SWITCH`)** — Vertical sideways blade palm (4 fingers facing camera + thumb straight up) moved left/right: Pulse/glide 3D view or switch Windows apps via `Alt+Tab` when Desktop Bridge is active.
+  7. **3️⃣ Middle (`THREE FINGERS`)** — Middle-click & jellyfish propulsion burst.
+  8. **🤟 Double (`ROCK ON`)** — Double-click action.
+  9. **🤙 Pause (`SHAKA`)** — Pause/resume cursor tracking cleanly.
+  10. **👌 Mute (`OK SIGN`)** — Toggle Web Audio chimes.
+  11. **🔒 Lock (`CLOSED FIST`)** — Freeze cursor safely with zero accidental clicks (`THUMBS DOWN` closes dialogs / goes back).
+  12. **⏱️ Dwell (`DWELL`)** — Hold steady `1.1s` while `POINTING` for auto-click.
 
 ### 3. Lively Wallpaper *Particulate Medusae* 3D Jellyfish ([`js/jellyfish3d.js`](js/jellyfish3d.js))
 - Sculpted scalloped umbrella bell rendered with a custom **WebGL Fresnel `ShaderMaterial`**.
