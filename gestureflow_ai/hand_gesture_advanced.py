@@ -22,9 +22,9 @@ HAND_MODEL = get_resource_path("models", "gesture", "gesture_recognizer.task")
 
 MAX_HANDS = 2
 MAX_PEOPLE = 2
-DETECTION_CONFIDENCE = 0.45
-HAND_PRESENCE_CONFIDENCE = 0.45
-HAND_TRACKING_CONFIDENCE = 0.50
+DETECTION_CONFIDENCE = 0.35
+HAND_PRESENCE_CONFIDENCE = 0.35
+HAND_TRACKING_CONFIDENCE = 0.45
 HANDEDNESS_LABEL_THRESHOLD = 0.60
 HANDEDNESS_TRACK_THRESHOLD = 0.75
 HANDEDNESS_HISTORY_SIZE = 5
@@ -643,8 +643,8 @@ def _classify_3d_hand_pose(
 
     Using metric 3D landmarks makes recognition angle-tolerant compared to
     image-plane heuristics alone and supports our full desktop + slide sign set:
-    OK SIGN, PINCH, THUMB TAP, POINTING, PEACE (V), THREE FINGERS, OPEN HAND,
-    ROCK ON, SHAKA, THUMBS UP, and CLOSED FIST.
+    OK SIGN, PINCH, THUMB TAP, APP SWITCH, POINTING, PEACE (V), THREE FINGERS,
+    OPEN HAND, ROCK ON, SHAKA, THUMBS UP, and CLOSED FIST.
     """
     image = np.asarray(image_points, dtype=np.float64)
     world = np.asarray(world_points, dtype=np.float64)
@@ -677,12 +677,14 @@ def _classify_3d_hand_pose(
     )
     extended = []
     curled = []
+    finger_metrics: list[tuple[float, float, float, float]] = []
     index_metrics: tuple[float, float, float, float] | None = None
     for mcp, pip, dip, tip in finger_chains:
         pip_ang = _joint_angle(world[mcp], world[pip], world[dip])
         dip_ang = _joint_angle(world[pip], world[dip], world[tip])
         tip_palm = float(np.linalg.norm(world[tip] - palm_center) / palm_width)
         pip_palm = float(np.linalg.norm(world[pip] - palm_center) / palm_width)
+        finger_metrics.append((pip_ang, dip_ang, tip_palm, pip_palm))
         if mcp == 5:
             index_metrics = (pip_ang, dip_ang, tip_palm, pip_palm)
         is_ext = (
@@ -719,6 +721,32 @@ def _classify_3d_hand_pose(
 
     if tip_gap_ratio <= 0.39 and mid_curl and ring_curl and pinky_curl:
         return "PINCH"
+
+    # Vertical sideways blade hand (4 fingers open toward camera + thumb straight up)
+    # -> Horizontal app switching (must run before generic OPEN HAND).
+    blade_four_open = all(
+        np.isfinite(pa)
+        and np.isfinite(da)
+        and pa >= 122.0
+        and da >= 110.0
+        and tp >= 0.88
+        and tp > pp + 0.10
+        for pa, da, tp, pp in finger_metrics
+    )
+    if blade_four_open and thumb_out:
+        thumb_blade_up = (
+            float(image[4, 1]) <= float(image[2, 1]) - 0.04
+            and float(image[4, 1]) <= float(image[5, 1]) - 0.04
+        )
+        knuckle_dy = float(image[17, 1] - image[5, 1])
+        knuckle_dx = abs(float(image[17, 0] - image[5, 0]))
+        knuckles_vertical = knuckle_dy >= max(0.055, knuckle_dx * 1.35)
+        palm_nrm = np.cross(world[5] - world[0], world[17] - world[0])
+        nrm_len = float(np.linalg.norm(palm_nrm))
+        sideways_palm = nrm_len > 1e-6 and abs(float(palm_nrm[0]) / nrm_len) >= 0.60
+        tips_toward_camera = float(world[12, 2] - world[9, 2]) <= -0.020
+        if thumb_blade_up and knuckles_vertical and (sideways_palm or tips_toward_camera):
+            return "APP SWITCH"
 
     if idx_ext and mid_ext and ring_ext and pinky_ext:
         return "OPEN HAND"

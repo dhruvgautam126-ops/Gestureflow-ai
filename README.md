@@ -56,6 +56,7 @@ Powered by Google MediaPipe Gesture Recognizer ([`gesture_recognizer.task`](mode
 | `THREE FINGERS` | Middle click | Configurable in the **Tune** tab |
 | `ROCK ON` | Double click | Quick open / double-click trigger |
 | `OPEN HAND` | Scroll / slide | **Dual Scroll Engine**: choose **1-Slide / Page** or continuous **Smooth Scroll** |
+| `APP SWITCH` | Switch Windows apps | Hold vertical sideways blade palm (4 fingers facing camera, thumb straight up) & move horizontally left/right for `Alt+Tab` |
 | `THUMBS UP` | Left click (alt) | Alternate pose-locked left click |
 | `SHAKA` | Play / pause | Media play/pause toggle |
 | `OK SIGN` | Mute / unmute | System volume mute toggle |

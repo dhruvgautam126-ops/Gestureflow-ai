@@ -22,8 +22,9 @@
   - `ROCK ON`: **Double click**
   - `CLOSED FIST`: Lock / pause cursor safely
   - `THUMBS UP`: Alternate **Left click**
-- **Presentations & Media**:
+- **Presentations, Apps & Media**:
   - `OPEN HAND` (palm up / down): Move 1 slide/page at a time or scroll continuously
+  - `APP SWITCH` (vertical sideways palm with 4 fingers toward camera + thumb up): Move hand horizontally left/right for Windows `Alt+Tab` app switching (drop pose to open selected app)
   - `SHAKA` (thumb + pinky): Play / Pause media
   - `OK SIGN`: Mute / unmute volume
 - **Grab & Paste Files Across Two Wi-Fi Laptops**:

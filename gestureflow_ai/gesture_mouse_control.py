@@ -10,12 +10,13 @@ from ctypes import wintypes
 
 import numpy as np
 
-_NEUTRAL_CLICK_RESET_GESTURES = frozenset({"POINTING", "OPEN HAND", "CLOSED FIST"})
+_NEUTRAL_CLICK_RESET_GESTURES = frozenset({"POINTING", "OPEN HAND", "CLOSED FIST", "APP SWITCH"})
 _HOLD_CURSOR_GESTURES = frozenset({
     "UNKNOWN",
     "CLOSED FIST",
     "THUMBS UP",
     "THUMB TAP",
+    "APP SWITCH",
     "PEACE",
     "THREE FINGERS",
     "ROCK ON",
@@ -34,9 +35,11 @@ class GestureMouseController:
     THUMB TAP (thumb tapping on the first finger) left-clicks cleanly;
     PINCH grabs and drags (and tip-tapping + releasing inside deadzone also
     left-clicks); PEACE (opening first + middle fingers into a Victory V)
-    right-clicks; OPEN HAND releases drag and scrolls; THREE FINGERS
-    middle-clicks; ROCK ON double-clicks; SHAKA toggles play/pause; OK SIGN
-    mutes volume; CLOSED FIST safely locks/pauses the cursor.
+    right-clicks; OPEN HAND releases drag and scrolls; APP SWITCH (vertical
+    sideways palm with thumb up and fingers toward camera) switches Windows
+    apps via horizontal left/right movement; THREE FINGERS middle-clicks;
+    ROCK ON double-clicks; SHAKA toggles play/pause; OK SIGN mutes volume;
+    CLOSED FIST safely locks/pauses the cursor.
     """
 
     PINCH_DOWN_RATIO = 0.40
@@ -52,6 +55,8 @@ class GestureMouseController:
     PAGE_SCROLL_TRIGGER = 0.068
     PAGE_SCROLL_COOLDOWN = 0.55
     SMOOTH_SCROLL_INTERVAL = 0.075
+    APP_SWITCH_TRIGGER_NORM = 0.068
+    APP_SWITCH_COOLDOWN = 0.24
     CURSOR_SMOOTHING = 0.66
     CURSOR_GAIN = 1.90
     HAND_DEADZONE = 0.0010
@@ -92,6 +97,11 @@ class GestureMouseController:
         self._pending_click_hits = 0
         self._fired_click_gesture = "UNKNOWN"
         self._thumb_tap_cooldown = False
+        self._app_switch_hits = 0
+        self._app_switch_anchor_x: float | None = None
+        self._app_switch_last_at: float = 0.0
+        self._app_switch_alt_held = False
+        self._app_switch_miss_frames = 0
         self._last_source_seq: int | None = None
         self.cursor_gain = float(self.CURSOR_GAIN)
         self.cursor_smoothing = float(self.CURSOR_SMOOTHING)
@@ -158,6 +168,8 @@ class GestureMouseController:
             # Preserve the OS cursor and reacquire a fresh hand anchor later.
             self._pointer_hand_position = None
             self._reset_scroll_state()
+            if self._app_switch_alt_held and self._last_hand_seen and (now - self._last_hand_seen) >= 0.12:
+                self._release_app_switcher()
             if self._last_hand_seen and now - self._last_hand_seen >= self.LOST_HAND_RELEASE_SECONDS:
                 self._reset_tracking(release=True, keep_track=True)
             if now - self._last_hand_seen >= self.HAND_RESELECT_SECONDS:
@@ -182,10 +194,10 @@ class GestureMouseController:
         stable_gesture = stable_gesture.upper().replace("_", " ")
         candidate_gesture = str(getattr(candidate, "gesture", "UNKNOWN") or "UNKNOWN")
         candidate_gesture = candidate_gesture.upper().replace("_", " ")
-        # Precise pointer/pinch/thumb-tap poses bypass temporal history for snappy control.
+        # Precise pointer/pinch/thumb-tap/app-switch poses bypass temporal history for snappy control.
         gesture = (
             candidate_gesture
-            if candidate_gesture in {"POINTING", "PINCH", "THUMB TAP"}
+            if candidate_gesture in {"POINTING", "PINCH", "THUMB TAP", "APP SWITCH"}
             else stable_gesture
         )
         if gesture == "UNKNOWN":
@@ -376,7 +388,36 @@ class GestureMouseController:
         else:
             self._reset_scroll_state()
 
-        if first_hand_frame:
+        # Vertical sideways palm (4 fingers facing camera + thumb up): horizontal Alt+Tab app switching.
+        app_switch_active = (
+            not self._pressed
+            and not self._scroll_mode
+            and candidate_gesture == "APP SWITCH"
+        )
+        if app_switch_active:
+            self._app_switch_hits += 1
+            self._app_switch_miss_frames = 0
+            if self._app_switch_hits >= self.CONFIRM_FRAMES:
+                if self._app_switch_anchor_x is None:
+                    self._app_switch_anchor_x = anchor_x
+                else:
+                    dx = anchor_x - self._app_switch_anchor_x
+                    if abs(dx) >= self.APP_SWITCH_TRIGGER_NORM and (
+                        self._app_switch_last_at == 0.0
+                        or (now - self._app_switch_last_at) >= self.APP_SWITCH_COOLDOWN
+                    ):
+                        self._step_app_switcher(
+                            forward=(dx > 0.0),
+                            screen_point=screen_point,
+                            now=now,
+                        )
+                        self._app_switch_anchor_x = anchor_x
+        elif self._app_switch_alt_held and candidate_gesture == "UNKNOWN" and self._app_switch_miss_frames < 2:
+            self._app_switch_miss_frames += 1
+        else:
+            self._release_app_switcher()
+
+        if first_hand_frame or app_switch_active or self._app_switch_alt_held:
             self._previous_gesture = click_gesture
             self._fired_click_gesture = click_gesture
             self._pending_click_gesture = click_gesture
@@ -432,6 +473,8 @@ class GestureMouseController:
             self._notify_mode("pinch")
         elif self._scroll_mode:
             self._notify_mode("scroll")
+        elif app_switch_active or self._app_switch_alt_held or gesture == "APP SWITCH":
+            self._notify_mode("switch")
         elif gesture == "CLOSED FIST":
             self._notify_mode("locked")
         elif pointing_pose:
@@ -446,6 +489,10 @@ class GestureMouseController:
         if self._scroll_mode:
             mode_label = "1-Slide step" if self.scroll_mode == "page" else "Smooth scroll"
             return f"Open hand ({mode_label}) · Move palm up or down"
+        if self._app_switch_alt_held:
+            return "App Switcher · Move left/right, drop pose to select"
+        if gesture == "APP SWITCH":
+            return "Vertical Palm · Move left/right horizontally to switch apps"
         if gesture == "POINTING":
             return "Pointing (palm anchor) · Thumb tap: left click · V: right click"
         if gesture == "THUMB TAP":
@@ -658,6 +705,42 @@ class GestureMouseController:
         except Exception:
             pass
 
+    def _step_app_switcher(
+        self,
+        *,
+        forward: bool,
+        screen_point: tuple[int, int],
+        now: float,
+    ) -> None:
+        """Hold Alt and step Windows Alt+Tab left or right across open apps."""
+        user32 = ctypes_user32()
+        try:
+            if not self._app_switch_alt_held:
+                user32.keybd_event(0x12, 0, 0, 0)  # VK_MENU (Alt) down
+                self._app_switch_alt_held = True
+            if not forward:
+                user32.keybd_event(0x10, 0, 0, 0)  # VK_SHIFT down
+            user32.keybd_event(0x09, 0, 0, 0)      # VK_TAB down
+            user32.keybd_event(0x09, 0, 0x0002, 0) # VK_TAB up
+            if not forward:
+                user32.keybd_event(0x10, 0, 0x0002, 0)  # VK_SHIFT up
+        except Exception:
+            pass
+        self._app_switch_last_at = now
+        self._notify_click(screen_point)
+
+    def _release_app_switcher(self) -> None:
+        """Release Alt key safely so Windows switches to the highlighted app."""
+        if self._app_switch_alt_held:
+            try:
+                ctypes_user32().keybd_event(0x12, 0, 0x0002, 0)  # VK_MENU up
+            except Exception:
+                pass
+        self._app_switch_alt_held = False
+        self._app_switch_hits = 0
+        self._app_switch_anchor_x = None
+        self._app_switch_miss_frames = 0
+
     def _apply_vertical_scroll(self, points: np.ndarray, now: float | None = None) -> None:
         palm_y = self._palm_anchor(points)[1]
         if not np.isfinite(palm_y):
@@ -729,6 +812,7 @@ class GestureMouseController:
             self._last_scroll_emit_at = ts
 
     def _reset_tracking(self, *, release: bool, keep_track: bool = False) -> None:
+        self._release_app_switcher()
         if release:
             self._release_button()
         self._grab_hits = 0

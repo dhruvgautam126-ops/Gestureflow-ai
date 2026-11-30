@@ -164,6 +164,30 @@ class TestPathsAndPipeline(unittest.TestCase):
         self.assertEqual(_index_thumb_gesture(image, tap_rig), "THUMB TAP")
         self.assertEqual(_index_thumb_gesture(image, _rig({0})), "POINTING")
 
+        # Vertical sideways blade hand (4 fingers facing camera along -Z, knuckles stacked vertically, thumb up) -> APP SWITCH
+        blade_w = np.zeros((21, 3), dtype=np.float32)
+        blade_w[0] = [0.0, 0.0, 0.0]
+        blade_w[5] = [0.01, 0.06, -0.05]
+        blade_w[9] = [0.01, 0.03, -0.06]
+        blade_w[13] = [0.01, 0.0, -0.055]
+        blade_w[17] = [0.01, -0.03, -0.045]
+        blade_w[1], blade_w[2], blade_w[3], blade_w[4] = (
+            [0.01, 0.04, -0.01], [0.01, 0.08, -0.02], [0.01, 0.12, -0.03], [0.01, 0.17, -0.035]
+        )
+        for m, p, d, t, yy in (
+            (5, 6, 7, 8, 0.06),
+            (9, 10, 11, 12, 0.03),
+            (13, 14, 15, 16, 0.0),
+            (17, 18, 19, 20, -0.03),
+        ):
+            blade_w[p] = [0.01, yy, -0.095]
+            blade_w[d] = [0.01, yy, -0.135]
+            blade_w[t] = [0.01, yy, -0.170]
+        blade_img = np.full((21, 3), 0.5, dtype=np.float32)
+        blade_img[:, 0] = 0.5 + blade_w[:, 0]
+        blade_img[:, 1] = 0.5 - blade_w[:, 1] * 1.8
+        self.assertEqual(_index_thumb_gesture(blade_img, blade_w), "APP SWITCH")
+
         # Verify trained 3D MLP pose classifier loads and recognizes distinct classes.
         from gestureflow_ai.pose_classifier import predict_trained_pose
 
@@ -211,8 +235,9 @@ class _DummyUser32:
 
 class TestVerticalPalmScrollAndNewActions(unittest.TestCase):
     @staticmethod
-    def _hand(gesture: str, y: float = 0.5):
+    def _hand(gesture: str, y: float = 0.5, x: float = 0.5):
         pts = np.full((21, 3), 0.5, dtype=np.float32)
+        pts[:, 0] = x
         pts[:, 1] = y
         world = np.zeros((21, 3), dtype=np.float32)
         world[5] = [0.0, 0.0, 0.0]
@@ -508,6 +533,44 @@ class TestVerticalPalmScrollAndNewActions(unittest.TestCase):
             cushioned_dy = ctrl._target_cursor[1] - start_y
             self.assertLess(cushioned_dy, 12.0)
 
+    def test_vertical_blade_palm_switches_apps_horizontally_and_releases_alt(self) -> None:
+        dummy = _DummyUser32()
+        with patch("gestureflow_ai.gesture_mouse_control.ctypes_user32", return_value=dummy):
+            modes: list[str] = []
+            ctrl = GestureMouseController(window=None, on_mode=modes.append)
+            ctrl.active = True
+            ctrl._cursor = (500.0, 400.0)
+            ctrl._target_cursor = (500.0, 400.0)
+
+            # Confirm vertical blade pose at center without triggering keys or moving cursor.
+            ctrl.update(*self._hand("APP SWITCH", x=0.50), source_seq=1)
+            ctrl.update(*self._hand("APP SWITCH", x=0.50), source_seq=2)
+            self.assertEqual(dummy.keys, [])
+            self.assertEqual(dummy.cursor, [500, 400])
+            self.assertEqual(modes[-1], "switch")
+
+            # Swipe right -> holds Alt (0x12) + taps Tab (0x09) forward cleanly.
+            msg = ctrl.update(*self._hand("APP SWITCH", x=0.59), source_seq=3)
+            self.assertIn("app switcher", msg.lower())
+            self.assertEqual(dummy.keys, [(0x12, 0), (0x09, 0), (0x09, 0x0002)])
+            self.assertTrue(ctrl._app_switch_alt_held)
+            self.assertEqual(dummy.cursor, [500, 400])
+
+            # Cooldown allows stepping backward on deliberate left swipe -> Shift+Tab.
+            dummy.keys.clear()
+            ctrl._app_switch_last_at -= 0.30
+            ctrl.update(*self._hand("APP SWITCH", x=0.50), source_seq=4)
+            self.assertEqual(
+                dummy.keys,
+                [(0x10, 0), (0x09, 0), (0x09, 0x0002), (0x10, 0x0002)],
+            )
+
+            # Dropping to OPEN HAND immediately releases Alt (0x12, 0x0002) to commit switch.
+            dummy.keys.clear()
+            ctrl.update(*self._hand("OPEN HAND", x=0.50), source_seq=5)
+            self.assertEqual(dummy.keys, [(0x12, 0x0002)])
+            self.assertFalse(ctrl._app_switch_alt_held)
+
 
 class TestLiquidGlassAndShareUI(unittest.TestCase):
     def test_monochrome_ui_sliders_middle_click_tabs_and_clean_shutdown(self) -> None:
@@ -574,7 +637,7 @@ class TestLiquidGlassAndShareUI(unittest.TestCase):
 
         pts = np.full((21, 3), 0.5, dtype=np.float32)
         frame = np.zeros((240, 320, 3), dtype=np.uint8)
-        for gesture_name in ("PEACE", "THUMB TAP"):
+        for gesture_name in ("PEACE", "THUMB TAP", "APP SWITCH"):
             candidate = SimpleNamespace(
                 image_points=pts,
                 bbox=(100, 100, 220, 220),

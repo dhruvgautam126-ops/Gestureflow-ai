@@ -59,6 +59,7 @@ GESTURE_ACTIONS = {
     "PINCH": ("Drag / Tip tap", MINT),
     "PEACE": ("Right click (V)", AMBER),
     "OPEN HAND": ("1-Slide / Scroll", VIOLET),
+    "APP SWITCH": ("Switch apps (L/R)", CYAN),
     "THUMBS UP": ("Left click (alt)", MINT),
     "THREE FINGERS": ("Middle click", VIOLET),
     "ROCK ON": ("Double click", SKY),
@@ -909,6 +910,7 @@ class LiquidGlassWindow(DetectionWindow):
             ("ROCK ON", "Double click"),
             ("SHAKA", "Play / pause"),
             ("OK SIGN", "Mute audio"),
+            ("APP SWITCH", "Switch apps (L/R)"),
             ("THUMBS UP", "Left click (alt)"),
         )
         for row_idx, (pose, action) in enumerate(gesture_rows):
@@ -1191,7 +1193,7 @@ class LiquidGlassWindow(DetectionWindow):
             (
                 "What It Can Do",
                 "• Desktop Mouse: Pointing (palm-anchored aim), Thumb Tap on 1st finger (left click), Pinch (drag or tip-tap click), Victory V / Peace (right click), Three Fingers (middle click), Rock On (double click), Closed Fist (lock cursor).\n"
-                "• Slides & Media: Open Hand palm up/down moves 1 slide or page cleanly; Shaka toggles Play/Pause; OK Sign mutes audio.\n"
+                "• Slides & Media: Open Hand palm up/down moves 1 slide or page cleanly; Vertical Blade Palm (fingers toward camera, thumb up) swipes left/right across Windows apps; Shaka toggles Play/Pause; OK Sign mutes audio.\n"
                 "• Cross-Laptop Air-Grab & Web 3D Companion: Grab an open file or webpage with a fist on Laptop A and open your fist on Laptop B to paste & open, or drive the interactive 3D Jellyfish canvas.",
             ),
         )
@@ -1753,6 +1755,13 @@ class LiquidGlassWindow(DetectionWindow):
             elif gesture == "PEACE" and visible[8] and visible[12]:
                 cv2.line(annotated, xy[6], xy[12], (56, 189, 248), 1, cv2.LINE_AA)
                 cv2.circle(annotated, xy[12], 10, (56, 189, 248), 2, cv2.LINE_AA)
+            elif gesture == "APP SWITCH" and visible[4] and visible[5] and visible[17]:
+                cv2.line(annotated, xy[4], xy[5], (238, 211, 34), 2, cv2.LINE_AA)
+                cv2.line(annotated, xy[5], xy[17], (238, 211, 34), 2, cv2.LINE_AA)
+                if palm_in_frame:
+                    px_c, py_c = palm_xy
+                    cv2.line(annotated, (px_c - 22, py_c), (px_c - 32, py_c), (238, 211, 34), 2, cv2.LINE_AA)
+                    cv2.line(annotated, (px_c + 22, py_c), (px_c + 32, py_c), (238, 211, 34), 2, cv2.LINE_AA)
 
         if hud_summary and width >= 300:
             self._draw_hud_pill(annotated, hud_summary, hud_color)

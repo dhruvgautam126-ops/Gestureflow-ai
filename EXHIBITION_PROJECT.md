@@ -47,6 +47,7 @@ Carrying forward the lock-free capture coordinator, persistent 2-second grace ha
      - `PINCH` (Tip-to-tip `[4]`–`[8]`): Hold & move past `DRAG_DEADZONE_NORM = 0.009` to **Grab & Drag** (or quick tip-tap & release without dragging for **Left click**).
      - `PEACE` (Swinging Victory **V** — opening index + middle fingers): Dedicated **Right click** while locking the palm cursor spot.
      - `OPEN HAND`: Releases drag cleanly and activates the **Dual Scroll Engine** (`1-Slide / Page` step or damped `Smooth Scroll`).
+     - `APP SWITCH` (Vertical sideways blade palm — 4 fingers facing camera, thumb up): Swipe horizontally left/right to browse open Windows apps via `Alt+Tab`, then lower/open hand to switch directly into the chosen window.
      - `THREE FINGERS`: **Middle click** (customizable in the **Tune** tab).
      - `ROCK ON`: **Double click**.
      - `SHAKA`: **Play / Pause** media key.

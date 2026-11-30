@@ -259,6 +259,7 @@ class WaterCursorOverlay:
         "pointing": ("#38bdf8", "#a5f3fc"),
         "pinch": ("#34d399", "#a7f3d0"),
         "scroll": ("#a78bfa", "#ddd6fe"),
+        "switch": ("#22d3ee", "#a5f3fc"),
         "locked": ("#64748b", "#94a3b8"),
         "idle": ("#22d3ee", "#bae6fd"),
     }
