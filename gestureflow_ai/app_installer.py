@@ -71,6 +71,27 @@ def resolve_pythonw_executable(root: Path | None = None) -> Path:
     return Path(sys.executable)
 
 
+def resolve_launch_target(
+    root: Path | None = None,
+    extra_args: str = "",
+) -> tuple[Path, str, Path]:
+    """Return (executable, arguments, working_dir) preferring built GestureFlowAI.exe."""
+    app_root = root or get_app_root()
+    exe_candidates = [
+        app_root / "dist" / "GestureFlowAI" / "GestureFlowAI.exe",
+        app_root / "GestureFlowAI.exe",
+    ]
+    for candidate in exe_candidates:
+        if candidate.is_file():
+            return candidate, extra_args.strip(), candidate.parent
+
+    pyw = resolve_pythonw_executable(app_root)
+    base_args = "-m gestureflow_ai"
+    if extra_args.strip():
+        base_args = f"{base_args} {extra_args.strip()}"
+    return pyw, base_args, app_root
+
+
 def _startup_shortcut_path() -> Path:
     appdata = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
     return (
@@ -157,12 +178,12 @@ def set_windows_autostart(enabled: bool, root: Path | None = None) -> bool:
         startup_lnk.unlink(missing_ok=True)
         return False
     ico_path, _ = generate_app_icons(app_root)
-    pyw = resolve_pythonw_executable(app_root)
+    target_exe, target_args, target_cwd = resolve_launch_target(app_root, "--tray")
     _create_windows_shortcut(
         shortcut_path=startup_lnk,
-        target_path=pyw,
-        arguments="-m gestureflow_ai --tray",
-        working_dir=app_root,
+        target_path=target_exe,
+        arguments=target_args,
+        working_dir=target_cwd,
         icon_path=ico_path,
         description="GestureFlow AI 24/7 Background Tray & Voice Wake",
         window_style=7,
@@ -182,7 +203,9 @@ def install_windows_app(
     if sys.platform != "win32":
         return created
 
-    pyw = resolve_pythonw_executable(app_root)
+    exe_normal, args_normal, cwd_normal = resolve_launch_target(app_root)
+    exe_tray, args_tray, cwd_tray = resolve_launch_target(app_root, "--tray")
+    exe_bridge, args_bridge, cwd_bridge = resolve_launch_target(app_root, "--bridge")
     desktop_dir = _resolve_windows_desktop()
     appdata = Path(os.environ.get("APPDATA") or (Path.home() / "AppData" / "Roaming"))
     programs_dir = appdata / "Microsoft" / "Windows" / "Start Menu" / "Programs"
@@ -192,46 +215,56 @@ def install_windows_app(
         (
             "desktop",
             desktop_dir / f"{APP_NAME}.lnk",
-            "-m gestureflow_ai",
+            exe_normal,
+            args_normal,
+            cwd_normal,
             "Launch GestureFlow AI Desktop & Voice Control",
             1,
         ),
         (
             "start_menu_root",
             programs_dir / f"{APP_NAME}.lnk",
-            "-m gestureflow_ai",
+            exe_normal,
+            args_normal,
+            cwd_normal,
             "GestureFlow AI — Offline Hand Gesture & Voice Control",
             1,
         ),
         (
             "start_menu_folder",
             app_folder / f"{APP_NAME}.lnk",
-            "-m gestureflow_ai",
+            exe_normal,
+            args_normal,
+            cwd_normal,
             "GestureFlow AI — Offline Hand Gesture & Voice Control",
             1,
         ),
         (
             "start_menu_tray",
             app_folder / "GestureFlow AI (24-7 Background Tray).lnk",
-            "-m gestureflow_ai --tray",
+            exe_tray,
+            args_tray,
+            cwd_tray,
             "Start GestureFlow AI silently in the taskbar tray (24/7)",
             7,
         ),
         (
             "start_menu_bridge",
             app_folder / "GestureFlow AI (Web Desktop Bridge).lnk",
-            "-m gestureflow_ai --bridge",
+            exe_bridge,
+            args_bridge,
+            cwd_bridge,
             "Start localhost bridge for GestureFlow AI Web App",
             1,
         ),
     ]
 
-    for key, lnk_path, args, desc, win_style in targets:
+    for key, lnk_path, target_exe, args, cwd, desc, win_style in targets:
         _create_windows_shortcut(
             shortcut_path=lnk_path,
-            target_path=pyw,
+            target_path=target_exe,
             arguments=args,
-            working_dir=app_root,
+            working_dir=cwd,
             icon_path=ico_path,
             description=desc,
             window_style=win_style,
@@ -250,8 +283,8 @@ def install_windows_app(
             winreg.HKEY_CURRENT_USER,
             r"Software\Microsoft\Windows\CurrentVersion\App Paths\GestureFlow AI.exe",
         ) as key:
-            winreg.SetValueEx(key, "", 0, winreg.REG_SZ, str(pyw))
-            winreg.SetValueEx(key, "Path", 0, winreg.REG_SZ, str(app_root))
+            winreg.SetValueEx(key, "", 0, winreg.REG_SZ, str(exe_normal))
+            winreg.SetValueEx(key, "Path", 0, winreg.REG_SZ, str(cwd_normal))
     except Exception:
         pass
 

@@ -1269,6 +1269,11 @@ class LiquidGlassWindow(DetectionWindow):
                         self._set_camera_notice(f'Voice command "{ev.phrase}" -> GestureFlow open.')
                 elif ev.action == "hide":
                     self._hide_to_tray()
+                    if ev.kind == "voice":
+                        self.tray_voice.notify(
+                            "GestureFlow AI Hidden",
+                            f'Voice "{ev.phrase}" -> running in tray. Say "arise" to reopen.',
+                        )
                 elif ev.action == "mini":
                     self._restore_from_tray(to_mini=True)
                 elif ev.action == "toggle_voice":
@@ -2039,6 +2044,20 @@ def _bring_window_to_front(root: tk.Tk) -> None:
     try:
         root.update_idletasks()
         root.deiconify()
+        try:
+            root.state("normal")
+        except tk.TclError:
+            pass
+        if sys.platform == "win32":
+            try:
+                hwnd = int(root.winfo_id())
+                # If winfo_id() is a child frame, walk up to top-level parent
+                parent_hwnd = ctypes.windll.user32.GetParent(hwnd)
+                target_hwnd = parent_hwnd or hwnd
+                ctypes.windll.user32.ShowWindow(target_hwnd, 9)  # SW_RESTORE
+                ctypes.windll.user32.SetForegroundWindow(target_hwnd)
+            except Exception:
+                pass
         root.lift()
         root.attributes("-topmost", True)
         root.update()

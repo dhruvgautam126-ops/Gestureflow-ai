@@ -22,7 +22,9 @@ VOICE_ARISE_PHRASES: tuple[str, ...] = (
     "show gestureflow",
     # Short wake words the user may naturally say
     "arise",
+    "a rise",
     "gestureflow",
+    "open app",
     "gesture flow arise",
     "gesture flow open",
     "open gesture flow",
@@ -37,6 +39,10 @@ VOICE_CLOSE_PHRASES: tuple[str, ...] = (
     "gestureflow hide",
     "close gesture flow",
     "hide gesture flow",
+    # Short close words the user may naturally say
+    "close",
+    "close app",
+    "hide app",
 )
 
 VOICE_MINI_PHRASES: tuple[str, ...] = (
@@ -63,7 +69,7 @@ def normalize_voice_phrase(phrase: str) -> str:
 def parse_voice_phrase(
     phrase: str,
     confidence: float = 1.0,
-    min_confidence: float = 0.72,
+    min_confidence: float = 0.48,
 ) -> str | None:
     """Map an offline recognized phrase + confidence to 'show', 'hide', 'mini', or None."""
     if confidence < min_confidence:
@@ -235,8 +241,8 @@ try {{
         $grammar = New-Object System.Speech.Recognition.Grammar($gb)
         $engine.LoadGrammar($grammar)
         $engine.SetInputToDefaultAudioDevice()
-        $engine.BabbleTimeout = [TimeSpan]::FromSeconds(1.5)
-        $engine.EndSilenceTimeout = [TimeSpan]::FromMilliseconds(450)
+        $engine.BabbleTimeout = [TimeSpan]::FromSeconds(3.0)
+        $engine.EndSilenceTimeout = [TimeSpan]::FromMilliseconds(350)
         $engine.Add_SpeechRecognized({{
             param($sender, $args)
             if ($null -ne $args -and $null -ne $args.Result) {{
@@ -351,7 +357,7 @@ class TrayVoiceController:
         enable_voice: bool = True,
         autostart_enabled: bool = False,
         icon_path: str | None = None,
-        min_confidence: float = 0.72,
+        min_confidence: float = 0.48,
         enabled: bool | None = None,
         cooldown_seconds: float = 1.4,
     ) -> None:

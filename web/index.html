@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
-  <title>🌊 GestureFlow AI — In-Browser Hand Gesture &amp; 3D Jellyfish</title>
+  <title>GestureFlow AI — Optical Hand Tracking &amp; 3D Studio</title>
 
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🌊</text></svg>">
 
@@ -26,7 +26,7 @@
     <div class="jellyfish-ambient-vignette"></div>
     <div class="jellyfish-ambient-lighting" id="ambient-lighting"></div>
     <div class="jellyfish-hint" id="jellyfish-hint">
-      <span>🖱️ Drag or 🤏 pinch to spin jellyfish 360° • 💧 Click for pulse</span>
+      <span>Drag or pinch to orbit 360° · Click canvas for pulse</span>
     </div>
   </div>
 
@@ -75,33 +75,28 @@
         </div>
         <div class="brand-info">
           <div class="brand-title">
-            <span>🌊 GestureFlow</span> <span class="badge-ai">AI</span>
+            <span>GestureFlow</span> <span class="badge-ai">AI</span>
           </div>
-          <div class="brand-subtitle">Pure Browser Hand Tracking ✨</div>
+          <div class="brand-subtitle">Local optical hand tracking</div>
         </div>
       </div>
     </div>
 
     <div class="header-center">
-      <div class="rgb-flow-pill">
-        <span class="rgb-dot"></span>
-        <span>🌈 Flowing RGB Active</span>
-      </div>
       <div class="device-pill" id="device-pill">
         <span class="pill-dot"></span>
-        <span id="device-type-label">💻 Detecting Platform...</span>
+        <span id="device-type-label">Detecting platform</span>
       </div>
       <div class="fps-pill" id="fps-pill">
-        <span>⚡</span>
         <span class="fps-num" id="fps-counter">60</span>
-        <span class="fps-text">FPS</span>
+        <span class="fps-text">fps</span>
       </div>
     </div>
 
     <div class="header-right">
       <!-- Camera Toggle -->
-      <button id="btn-toggle-camera" class="btn btn-primary btn-glow" title="Toggle Physical Camera Stream">
-        <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <button id="btn-toggle-camera" class="btn btn-primary" title="Toggle Camera Stream">
+        <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
           <path d="M23 7l-7 5 7 5V7z"/>
           <rect x="1" y="5" width="15" height="14" rx="2" ry="2"/>
         </svg>
@@ -110,8 +105,11 @@
 
       <!-- External / Built-In Camera Switcher -->
       <div class="cam-switcher-wrap" id="cam-switcher-wrap">
-        <button id="btn-switch-camera" class="btn btn-secondary glass-btn-text cam-switcher-btn" title="Choose External / Integrated Camera" aria-haspopup="listbox" aria-expanded="false">
-          <span class="cam-switcher-icon">📷</span>
+        <button id="btn-switch-camera" class="btn btn-secondary glass-btn-text cam-switcher-btn" title="Choose External or Integrated Camera" aria-haspopup="listbox" aria-expanded="false">
+          <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+            <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+            <circle cx="12" cy="13" r="4"/>
+          </svg>
           <span id="cam-switcher-name" class="cam-switcher-name hide-xs">Default Camera</span>
           <span class="cam-switcher-arrow" aria-hidden="true">▾</span>
         </button>
@@ -120,17 +118,17 @@
 
       <!-- Modules, Gestures & Offline Guide -->
       <button id="btn-features-modal" class="btn btn-secondary glass-btn-text" title="View Gesture Module, Controls, Voice & Offline Guide">
-        <span>✨ <span class="hide-xs">Guide</span></span>
+        <span class="hide-xs">Guide</span>
       </button>
 
       <!-- Full Desktop Cursor Bridge -->
       <button id="btn-desktop-modal" class="btn btn-secondary glass-btn-text" title="Control Full Windows Desktop Cursor">
-        <span id="btn-desktop-label">🖥️ <span class="hide-xs">Desktop</span></span>
+        <span id="btn-desktop-label"><span class="hide-xs">Desktop</span></span>
       </button>
 
       <!-- Connect Other Devices / Share -->
       <button id="btn-devices-modal" class="btn btn-secondary glass-btn-text" title="Use on Mobile, Tablet &amp; Other Devices">
-        <span>📱 <span class="hide-xs">Other Devices</span></span>
+        <span class="hide-xs">Devices</span>
       </button>
 
       <!-- Sound Mute/Unmute -->
@@ -164,12 +162,12 @@
     <div class="camera-floating-window glass-card" id="camera-window">
       <div class="card-header-bar" id="camera-window-handle">
         <div class="header-title">
-          <span class="live-dot pulse"></span>
-          <span>📹 Webcam Hand Tracker</span>
+          <span class="live-dot"></span>
+          <span>Camera Feed</span>
         </div>
         <div class="header-actions">
           <select id="camera-select" class="cam-select" title="Switch External / Integrated Camera"><option value="">Default Camera</option></select>
-          <button class="win-btn" id="btn-cam-mirror" title="Toggle Mirror">🔄</button>
+          <button class="win-btn" id="btn-cam-mirror" title="Toggle Mirror">⇄</button>
           <button class="win-btn" id="btn-cam-minimize" title="Minimize/Maximize">−</button>
         </div>
       </div>
@@ -179,17 +177,16 @@
         <canvas id="landmark-canvas"></canvas>
 
         <div class="camera-placeholder" id="camera-placeholder">
-          <div class="placeholder-icon">📷</div>
-          <div class="placeholder-title" id="cam-placeholder-title">Physical Camera Required</div>
-          <div class="placeholder-desc" id="cam-placeholder-desc">Click "Start Camera" to enable native browser gesture control.</div>
-          <button class="btn btn-secondary btn-sm" id="btn-cam-activate">🎥 Allow Camera</button>
-          <div class="placeholder-hint">⚡ Works on PC, Mac, iPad, iPhone &amp; Android</div>
+          <div class="placeholder-title" id="cam-placeholder-title">Camera inactive</div>
+          <div class="placeholder-desc" id="cam-placeholder-desc">Start your camera to track 21 hand landmarks locally in the browser</div>
+          <button class="btn btn-secondary btn-sm" id="btn-cam-activate">Allow Camera</button>
+          <div class="placeholder-hint">Runs locally on Windows, macOS, iOS, and Android</div>
         </div>
 
         <div class="cam-overlay-status" id="cam-overlay-status">
-          <span id="cam-resolution">📐 640×480</span>
-          <span class="separator">•</span>
-          <span id="cam-hands-detected">🙌 0 Hands Detected</span>
+          <span id="cam-resolution">640×480</span>
+          <span class="separator">·</span>
+          <span id="cam-hands-detected">0 hands</span>
         </div>
       </div>
     </div>
@@ -197,17 +194,17 @@
     <!-- FLOATING GESTURE STATUS HUD -->
     <div class="gesture-hud glass-card" id="gesture-hud">
       <div class="gesture-main-row">
-        <div class="gesture-icon-orb" id="gesture-orb">🖐️</div>
+        <div class="gesture-icon-orb" id="gesture-orb"></div>
         <div class="gesture-info-group">
-          <div class="gesture-label-sm">✨ Current Gesture</div>
-          <div class="gesture-name" id="gesture-name">NO HAND DETECTED</div>
+          <div class="gesture-label-sm">Current gesture</div>
+          <div class="gesture-name" id="gesture-name">No hand detected</div>
           <div class="gesture-action" id="gesture-action">Show your hand to the camera</div>
         </div>
       </div>
 
       <div class="pinch-meter-section">
         <div class="meter-header">
-          <span>🤏 Pinch Proximity</span>
+          <span>Pinch proximity</span>
           <span id="pinch-value">1.00</span>
         </div>
         <div class="meter-track">
@@ -217,18 +214,18 @@
       </div>
 
       <div class="gesture-chips-strip">
-        <span class="chip" data-gesture="POINTING" title="Palm-anchored cursor aim">☝️ Palm Aim</span>
-        <span class="chip" data-gesture="THUMB TAP" title="Tap thumb onto 1st finger to left-click">👍 Tap Click</span>
-        <span class="chip" data-gesture="PEACE" title="Swing V-sign (2 fingers) to right-click">✌️ Right (V)</span>
-        <span class="chip" data-gesture="PINCH" title="Pinch to drag 3D jellyfish or tap-click">🤏 Drag</span>
-        <span class="chip" data-gesture="OPEN HAND" title="Flat palm moves up/down to scroll">🖐️ Scroll</span>
-        <span class="chip" data-gesture="APP SWITCH" title="Vertical sideways palm swipe L/R to switch apps/views">✋ Swap</span>
-        <span class="chip" data-gesture="THREE FINGERS" title="Three fingers open for middle-click/pulse">3️⃣ Middle</span>
-        <span class="chip" data-gesture="ROCK ON" title="Rock-On sign to double-click">🤟 Double</span>
-        <span class="chip" data-gesture="SHAKA" title="Thumb + pinky to pause/resume tracking">🤙 Pause</span>
-        <span class="chip" data-gesture="OK SIGN" title="OK sign to mute/unmute audio">👌 Mute</span>
-        <span class="chip" data-gesture="CLOSED FIST" title="Fist safely locks cursor in place">🔒 Lock</span>
-        <span class="chip" data-gesture="DWELL" title="Hold steady 1.1s while pointing for auto-click">⏱️ Dwell</span>
+        <span class="chip" data-gesture="POINTING" title="Palm-anchored cursor aim">Palm Aim</span>
+        <span class="chip" data-gesture="THUMB TAP" title="Tap thumb onto 1st finger to left-click">Tap Click</span>
+        <span class="chip" data-gesture="PEACE" title="Swing V-sign (2 fingers) to right-click">Right (V)</span>
+        <span class="chip" data-gesture="PINCH" title="Pinch to drag 3D jellyfish or tap-click">Pinch Drag</span>
+        <span class="chip" data-gesture="OPEN HAND" title="Flat palm moves up/down to scroll">Scroll</span>
+        <span class="chip" data-gesture="APP SWITCH" title="Vertical sideways palm swipe L/R to switch apps/views">App Switch</span>
+        <span class="chip" data-gesture="THREE FINGERS" title="Three fingers open for middle-click/pulse">Middle</span>
+        <span class="chip" data-gesture="ROCK ON" title="Rock-On sign to double-click">Double Click</span>
+        <span class="chip" data-gesture="SHAKA" title="Thumb + pinky to pause/resume tracking">Pause</span>
+        <span class="chip" data-gesture="OK SIGN" title="OK sign to mute/unmute audio">Mute</span>
+        <span class="chip" data-gesture="CLOSED FIST" title="Fist safely locks cursor in place">Lock</span>
+        <span class="chip" data-gesture="DWELL" title="Hold steady 1.1s while pointing for auto-click">Dwell</span>
       </div>
     </div>
 
@@ -241,46 +238,45 @@
     <div class="modal-card glass-card">
       <div class="modal-header">
         <div class="modal-title">
-          <span class="modal-icon">📱</span>
-          <h3>Use on Other Devices (Phone, Tablet, PC)</h3>
+          <h3>Use on Other Devices</h3>
         </div>
         <button class="btn-close" id="btn-close-devices" title="Close">×</button>
       </div>
       <div class="modal-body">
         <p class="modal-subtitle">
-          🚀 GestureFlow AI runs 100% natively in any browser with only a physical camera required.
+          GestureFlow AI runs locally in any browser with a camera attached.
         </p>
 
         <div class="device-access-box">
           <div class="access-row">
-            <span class="access-label">🔗 Current URL:</span>
+            <span class="access-label">Current URL</span>
             <code class="access-url" id="current-url-display">https://dhruvgautam126-ops.github.io/Gestureflow-ai/</code>
-            <button class="btn btn-sm btn-secondary" id="btn-copy-url">📋 Copy</button>
+            <button class="btn btn-sm btn-secondary" id="btn-copy-url">Copy</button>
           </div>
           <div class="access-instruction">
-            <strong>📶 To use on Mobile / Tablet:</strong>
+            <strong>Mobile and tablet setup</strong>
             <ol>
-              <li>Make sure your phone or tablet is online (or on the same Wi-Fi for localhost).</li>
-              <li>Open Safari (iPhone/iPad) or Chrome (Android) and visit this URL.</li>
-              <li>Tap <strong>🎥 Start Camera</strong> and allow camera permissions.</li>
-              <li>Show your hand to aim ☝️, pinch 🤏 to spin the 3D jellyfish, and enjoy! ✨</li>
+              <li>Connect your phone or tablet to the internet, or to the same Wi-Fi for localhost.</li>
+              <li>Open Safari (iOS/iPadOS) or Chrome (Android) and visit this URL.</li>
+              <li>Tap <strong>Start Camera</strong> and grant camera permission.</li>
+              <li>Aim with your palm and pinch to orbit the 3D jellyfish.</li>
             </ol>
           </div>
         </div>
 
         <div class="device-tips-grid">
           <div class="tip-card">
-            <h4>📱 Mobile (iOS / Android)</h4>
-            <p>Runs directly in Safari or Chrome using front-facing selfie camera or rear camera.</p>
+            <h4>Mobile (iOS / Android)</h4>
+            <p>Runs in Safari or Chrome using either the front selfie camera or rear camera.</p>
           </div>
           <div class="tip-card">
-            <h4>💻 PC &amp; Mac</h4>
-            <p>Works with built-in webcams, USB cameras, or Apple Continuity Camera.</p>
+            <h4>PC and Mac</h4>
+            <p>Works with built-in webcams, external USB cameras, or Apple Continuity Camera.</p>
           </div>
         </div>
       </div>
       <div class="modal-footer">
-        <button class="btn btn-primary" id="btn-devices-done">✅ Done</button>
+        <button class="btn btn-primary" id="btn-devices-done">Done</button>
       </div>
     </div>
   </div>
@@ -296,11 +292,17 @@
 
   <!-- Tech Stack Drawer + Branding -->
   <div class="tech-stack-panel">
-    <button class="tech-stack-toggle" id="btn-tech-stack" title="Powered By Tech Stack">⚡</button>
+    <button class="tech-stack-toggle" id="btn-tech-stack" title="Architecture &amp; Stack" aria-label="Architecture and stack">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+        <polygon points="12 2 2 7 12 12 22 7 12 2"/>
+        <polyline points="2 17 12 22 22 17"/>
+        <polyline points="2 12 12 17 22 12"/>
+      </svg>
+    </button>
     <div class="tech-stack-drawer" id="tech-stack-drawer" hidden>
       <div class="tech-stack-head">
-        <h4>⚡ Powered by</h4>
-        <span class="tech-stack-years">100% Client-Side • 0 Backend</span>
+        <h4>Client-side stack</h4>
+        <span class="tech-stack-years">Zero backend</span>
       </div>
       <div class="tech-badge-grid">
         <div class="tech-badge">
@@ -334,7 +336,7 @@
   <!-- Xpress Brand Mark (Hero Bottom Left) -->
   <div class="xpress-bubble" aria-hidden="true">
     <canvas id="xpress-canvas" width="44" height="44"></canvas>
-    <div class="bubble-text">Made with ❤️ Xpress<br>✨ · GestureFlow AI · ✨</div>
+    <div class="bubble-text">Xpress · GestureFlow AI</div>
   </div>
 
   <!-- ======================================================== -->
@@ -344,45 +346,44 @@
     <div class="modal-card glass-card">
       <div class="modal-header">
         <div class="modal-title">
-          <span class="modal-icon">🖥️</span>
-          <h3>Full Windows Desktop Cursor Access</h3>
+          <h3>Desktop Cursor Access</h3>
         </div>
         <button class="btn-close" id="btn-close-desktop" title="Close">×</button>
       </div>
       <div class="modal-body">
         <p class="modal-subtitle">
-          Browsers isolate web tabs from moving your OS mouse across other apps. Use either method below for full Windows cursor control:
+          Browsers isolate web tabs from moving your OS cursor across other windows. Connect the local bridge or launch the native desktop app for full control.
         </p>
 
         <div class="device-access-box">
           <div class="access-row">
-            <span class="access-label">🌉 Bridge Status:</span>
+            <span class="access-label">Bridge status</span>
             <span class="bridge-status-pill" id="bridge-status-text">Disconnected</span>
           </div>
           <div class="bridge-connect-row">
             <input type="text" id="bridge-token-input" class="bridge-token-input" placeholder="Paste 8-char Token from Run_Desktop_Bridge.bat" maxlength="24" autocomplete="off">
-            <button class="btn btn-primary btn-sm" id="btn-bridge-connect">🔗 Connect Desktop</button>
-            <button class="btn btn-danger btn-sm hidden" id="btn-bridge-disconnect">🛑 Disconnect</button>
+            <button class="btn btn-primary btn-sm" id="btn-bridge-connect">Connect Desktop</button>
+            <button class="btn btn-danger btn-sm hidden" id="btn-bridge-disconnect">Disconnect</button>
           </div>
           <div class="access-instruction">
-            <strong>⚡ Option A — Control Desktop From This Website:</strong>
+            <strong>Option A — Control desktop from this browser</strong>
             <ol>
-              <li>Download or open the GestureFlow AI folder on Windows.</li>
-              <li>Double-click <code>Run_Desktop_Bridge.bat</code> (or run <code>python -m gestureflow_ai --bridge</code>).</li>
-              <li>Copy the <strong>Session Token</strong> shown in the bridge terminal, paste above, and click <strong>Connect Desktop</strong>.</li>
+              <li>Open the GestureFlow AI folder on Windows.</li>
+              <li>Run <code>Run_Desktop_Bridge.bat</code> (or <code>python -m gestureflow_ai --bridge</code>).</li>
+              <li>Paste the session token shown in the terminal above and click <strong>Connect Desktop</strong>.</li>
             </ol>
           </div>
         </div>
 
         <div class="device-access-box">
           <div class="access-instruction">
-            <strong>🚀 Option B — Standalone Native Desktop App (Lowest Latency):</strong>
-            <p style="margin-top:4px;">Double-click <code>Run_GestureFlow_AI.bat</code> (or run <code>python -m gestureflow_ai</code>) for direct native Windows cursor injection, the calibrated 3D pose engine (including palm-anchored aiming, Thumb-Tap Left Click, V-Sign Right Click &amp; Vertical Palm App Switch), Mini Floating Video Window, and Wi-Fi Air-Grab file sharing.</p>
+            <strong>Option B — Standalone desktop app (lowest latency)</strong>
+            <p style="margin-top:4px;">Launch <code>GestureFlowAI.exe</code> or <code>Run_GestureFlow_AI.bat</code> for direct native OS cursor control, calibrated 3D pose classification, Mini Floating Video Window, offline voice wake, and Wi-Fi Air-Grab file sharing.</p>
           </div>
         </div>
       </div>
       <div class="modal-footer">
-        <button class="btn btn-primary" id="btn-desktop-done">✅ Done</button>
+        <button class="btn btn-primary" id="btn-desktop-done">Done</button>
       </div>
     </div>
   </div>
@@ -394,37 +395,36 @@
     <div class="modal-card glass-card">
       <div class="modal-header">
         <div class="modal-title">
-          <span class="modal-icon">✨</span>
-          <h3>GestureFlow AI — Complete Offline App &amp; Gesture Guide</h3>
+          <h3>GestureFlow AI — Offline App &amp; Gesture Guide</h3>
         </div>
         <button class="btn-close" id="btn-close-features" title="Close">×</button>
       </div>
       <div class="modal-body">
         <p class="modal-subtitle">
-          🚀 Touchless human-computer interaction powered 100% locally on your CPU in the Windows Desktop App (`python -m gestureflow_ai`), paired with this real-time 3D Jellyfish web studio.
+          Touchless human-computer interaction running locally on your CPU in the Windows and macOS desktop app, paired with this 3D Jellyfish web studio.
         </p>
 
         <div class="features-grid">
           <div class="tip-card">
-            <h4>🧠 Gesture Module &amp; Offline Engine</h4>
-            <p>Hybrid 3D landmark geometry + calibrated 26-feature MLP classifier + MediaPipe Hands. Desktop App, native bottom-center captions, and Air-Grab work 100% without internet (zero cloud uploads).</p>
+            <h4>Gesture module &amp; offline engine</h4>
+            <p>Hybrid 3D landmark geometry, calibrated 26-feature MLP classifier, and MediaPipe Hands. Desktop app, native bottom-center captions, and Air-Grab work offline without internet.</p>
           </div>
           <div class="tip-card">
-            <h4>🖥️ Glass Desktop App, Tray &amp; Voice</h4>
-            <p>Crystal clear translucent UI + Mini PiP mode. Say <strong>"GestureFlow arise"</strong> to pop open on screen or <strong>"GestureFlow close"</strong> to run silently in the taskbar tray via offline Windows speech.</p>
+            <h4>Desktop app, tray &amp; voice wake</h4>
+            <p>Translucent glass UI with Mini PiP mode and 24/7 taskbar tray residency. Say <strong>"arise"</strong> or <strong>"GestureFlow arise"</strong> to open, and <strong>"close"</strong> or <strong>"GestureFlow close"</strong> to hide to tray.</p>
           </div>
           <div class="tip-card">
-            <h4>🎯 Palm Anchor, Point Thumb &amp; Left Click</h4>
-            <p>Cursor aims from the <strong>center of your palm</strong> with a fixed fingertip mark so tapping fingers never jerks the aim. <strong>Thumb Tap</strong> on the 1st finger triggers <strong>Left Click</strong>; <strong>Pinch</strong> grabs/drags or tip-clicks; hold steady 1.1s for <strong>Tick / Dwell Click</strong>.</p>
+            <h4>Palm anchor, thumb tap &amp; left click</h4>
+            <p>Cursor aims from the <strong>center of your palm</strong> so tapping fingers never jerks the pointer. <strong>Thumb Tap</strong> triggers Left Click; <strong>Pinch</strong> drags or tip-clicks; holding 1.1s triggers Dwell Click.</p>
           </div>
           <div class="tip-card">
-            <h4>✌️ V-Right, 3-Middle, Rock-Double, Scroll &amp; App Switch</h4>
-            <p><strong>Victory V</strong> = Right Click • <strong>Three Fingers</strong> = Middle Click • <strong>Rock On</strong> = Double Click • <strong>Open Hand</strong> = 1-Slide / Smooth Scroll • <strong>Vertical Sideways Blade Palm (Thumb Up)</strong> = Horizontal <code>Alt+Tab</code> App Switch • <strong>Closed Fist</strong> = Cursor Lock &amp; LAN Air-Grab.</p>
+            <h4>Right, middle, double click &amp; app switch</h4>
+            <p><strong>Victory V</strong> = Right Click · <strong>Three Fingers</strong> = Middle Click · <strong>Rock On</strong> = Double Click · <strong>Open Hand</strong> = 1-Slide / Smooth Scroll · <strong>Vertical Sideways Blade Palm (Thumb Up)</strong> = Horizontal <code>Alt+Tab</code> App Switch · <strong>Closed Fist</strong> = Cursor Lock &amp; LAN Air-Grab.</p>
           </div>
         </div>
       </div>
       <div class="modal-footer">
-        <button class="btn btn-primary" id="btn-features-done">✅ Done</button>
+        <button class="btn btn-primary" id="btn-features-done">Done</button>
       </div>
     </div>
   </div>

@@ -11,6 +11,7 @@ datas = [
     (str(project_root / "models" / "gesture" / "gesture_recognizer.task"), "models/gesture"),
     (str(project_root / "models" / "gesture" / "pose_classifier.npz"), "models/gesture"),
     (str(project_root / "models" / "gesture" / "README.md"), "models/gesture"),
+    (str(project_root / "gestureflow_ai" / "assets"), "gestureflow_ai/assets"),
     (str(project_root / "LICENSES"), "LICENSES"),
     (str(project_root / "README.md"), "."),
     (str(project_root / "GUIDE.md"), "."),
@@ -24,6 +25,9 @@ a = Analysis(
     hiddenimports=mp_hiddenimports + [
         "gestureflow_ai.pose_classifier",
         "gestureflow_ai.air_grab",
+        "gestureflow_ai.tray_and_voice",
+        "gestureflow_ai.app_installer",
+        "gestureflow_ai.single_instance",
         "gestureflow_ai.ui.liquid_glass_window",
         "gestureflow_ai.ui.device_share_window",
         "gestureflow_ai.ui.water_effects",
@@ -37,12 +41,15 @@ a = Analysis(
 )
 pyz = PYZ(a.pure)
 
+ico_file = project_root / "gestureflow_ai" / "assets" / "GestureFlowAI.ico"
+
 exe = EXE(
     pyz,
     a.scripts,
     [],
     exclude_binaries=True,
     name="GestureFlowAI",
+    icon=str(ico_file) if ico_file.is_file() else None,
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
