@@ -274,7 +274,7 @@ class MainWindow(ttk.Frame):
         self.gesture_control_button.grid(row=2, column=0, sticky="ew", pady=(6, 0))
         self.gesture_guide = ttk.Label(
             hand_frame,
-            text="POINTING: index + thumb open; aim with index tip\nPINCH: hold/drag  ·  OPEN HAND: release + move palm up/down scroll\nTHUMBS UP: left-click  ·  CLOSED FIST: right-click",
+            text="POINTING: index + thumb open; aim with index tip\nPINCH: hold/drag  ·  OPEN HAND: release + move palm up/down scroll\nTHUMBS UP: left-click  ·  PEACE (2 fingers open): right-click",
             font=("Segoe UI", 8),
             foreground=MUTED,
             anchor="center",

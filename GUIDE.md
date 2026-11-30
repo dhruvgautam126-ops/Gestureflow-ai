@@ -14,8 +14,8 @@
   - `POINTING`: Aim cursor (`60 Hz` smooth interpolation)
   - `PINCH`: Grab & drag
   - `THUMBS UP`: Left click
-  - `THREE FINGERS`: Right click
-  - `PEACE`: Middle click
+  - `PEACE`: Right click (2 fingers open)
+  - `THREE FINGERS`: Middle click
   - `ROCK ON`: Double click
   - `CLOSED FIST`: Lock / pause cursor safely
 - **Presentations & Media**:

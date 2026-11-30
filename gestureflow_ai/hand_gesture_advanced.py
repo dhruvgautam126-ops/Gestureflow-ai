@@ -41,7 +41,7 @@ PERSON_TRACK_REID_MAX_SPEED = 900.0
 PERSON_TRACK_AMBIGUITY_MARGIN = 0.15
 GESTURE_HISTORY_SIZE = 3
 GESTURE_CONFIRM_HITS = 2
-FRAME_SAMPLE_INTERVAL = 1.0 / 35.0
+FRAME_SAMPLE_INTERVAL = 1.0 / 60.0
 POSE_INFERENCE_EVERY_N_FRAMES = 8
 MAX_POSE_ASSOCIATION_AGE = 0.85
 HAND_INFERENCE_MAX_WIDTH = 400
@@ -202,7 +202,7 @@ class AdvancedHandDetectionWorker:
         self._processing_fps = 0.0
         self._frame: np.ndarray | None = None
         self._coordinator_generation = 0
-        self._landmark_smoothing = 0.60
+        self._landmark_smoothing = 0.45
 
     def set_landmark_smoothing(self, amount: float) -> None:
         """Set temporal landmark smoothing strength in [0.0, 0.9] (0 = raw, 0.9 = ultra smooth)."""
@@ -624,7 +624,7 @@ def _classify_3d_hand_pose(
     *,
     neural_label: str = UNKNOWN,
 ) -> str | None:
-    """Classify 10 orthogonal hand gestures using 3D joint geometry + model hint.
+    """Classify 10 orthogonal hand gestures using 3D joint geometry + MLP/model hint.
 
     Using metric 3D landmarks makes recognition angle-tolerant compared to
     image-plane heuristics alone and supports our full desktop + slide sign set:
@@ -670,16 +670,15 @@ def _classify_3d_hand_pose(
         is_ext = (
             np.isfinite(pip_ang)
             and np.isfinite(dip_ang)
-            and pip_ang >= 142.0
-            and dip_ang >= 132.0
+            and pip_ang >= 136.0
+            and dip_ang >= 126.0
             and tip_palm >= 0.78
             and tip_palm > pip_palm + 0.04
         )
         is_curl = (not is_ext) and (
             not np.isfinite(pip_ang)
-            or pip_ang <= 138.0
-            or tip_palm <= 1.15
-            or tip_palm <= pip_palm + 0.12
+            or (pip_ang <= 124.0 and tip_palm <= 1.05)
+            or tip_palm <= pip_palm + 0.03
         )
         extended.append(is_ext)
         curled.append(is_curl)
@@ -727,13 +726,13 @@ def _classify_3d_hand_pose(
         thumb_vertical_up = dy <= -0.05 and abs(dx) <= abs(dy) * 1.15
         if thumb_out and (neural_label == "THUMBS UP" or thumb_vertical_up):
             return "THUMBS UP"
-        if neural_label == "CLOSED FIST" or thumb_palm <= 0.90:
+        if neural_label == "CLOSED FIST" or (not thumb_out and thumb_palm <= 0.80):
             return "CLOSED FIST"
 
     trained_label, _conf = predict_trained_pose(
         image,
         world,
-        min_confidence=0.72,
+        min_confidence=0.68,
     )
     if trained_label is not None:
         return trained_label
@@ -1730,7 +1729,7 @@ def _apply_hand_candidate(
     # Velocity-adaptive exponential smoothing on 21-point landmarks reduces
     # MediaPipe micro-jitter while preserving fast-motion responsiveness.
     smooth = float(max(0.0, min(0.9, smoothing_strength)))
-    base_alpha = 1.0 - smooth * 0.72
+    base_alpha = 1.0 - smooth * 0.62
     if (
         smooth > 0.0
         and candidate.image_points.shape == (21, 3)
@@ -1742,9 +1741,9 @@ def _apply_hand_candidate(
         delta = float(np.mean(dists))
         # Reject sudden single-frame MediaPipe landmark spikes (>25% frame jump).
         if delta > 0.25 and elapsed < 0.08:
-            alpha = 0.22
+            alpha = 0.28
         else:
-            alpha = float(np.clip(base_alpha + delta * 14.0, base_alpha, 0.94))
+            alpha = float(np.clip(base_alpha + delta * 14.0, base_alpha, 0.96))
         track.smoothed_image_points = (
             alpha * candidate.image_points + (1.0 - alpha) * track.smoothed_image_points
         ).astype(np.float32)
@@ -1759,7 +1758,7 @@ def _apply_hand_candidate(
         and track.smoothed_world_points.shape == (21, 3)
         and 0.0 < elapsed <= 0.35
     ):
-        alpha_w = float(np.clip(base_alpha + 0.05, 0.25, 0.92))
+        alpha_w = float(np.clip(base_alpha + 0.18, 0.42, 0.96))
         track.smoothed_world_points = (
             alpha_w * candidate.world_points + (1.0 - alpha_w) * track.smoothed_world_points
         ).astype(np.float32)

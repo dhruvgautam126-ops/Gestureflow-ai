@@ -172,5 +172,73 @@ class TestDeviceSharingProtocol(unittest.TestCase):
         self.assertEqual(list(pull_dir.glob(".incoming-*.part")), [])
 
 
+class TestAirGrabResolution(unittest.TestCase):
+    def test_title_filename_extraction_handles_app_prefixes(self) -> None:
+        from gestureflow_ai.air_grab import _extract_title_filenames
+
+        self.assertIn(
+            "report.pdf",
+            _extract_title_filenames("Adobe Acrobat Reader - report.pdf"),
+        )
+        self.assertIn(
+            "README.md",
+            _extract_title_filenames("Visual Studio Code - README.md"),
+        )
+        self.assertIn(
+            "slides.pptx",
+            _extract_title_filenames("slides.pptx - PowerPoint"),
+        )
+
+    def test_resolve_window_title_finds_file_in_cwd(self) -> None:
+        import os
+        from gestureflow_ai.air_grab import _resolve_file_from_window_title
+
+        with tempfile.TemporaryDirectory() as tmp:
+            doc = Path(tmp) / "expo_deck.pdf"
+            doc.write_bytes(b"%PDF-1.4")
+            prev_cwd = Path.cwd()
+            try:
+                os.chdir(tmp)
+                resolved = _resolve_file_from_window_title("Viewer - expo_deck.pdf")
+            finally:
+                os.chdir(prev_cwd)
+            self.assertEqual(resolved, doc)
+
+    def test_win32_clipboard_apis_use_64bit_pointer_types_on_windows(self) -> None:
+        import os
+        from ctypes import wintypes
+        from gestureflow_ai.air_grab import _win32_clipboard_apis
+
+        if os.name != "nt":
+            self.skipTest("Windows-only ctypes check")
+        user32, kernel32, _shell32 = _win32_clipboard_apis()
+        self.assertEqual(user32.GetClipboardData.restype, wintypes.HANDLE)
+        self.assertEqual(kernel32.GlobalLock.restype, wintypes.LPVOID)
+        self.assertEqual(user32.GetForegroundWindow.restype, wintypes.HWND)
+
+    def test_create_page_handoff_file_url_and_note(self) -> None:
+        from unittest.mock import patch
+        from gestureflow_ai.air_grab import _create_page_handoff_file
+
+        with tempfile.TemporaryDirectory() as tmp:
+            outbox = Path(tmp)
+            with patch(
+                "gestureflow_ai.air_grab._clipboard_text",
+                return_value="https://example.com/demo",
+            ):
+                html_file = _create_page_handoff_file(
+                    title="Demo Page - Browser", outbox_dir=outbox
+                )
+            self.assertEqual(html_file.suffix, ".html")
+            self.assertIn("https://example.com/demo", html_file.read_text(encoding="utf-8"))
+
+            with patch("gestureflow_ai.air_grab._clipboard_text", return_value="hello"):
+                txt_file = _create_page_handoff_file(
+                    title="Scratch Note", outbox_dir=outbox
+                )
+            self.assertEqual(txt_file.suffix, ".txt")
+            self.assertIn("hello", txt_file.read_text(encoding="utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()

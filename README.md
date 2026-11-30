@@ -52,8 +52,8 @@ Powered by Google MediaPipe Gesture Recognizer ([`gesture_recognizer.task`](mode
 | `POINTING` | Aim cursor | Hybrid index tip+knuckle anchor (`0.72 * tip[8] + 0.28 * pip[6]`), ballistic curve, `60 Hz` sub-frame interpolation |
 | `PINCH` | Grab & drag | Pre-pinch stabilization damps trigger jitter before pinch engages |
 | `THUMBS UP` | Left click | Pose-locked click without cursor drift |
-| `THREE FINGERS` | Right click | Dedicated right-click gesture |
-| `PEACE` | Middle click | Configurable in the **Tune** tab |
+| `PEACE` | Right click | 2 fingers open (index + middle) for dedicated right-click |
+| `THREE FINGERS` | Middle click | Configurable in the **Tune** tab |
 | `ROCK ON` | Double click | Quick open / double-click trigger |
 | `OPEN HAND` | Scroll / slide | **Dual Scroll Engine**: choose **1-Slide / Page** or continuous **Smooth Scroll** |
 | `SHAKA` | Play / pause | Media play/pause toggle |

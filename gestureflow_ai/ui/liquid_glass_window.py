@@ -58,8 +58,8 @@ GESTURE_ACTIONS = {
     "PINCH": ("Grab & drag", MINT),
     "OPEN HAND": ("1-Slide / Scroll", VIOLET),
     "THUMBS UP": ("Left click", MINT),
-    "THREE FINGERS": ("Right click", AMBER),
-    "PEACE": ("Middle click", VIOLET),
+    "PEACE": ("Right click", AMBER),
+    "THREE FINGERS": ("Middle click", VIOLET),
     "ROCK ON": ("Double click", SKY),
     "SHAKA": ("Play / pause", CYAN),
     "OK SIGN": ("Mute / unmute", AMBER),
@@ -809,7 +809,7 @@ class LiquidGlassWindow(DetectionWindow):
             label="Cursor Speed",
             min_val=0.5,
             max_val=3.5,
-            initial=1.65,
+            initial=1.90,
             fmt="{:.2f}x",
             bg_color=SURFACE_CARD,
             accent_color=SKY,
@@ -822,7 +822,7 @@ class LiquidGlassWindow(DetectionWindow):
             label="Response",
             min_val=10.0,
             max_val=100.0,
-            initial=46.0,
+            initial=66.0,
             fmt="{:.0f}%",
             bg_color=SURFACE_CARD,
             accent_color=MINT,
@@ -848,7 +848,7 @@ class LiquidGlassWindow(DetectionWindow):
             label="AI Stability",
             min_val=0.0,
             max_val=90.0,
-            initial=60.0,
+            initial=45.0,
             fmt="{:.0f}%",
             bg_color=SURFACE_CARD,
             accent_color=AMBER,
@@ -869,11 +869,11 @@ class LiquidGlassWindow(DetectionWindow):
         mid_row = ttk.Frame(tune_tab, style="GlassInner.TFrame")
         mid_row.grid(row=6, column=0, columnspan=2, sticky="ew")
         mid_row.columnconfigure(0, weight=1)
-        self.middle_click_var = tk.StringVar(master=self, value="PEACE")
+        self.middle_click_var = tk.StringVar(master=self, value="THREE FINGERS")
         self.middle_click_selector = SegmentedPill(
             mid_row,
-            options=(("PEACE", "Peace"), ("OK SIGN", "OK"), ("ROCK ON", "Rock On")),
-            initial="PEACE",
+            options=(("THREE FINGERS", "3 Fingers"), ("OK SIGN", "OK"), ("ROCK ON", "Rock On")),
+            initial="THREE FINGERS",
             height=28,
             surface_bg=SURFACE_CARD,
             active_fill=VIOLET,
@@ -902,8 +902,8 @@ class LiquidGlassWindow(DetectionWindow):
             ("PINCH", "Grab & drag"),
             ("OPEN HAND", "1-Slide / Scroll"),
             ("THUMBS UP", "Left click"),
-            ("THREE FINGERS", "Right click"),
-            ("PEACE", "Middle click"),
+            ("PEACE", "Right click (2 fingers)"),
+            ("THREE FINGERS", "Middle click"),
             ("ROCK ON", "Double click"),
             ("SHAKA", "Play / pause"),
             ("OK SIGN", "Mute audio"),
@@ -996,14 +996,14 @@ class LiquidGlassWindow(DetectionWindow):
     def _reset_tuning_defaults(self) -> None:
         self.scroll_mode_var.set("page")
         self.scroll_mode_selector.set("page")
-        self.cursor_speed_slider.set(1.65, notify=True)
-        self.cursor_response_slider.set(46.0, notify=True)
+        self.cursor_speed_slider.set(1.90, notify=True)
+        self.cursor_response_slider.set(66.0, notify=True)
         self.scroll_speed_slider.set(1.0, notify=True)
-        self.ai_smooth_slider.set(60.0, notify=True)
-        self.middle_click_var.set("PEACE")
-        self.middle_click_selector.set("PEACE")
-        self._apply_tuning(scroll_mode="page", middle_click_gesture="PEACE")
-        self._set_camera_notice("Controls reset to balanced defaults.")
+        self.ai_smooth_slider.set(45.0, notify=True)
+        self.middle_click_var.set("THREE FINGERS")
+        self.middle_click_selector.set("THREE FINGERS")
+        self._apply_tuning(scroll_mode="page", middle_click_gesture="THREE FINGERS")
+        self._set_camera_notice("Controls reset to responsive defaults.")
 
     def _trigger_middle_click_action(self) -> None:
         if hasattr(self, "gesture_mouse"):
@@ -1189,7 +1189,7 @@ class LiquidGlassWindow(DetectionWindow):
             ),
             (
                 "What It Can Do",
-                "• Desktop Mouse: Pointing (aim), Pinch (drag), Thumbs Up (left click), Three Fingers (right click), Peace (middle click), Rock On (double click), Closed Fist (lock cursor).\n"
+                "• Desktop Mouse: Pointing (aim), Pinch (drag), Thumbs Up (left click), Peace / 2 fingers open (right click), Three Fingers (middle click), Rock On (double click), Closed Fist (lock cursor).\n"
                 "• Slides & Media: Open Hand palm up/down moves 1 slide or page cleanly; Shaka toggles Play/Pause; OK Sign mutes audio.\n"
                 "• Cross-Laptop Air-Grab: Grab an open file or webpage with a fist on Laptop A, then open your fist on Laptop B to paste & open it.",
             ),
@@ -1243,16 +1243,23 @@ class LiquidGlassWindow(DetectionWindow):
 
     def _process_device_share_gestures(self, hand_result) -> None:
         window = getattr(self, "_device_share_window", None)
-        try:
-            if window is not None and window.winfo_exists():
-                candidates = hand_result.hand_candidates if hand_result else ()
-                tracks = hand_result.hand_visible_tracks if hand_result else ()
-                source_seq = hand_result.source_seq if hand_result else None
-                window.process_hand_gestures(
-                    candidates or (), tracks or (), source_seq=source_seq
-                )
-        except Exception:
+        if window is None:
             return
+        try:
+            if not window.winfo_exists():
+                return
+            candidates = hand_result.hand_candidates if hand_result else ()
+            tracks = hand_result.hand_visible_tracks if hand_result else ()
+            source_seq = hand_result.source_seq if hand_result else None
+            window.process_hand_gestures(
+                candidates or (), tracks or (), source_seq=source_seq
+            )
+        except Exception as exc:
+            try:
+                if window.winfo_exists():
+                    window.status.set(f"Gesture handoff notice: {exc}")
+            except tk.TclError:
+                pass
 
     def _select_camera_input(self, _event=None) -> None:
         try:
@@ -1663,7 +1670,7 @@ class LiquidGlassWindow(DetectionWindow):
             prev_entry = self._smoothed_landmarks.get(track_key)
             if prev_entry is not None and (now - prev_entry[1]) <= 0.35:
                 delta = float(np.mean(np.linalg.norm(pts_arr - prev_entry[0], axis=1)))
-                alpha = float(np.clip(0.40 + delta * 12.0, 0.40, 0.90))
+                alpha = float(np.clip(0.62 + delta * 14.0, 0.62, 0.96))
                 pts_arr = alpha * pts_arr + (1.0 - alpha) * prev_entry[0]
             self._smoothed_landmarks[track_key] = (pts_arr, now)
 

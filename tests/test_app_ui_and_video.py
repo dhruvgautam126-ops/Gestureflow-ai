@@ -155,6 +155,7 @@ class TestPathsAndPipeline(unittest.TestCase):
 
         image = np.full((21, 3), 0.5, dtype=np.float32)
         self.assertEqual(_index_thumb_gesture(image, _rig({1, 2, 3}, pinch=True)), "OK SIGN")
+        self.assertEqual(_index_thumb_gesture(image, _rig({0, 1})), "PEACE")
         self.assertEqual(_index_thumb_gesture(image, _rig({0, 1, 2})), "THREE FINGERS")
         self.assertEqual(_index_thumb_gesture(image, _rig({0, 3})), "ROCK ON")
         self.assertEqual(_index_thumb_gesture(image, _rig({3}, thumb_out=True)), "SHAKA")
@@ -280,15 +281,16 @@ class TestVerticalPalmScrollAndNewActions(unittest.TestCase):
             ctrl.update(*self._hand("PEACE"), source_seq=2)
             self.assertEqual(dummy.events, [])
 
-            # Second consecutive PEACE frame confirms -> middle click (0x0020 down, 0x0040 up)
-            ctrl.update(*self._hand("PEACE"), source_seq=3)
-            self.assertEqual([f for f, _ in dummy.events], [0x0020, 0x0040])
+            # Second consecutive PEACE (2 fingers open) frame confirms -> right click (0x0008, 0x0010)
+            msg_right = ctrl.update(*self._hand("PEACE"), source_seq=3)
+            self.assertEqual([f for f, _ in dummy.events], [0x0008, 0x0010])
+            self.assertIn("right click", msg_right.lower())
 
-            # THREE FINGERS (2 frames) -> right click (0x0008, 0x0010)
+            # THREE FINGERS (2 frames) -> middle click (0x0020 down, 0x0040 up)
             dummy.events.clear()
             ctrl.update(*self._hand("THREE FINGERS"), source_seq=4)
             ctrl.update(*self._hand("THREE FINGERS"), source_seq=5)
-            self.assertEqual([f for f, _ in dummy.events], [0x0008, 0x0010])
+            self.assertEqual([f for f, _ in dummy.events], [0x0020, 0x0040])
 
             # ROCK ON (2 frames) -> double left click (2x left down+up)
             dummy.events.clear()
@@ -296,28 +298,101 @@ class TestVerticalPalmScrollAndNewActions(unittest.TestCase):
             ctrl.update(*self._hand("ROCK ON"), source_seq=7)
             self.assertEqual([f for f, _ in dummy.events], [0x0002, 0x0004, 0x0002, 0x0004])
 
+            # UNKNOWN flicker while holding a pose must NOT fire phantom repeat clicks,
+            # while returning to neutral POINTING for 1 frame re-arms repeat clicks cleanly.
+            dummy.events.clear()
+            ctrl.update(*self._hand("THUMBS UP"), source_seq=8)
+            ctrl.update(*self._hand("THUMBS UP"), source_seq=9)
+            self.assertEqual([f for f, _ in dummy.events], [0x0002, 0x0004])
+            dummy.events.clear()
+            ctrl.update(*self._hand("UNKNOWN"), source_seq=10)
+            ctrl.update(*self._hand("UNKNOWN"), source_seq=11)
+            ctrl.update(*self._hand("THUMBS UP"), source_seq=12)
+            ctrl.update(*self._hand("THUMBS UP"), source_seq=13)
+            self.assertEqual(dummy.events, [])
+            ctrl.update(*self._hand("POINTING"), source_seq=14)
+            ctrl.update(*self._hand("THUMBS UP"), source_seq=15)
+            ctrl.update(*self._hand("THUMBS UP"), source_seq=16)
+            self.assertEqual([f for f, _ in dummy.events], [0x0002, 0x0004])
+
             # CLOSED FIST (2 frames) -> safe pause/lock (NO accidental clicks)
             dummy.events.clear()
-            ctrl.update(*self._hand("CLOSED FIST"), source_seq=8)
-            msg = ctrl.update(*self._hand("CLOSED FIST"), source_seq=9)
+            ctrl.update(*self._hand("CLOSED FIST"), source_seq=17)
+            msg = ctrl.update(*self._hand("CLOSED FIST"), source_seq=18)
             self.assertEqual(dummy.events, [])
             self.assertIn("locked", msg.lower())
 
             # SHAKA (2 frames) -> media play/pause (VK 0xB3)
-            ctrl.update(*self._hand("SHAKA"), source_seq=10)
-            ctrl.update(*self._hand("SHAKA"), source_seq=11)
+            ctrl.update(*self._hand("SHAKA"), source_seq=19)
+            ctrl.update(*self._hand("SHAKA"), source_seq=20)
             self.assertEqual(dummy.keys, [(0xB3, 0), (0xB3, 0x0002)])
 
             # OK SIGN (2 frames) -> mute (VK 0xAD)
             dummy.keys.clear()
-            ctrl.update(*self._hand("OK SIGN"), source_seq=12)
-            ctrl.update(*self._hand("OK SIGN"), source_seq=13)
+            ctrl.update(*self._hand("OK SIGN"), source_seq=21)
+            ctrl.update(*self._hand("OK SIGN"), source_seq=22)
             self.assertEqual(dummy.keys, [(0xAD, 0), (0xAD, 0x0002)])
 
             # Explicit trigger_middle_click button action
             dummy.events.clear()
             ctrl.trigger_middle_click()
             self.assertEqual([f for f, _ in dummy.events], [0x0020, 0x0040])
+
+    def test_two_finger_right_click_cursor_lock_and_pinch_drag_deadzone(self) -> None:
+        dummy = _DummyUser32()
+        with patch("gestureflow_ai.gesture_mouse_control.ctypes_user32", return_value=dummy):
+            ctrl = GestureMouseController(window=None)
+            ctrl.active = True
+            ctrl._cursor = (500.0, 400.0)
+            ctrl._target_cursor = (500.0, 400.0)
+
+            def _hand_pose(cand_g: str, stable_g: str, *, tip_x: float = 0.5, palm_dx: float = 0.0, gap: float = 0.09):
+                pts = np.full((21, 3), 0.5, dtype=np.float32)
+                pts[[0, 5, 9, 13, 17], 0] = 0.5 + palm_dx
+                pts[6, :2] = [tip_x, 0.40]
+                pts[8, :2] = [tip_x, 0.30]
+                world = np.zeros((21, 3), dtype=np.float32)
+                world[5] = [0.0, 0.0, 0.0]
+                world[17] = [0.1, 0.0, 0.0]
+                world[4] = [0.0, 0.0, 0.0]
+                world[8] = [gap, 0.0, 0.0]
+                cand = SimpleNamespace(
+                    image_points=pts,
+                    world_points=world,
+                    quality=0.95,
+                    gesture=cand_g,
+                )
+                trk = SimpleNamespace(
+                    track_id=1,
+                    stable_gesture=stable_g,
+                    handedness="RIGHT",
+                    handedness_score=0.9,
+                )
+                return (cand,), (trk,)
+
+            # Aim with POINTING, then open 2nd finger -> candidate PEACE locks cursor immediately.
+            ctrl.update(*_hand_pose("POINTING", "POINTING", tip_x=0.50), source_seq=1)
+            cursor_on_target = tuple(dummy.cursor)
+            ctrl.update(*_hand_pose("PEACE", "POINTING", tip_x=0.56), source_seq=2)
+            self.assertEqual(tuple(dummy.cursor), cursor_on_target)
+            ctrl.update(*_hand_pose("PEACE", "PEACE", tip_x=0.56), source_seq=3)
+            self.assertEqual(dummy.events, [])
+            ctrl.update(*_hand_pose("PEACE", "PEACE", tip_x=0.56), source_seq=4)
+            self.assertEqual([f for f, _ in dummy.events], [0x0008, 0x0010])
+
+            # Stationary PINCH engages left mouse down without micro-dragging inside deadzone,
+            # then drags smoothly once movement exceeds DRAG_DEADZONE_NORM.
+            dummy.events.clear()
+            ctrl.update(*_hand_pose("PINCH", "PINCH", gap=0.02, palm_dx=0.0), source_seq=5)
+            ctrl.update(*_hand_pose("PINCH", "PINCH", gap=0.02, palm_dx=0.002), source_seq=6)
+            self.assertEqual([f for f, _ in dummy.events], [0x0002])
+            cursor_before_wobble = tuple(dummy.cursor)
+            ctrl.update(*_hand_pose("PINCH", "PINCH", gap=0.02, palm_dx=0.004), source_seq=7)
+            self.assertEqual(tuple(dummy.cursor), cursor_before_wobble)
+            ctrl.update(*_hand_pose("PINCH", "PINCH", gap=0.02, palm_dx=0.04), source_seq=8)
+            self.assertGreater(dummy.cursor[0], cursor_before_wobble[0] + 10)
+            ctrl.update(*_hand_pose("OPEN HAND", "OPEN HAND", gap=0.09, palm_dx=0.04), source_seq=9)
+            self.assertEqual([f for f, _ in dummy.events], [0x0002, 0x0004])
 
     def test_pointer_precision_curve_and_pre_pinch_stabilization(self) -> None:
         dummy = _DummyUser32()
@@ -432,10 +507,11 @@ class TestLiquidGlassAndShareUI(unittest.TestCase):
 
         win._reset_tuning_defaults()
         self.assertEqual(win.gesture_mouse.scroll_mode, "page")
-        self.assertAlmostEqual(win.gesture_mouse.cursor_gain, 1.65)
-        self.assertAlmostEqual(win.cursor_response_slider.get(), 46.0)
-        self.assertAlmostEqual(win.gesture_mouse.cursor_smoothing, 0.46)
-        self.assertEqual(win.gesture_mouse.middle_click_gesture, "PEACE")
+        self.assertAlmostEqual(win.gesture_mouse.cursor_gain, 1.90)
+        self.assertAlmostEqual(win.cursor_response_slider.get(), 66.0)
+        self.assertAlmostEqual(win.gesture_mouse.cursor_smoothing, 0.66)
+        self.assertAlmostEqual(win.hand_detection.get_landmark_smoothing(), 0.45)
+        self.assertEqual(win.gesture_mouse.middle_click_gesture, "THREE FINGERS")
 
         pts = np.full((21, 3), 0.5, dtype=np.float32)
         candidate = SimpleNamespace(
@@ -511,8 +587,53 @@ class TestLiquidGlassAndShareUI(unittest.TestCase):
                 source_seq=12,
             )
         self.assertIsNotNone(share.receiver.current_grabbed_info())
+        self.assertIn("Receiver READY", share.receiver_details.cget("text"))
+
+        # Verify direct CLOSED FIST Air-Grab works without showing OPEN HAND first,
+        # and does not prematurely time out after 6s while user switches windows.
+        share.receiver.clear_grabbed_file()
+        share._gesture_mode = "grab"
+        share._armed_target = ("", 0, "", "")
+        share._gesture_armed = True
+        share._gesture_track_id = None
+        share._gesture_waiting_for_open = True
+        share._direct_fist_hits = 0
+        share._gesture_missing_since = None
+        with patch("gestureflow_ai.ui.device_share_window.inspect_active_foreground_target", return_value=None):
+            with patch("gestureflow_ai.ui.device_share_window.time.monotonic", side_effect=[100.0, 107.0]):
+                share.process_hand_gestures((), (), source_seq=13)
+                share.process_hand_gestures((), (), source_seq=14)
+            self.assertTrue(share._gesture_armed)
+            for seq in (15, 16, 17):
+                share.process_hand_gestures(
+                    (SimpleNamespace(quality=0.9),),
+                    (SimpleNamespace(track_id=2, stable_gesture="CLOSED FIST"),),
+                    source_seq=seq,
+                )
+        self.assertIsNotNone(share.receiver.current_grabbed_info())
+
+        # Verify paste mode (CLOSED FIST -> OPEN HAND) triggers pull transfer.
+        share._gesture_mode = "paste"
+        share._armed_target = ("127.0.0.1", share.receiver.port, "123456", "")
+        share._gesture_armed = True
+        share._gesture_track_id = None
+        share._paste_waiting_for_fist = True
+        with patch.object(share, "_start_pull_transfer") as mock_pull:
+            share.process_hand_gestures(
+                (SimpleNamespace(quality=0.9),),
+                (SimpleNamespace(track_id=3, stable_gesture="CLOSED FIST"),),
+                source_seq=18,
+            )
+            self.assertFalse(share._paste_waiting_for_fist)
+            share.process_hand_gestures(
+                (SimpleNamespace(quality=0.9),),
+                (SimpleNamespace(track_id=3, stable_gesture="OPEN HAND"),),
+                source_seq=19,
+            )
+            mock_pull.assert_called_once_with("127.0.0.1", share.receiver.port, "123456")
 
         win._device_share_window = share
+        del share
 
         win._on_close()
         self.assertTrue(win._closing)

@@ -74,6 +74,7 @@ class DeviceShareWindow(tk.Toplevel):
         self._gesture_waiting_for_open = False
         self._gesture_holding = False
         self._paste_waiting_for_fist = False
+        self._direct_fist_hits = 0
         self._gesture_missing_since = None
         self._gesture_last_source_seq = None
         self._pending_approval = None
@@ -558,7 +559,7 @@ class DeviceShareWindow(tk.Toplevel):
         if path:
             self.selected_file.set(path)
             self.status.set(
-                f"Selected {Path(path).name}. Enter receiver details or click 'Arm hand transfer'."
+                f"Selected {Path(path).name}. Enter receiver details or click 'Arm hand push'."
             )
 
     def _copy_grab_info(self) -> None:
@@ -593,24 +594,26 @@ class DeviceShareWindow(tk.Toplevel):
         self._gesture_waiting_for_open = True
         self._gesture_holding = False
         self._paste_waiting_for_fist = False
+        self._direct_fist_hits = 0
         self._gesture_missing_since = None
         self._gesture_last_source_seq = None
         self.air_grab_arm_btn.configure(text="Cancel Air-Grab")
         self.status.set(
-            "Air-Grab armed! Switch to any open file or webpage and show OPEN HAND → CLOSED FIST."
+            "Air-Grab armed! Switch to any open file/page and show OPEN HAND → CLOSED FIST (or hold CLOSED FIST)."
         )
 
     def _perform_air_grab(self, *, prefer_selected: bool = False) -> None:
         sel = self.selected_file.get()
-        if prefer_selected and sel != "No file selected" and Path(sel).is_file():
+        selected_is_valid = sel != "No file selected" and Path(sel).is_file()
+        if prefer_selected and selected_is_valid:
             target_path = Path(sel)
             target_title = target_path.name
             target_hwnd = 0
             can_close = False
         else:
             grabbed = inspect_active_foreground_target()
-            if grabbed is None:
-                if sel != "No file selected" and Path(sel).is_file():
+            if grabbed is None or (not grabbed.can_close_window and selected_is_valid):
+                if selected_is_valid:
                     target_path = Path(sel)
                     target_title = target_path.name
                     target_hwnd = 0
@@ -644,15 +647,29 @@ class DeviceShareWindow(tk.Toplevel):
                 "On your second Wi-Fi laptop: Scan Wi-Fi, enter this code, and open your fist!"
             )
         )
+        self.receiver_details.configure(
+            text=(
+                f"Receiver READY · IP {self.receiver.address} · Port {self.receiver.port}\n"
+                f"Pairing code: {self.receiver.code}\n"
+                f"Save folder: {self.receiver.receive_directory}"
+            )
+        )
         self.receiver_button.configure(text="Stop receiving")
         self.copy_details_button.configure(state="normal")
         self.status.set(
             f"Grabbed '{fname}'! Code: {code} (IP {addr}:{port}). Open fist on Laptop B to paste."
         )
+        try:
+            if self.winfo_exists() and self.winfo_viewable():
+                self.lift()
+        except tk.TclError:
+            pass
 
     def _toggle_paste_gesture_arm(self) -> None:
         if self._gesture_armed and self._gesture_mode == "paste":
             self._cancel_gesture_handoff("Paste gesture cancelled.")
+            return
+        if self._sending:
             return
         try:
             port = int(self.port.get().strip())
@@ -685,6 +702,7 @@ class DeviceShareWindow(tk.Toplevel):
         self._gesture_waiting_for_open = False
         self._gesture_holding = False
         self._paste_waiting_for_fist = True
+        self._direct_fist_hits = 0
         self._gesture_missing_since = None
         self._gesture_last_source_seq = None
         self.paste_gesture_button.configure(text="Cancel Paste")
@@ -775,6 +793,8 @@ class DeviceShareWindow(tk.Toplevel):
         if self._gesture_armed and self._gesture_mode == "push":
             self._cancel_gesture_handoff("Gesture handoff cancelled.")
             return
+        if self._sending:
+            return
         target = self._validated_target()
         if target is None:
             return
@@ -793,11 +813,20 @@ class DeviceShareWindow(tk.Toplevel):
         self._gesture_waiting_for_open = True
         self._gesture_holding = False
         self._paste_waiting_for_fist = False
+        self._direct_fist_hits = 0
         self._gesture_missing_since = None
         self._gesture_last_source_seq = None
         self.gesture_button.configure(text="Cancel hand push")
         self.status.set("Show OPEN HAND → close into CLOSED FIST to hold the file.")
         self._preflight_check_target(target[0], target[1])
+
+    @staticmethod
+    def _normalized_pair_gesture(pair) -> str:
+        candidate, track = pair
+        gesture = str(getattr(track, "stable_gesture", "UNKNOWN") or "UNKNOWN").upper().replace("_", " ")
+        if gesture == "UNKNOWN":
+            gesture = str(getattr(candidate, "gesture", "UNKNOWN") or "UNKNOWN").upper().replace("_", " ")
+        return gesture
 
     def process_hand_gestures(self, candidates, tracks, source_seq=None) -> None:
         """Consume gestures from one sticky hand track across push / grab / paste modes."""
@@ -810,6 +839,17 @@ class DeviceShareWindow(tk.Toplevel):
 
         host, port, code, path = self._armed_target
         pairs = list(zip(candidates or (), tracks or ()))
+        waiting_for_initial = (
+            self._gesture_waiting_for_open
+            if self._gesture_mode in ("grab", "push")
+            else self._paste_waiting_for_fist
+        )
+        expected_initial = {
+            "grab": ("OPEN HAND", "CLOSED FIST"),
+            "paste": ("CLOSED FIST",),
+            "push": ("OPEN HAND",),
+        }.get(self._gesture_mode, ("OPEN HAND",))
+
         selected = None
         if self._gesture_track_id is not None:
             selected = next(
@@ -820,23 +860,40 @@ class DeviceShareWindow(tk.Toplevel):
                 ),
                 None,
             )
+            if (
+                selected is not None
+                and waiting_for_initial
+                and self._normalized_pair_gesture(selected) not in expected_initial
+            ):
+                active_pref = [
+                    pair
+                    for pair in pairs
+                    if self._normalized_pair_gesture(pair) in expected_initial
+                ]
+                if active_pref:
+                    selected = max(
+                        active_pref,
+                        key=lambda pair: float(getattr(pair[0], "quality", 0.0)),
+                    )
+                    self._gesture_track_id = getattr(selected[1], "track_id", None)
             # Re-acquire seamlessly if the original hand vanished >1s and another appeared
             if selected is None and pairs and self._gesture_missing_since is not None:
                 if time.monotonic() - self._gesture_missing_since >= 1.0:
+                    pref_pairs = [
+                        pair
+                        for pair in pairs
+                        if self._normalized_pair_gesture(pair) in expected_initial
+                    ]
                     selected = max(
-                        pairs,
+                        pref_pairs or pairs,
                         key=lambda pair: float(getattr(pair[0], "quality", 0.0)),
                     )
                     self._gesture_track_id = getattr(selected[1], "track_id", None)
         elif pairs:
-            preferred = "CLOSED FIST" if self._gesture_mode == "paste" else "OPEN HAND"
             pref_pairs = [
                 pair
                 for pair in pairs
-                if str(getattr(pair[1], "stable_gesture", "UNKNOWN"))
-                .upper()
-                .replace("_", " ")
-                == preferred
+                if self._normalized_pair_gesture(pair) in expected_initial
             ]
             selected = max(
                 pref_pairs or pairs,
@@ -845,25 +902,49 @@ class DeviceShareWindow(tk.Toplevel):
             self._gesture_track_id = getattr(selected[1], "track_id", None)
 
         if selected is None:
+            now = time.monotonic()
             if self._gesture_missing_since is None:
-                self._gesture_missing_since = time.monotonic()
-            elif time.monotonic() - self._gesture_missing_since >= 6.0:
-                if self._gesture_mode == "push" and self._gesture_holding:
-                    self._gesture_jobs.put(("state", host, port, code, "cancelled", path))
-                self._reset_gesture_state("Hand timed out after 6s. Click Arm again when ready.")
+                self._gesture_missing_since = now
+            else:
+                elapsed = now - self._gesture_missing_since
+                if waiting_for_initial:
+                    if elapsed >= 1.0:
+                        self._gesture_track_id = None
+                    if elapsed >= 60.0:
+                        self._reset_gesture_state(
+                            "Timed out waiting for hand after 60s. Click Arm again when ready."
+                        )
+                elif elapsed >= 10.0:
+                    if self._gesture_mode == "push" and self._gesture_holding:
+                        self._gesture_jobs.put(("state", host, port, code, "cancelled", path))
+                    self._reset_gesture_state(
+                        "Hand lost mid-gesture (10s timeout). Click Arm again when ready."
+                    )
             return
 
         self._gesture_missing_since = None
-        candidate, track = selected
-        gesture = str(getattr(track, "stable_gesture", "UNKNOWN") or "UNKNOWN").upper().replace("_", " ")
-        if gesture == "UNKNOWN":
-            gesture = str(getattr(candidate, "gesture", "UNKNOWN") or "UNKNOWN").upper().replace("_", " ")
+        gesture = self._normalized_pair_gesture(selected)
 
         if self._gesture_mode == "grab":
+            trigger_grab = False
             if self._gesture_waiting_for_open and gesture == "OPEN HAND":
                 self._gesture_waiting_for_open = False
+                self._direct_fist_hits = 0
                 self.status.set("Open hand seen! Now close into a CLOSED FIST to grab open file.")
-            elif not self._gesture_waiting_for_open and gesture == "CLOSED FIST":
+            elif gesture == "CLOSED FIST":
+                if not self._gesture_waiting_for_open:
+                    trigger_grab = True
+                else:
+                    self._direct_fist_hits += 1
+                    if self._direct_fist_hits >= 3:
+                        trigger_grab = True
+                    else:
+                        self.status.set("Fist detected! Hold briefly (or open → fist) to grab.")
+            elif gesture != "UNKNOWN":
+                self._direct_fist_hits = 0
+
+            if trigger_grab:
+                self._direct_fist_hits = 0
                 self._gesture_armed = False
                 self._armed_target = None
                 self.air_grab_arm_btn.configure(text="Arm Air-Grab (Fist)")
@@ -890,12 +971,15 @@ class DeviceShareWindow(tk.Toplevel):
             self._gesture_jobs.put(("state", host, port, code, "holding", path))
             self.status.set("File held! Open your hand (OPEN HAND) to send it now.")
         elif self._gesture_holding and gesture == "OPEN HAND":
+            if self._sending:
+                return
             self._gesture_holding = False
             self._gesture_armed = False
             self._armed_target = None
             self.gesture_button.configure(text="Arm hand push")
             self._sending = True
             self.send_button.configure(state="disabled")
+            self.paste_button.configure(state="disabled")
             self._gesture_jobs.put(("state", host, port, code, "released", path))
             self._gesture_jobs.put(("transfer", host, port, code, path))
             self.status.set("Hand opened! Sending file… approve it on the receiving device.")
@@ -924,6 +1008,7 @@ class DeviceShareWindow(tk.Toplevel):
         self._gesture_waiting_for_open = False
         self._gesture_holding = False
         self._paste_waiting_for_fist = False
+        self._direct_fist_hits = 0
         self._gesture_missing_since = None
         self._gesture_last_source_seq = None
         if self.winfo_exists():

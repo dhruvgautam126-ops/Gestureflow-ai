@@ -10,20 +10,35 @@ from ctypes import wintypes
 
 import numpy as np
 
+_NEUTRAL_CLICK_RESET_GESTURES = frozenset({"POINTING", "OPEN HAND", "CLOSED FIST", "PINCH"})
+_HOLD_CURSOR_GESTURES = frozenset({
+    "CLOSED FIST",
+    "THUMBS UP",
+    "PEACE",
+    "THREE FINGERS",
+    "ROCK ON",
+    "SHAKA",
+    "OK SIGN",
+    "PINCH",
+    "OPEN HAND",
+})
+
 
 class GestureMouseController:
     """Map one tracked hand to the Windows desktop cursor, scroll, and clicks.
 
-    POINTING aims with the index fingertip; PINCH grabs and drags; OPEN HAND
-    releases drag and smoothly scrolls (1-Slide/Page step or Continuous Smooth);
-    THUMBS UP left-clicks; THREE FINGERS right-clicks; PEACE middle-clicks;
-    ROCK ON double-clicks; SHAKA toggles play/pause; OK SIGN mutes volume;
-    CLOSED FIST safely locks/pauses the cursor without accidental clicks.
+    POINTING aims with the index fingertip; PINCH grabs and drags (stationary
+    pinch+release clicks cleanly); OPEN HAND releases drag and smoothly scrolls
+    (1-Slide/Page step or Continuous Smooth); THUMBS UP left-clicks; PEACE
+    (2 fingers open) right-clicks; THREE FINGERS middle-clicks; ROCK ON
+    double-clicks; SHAKA toggles play/pause; OK SIGN mutes volume; CLOSED FIST
+    safely locks/pauses the cursor without accidental clicks.
     """
 
     PINCH_DOWN_RATIO = 0.40
     PINCH_UP_RATIO = 0.58
     PINCH_APPROACH_RATIO = 0.56
+    DRAG_DEADZONE_NORM = 0.009
     CONFIRM_FRAMES = 2
     CLICK_CONFIRM_FRAMES = 2
     LOST_HAND_RELEASE_SECONDS = 0.30
@@ -33,9 +48,9 @@ class GestureMouseController:
     PAGE_SCROLL_TRIGGER = 0.068
     PAGE_SCROLL_COOLDOWN = 0.55
     SMOOTH_SCROLL_INTERVAL = 0.075
-    CURSOR_SMOOTHING = 0.46
-    CURSOR_GAIN = 1.65
-    HAND_DEADZONE = 0.0014
+    CURSOR_SMOOTHING = 0.66
+    CURSOR_GAIN = 1.90
+    HAND_DEADZONE = 0.0010
 
     def __init__(self, window, protected_widgets=(), on_click=None, on_button=None, on_active=None, on_mode=None):
         self.window = window
@@ -56,6 +71,8 @@ class GestureMouseController:
         self._pointer_hand_position: tuple[float, float] | None = None
         self._pointer_anchor_ts: float = 0.0
         self._prev_pinch_ratio: float = math.inf
+        self._unknown_pointer_frames = 0
+        self._drag_unlocked = False
         self._pointer_mode: str | None = None
         self._pointer_state_mode: str = ""
         self._grab_origin_wrist: tuple[float, float] | None = None
@@ -75,7 +92,7 @@ class GestureMouseController:
         self.cursor_smoothing = float(self.CURSOR_SMOOTHING)
         self.scroll_speed = 1.0
         self.scroll_mode = "page"  # "page" (1-slide/page step) or "smooth" (continuous)
-        self.middle_click_gesture = "PEACE"
+        self.middle_click_gesture = "THREE FINGERS"
 
     def set_tuning(
         self,
@@ -182,9 +199,19 @@ class GestureMouseController:
             else math.inf
         )
         pinch_active = pinch_ratio <= self.PINCH_DOWN_RATIO
+        if gesture == "UNKNOWN":
+            self._unknown_pointer_frames += 1
+        else:
+            self._unknown_pointer_frames = 0
+
         pointing_pose = (
             gesture == "POINTING"
-            or (gesture == "UNKNOWN" and self._pointer_mode == "index" and not pinch_active)
+            or (
+                gesture == "UNKNOWN"
+                and self._pointer_mode == "index"
+                and not pinch_active
+                and self._unknown_pointer_frames <= 1
+            )
         )
         pointer_mode = "index" if pointing_pose else "palm"
         if pointing_pose:
@@ -203,17 +230,10 @@ class GestureMouseController:
         open_palm = stable_gesture == "OPEN HAND"
         grab_signal = gesture == "PINCH" and pinch_active
         release_signal = open_palm or pinch_ratio >= self.PINCH_UP_RATIO
-        gesture_holds_cursor = gesture in {
-            "CLOSED FIST",
-            "THUMBS UP",
-            "PEACE",
-            "THREE FINGERS",
-            "ROCK ON",
-            "SHAKA",
-            "OK SIGN",
-            "PINCH",
-            "OPEN HAND",
-        }
+        gesture_holds_cursor = (
+            gesture in _HOLD_CURSOR_GESTURES
+            or candidate_gesture in _HOLD_CURSOR_GESTURES
+        )
 
         if self._cursor is None:
             self._cursor = self._read_cursor_position()
@@ -245,14 +265,14 @@ class GestureMouseController:
                     eff_dx = raw_dx * scale
                     eff_dy = raw_dy * scale
 
-                    # Non-linear precision curve: damped for tiny button aiming, boosted for wide sweeps.
+                    # Non-linear precision curve: responsive fine aim + boosted wide sweeps.
                     speed_norm = math.hypot(eff_dx, eff_dy) / dt
                     if speed_norm <= 0.14:
-                        curve = 0.54 + 0.46 * (speed_norm / 0.14)
+                        curve = 0.66 + 0.34 * (speed_norm / 0.14)
                     elif speed_norm <= 0.65:
-                        curve = 1.0 + 0.20 * ((speed_norm - 0.14) / 0.51)
+                        curve = 1.0 + 0.25 * ((speed_norm - 0.14) / 0.51)
                     else:
-                        curve = min(1.55, 1.20 + 0.35 * min(1.0, (speed_norm - 0.65) / 0.70))
+                        curve = min(1.65, 1.25 + 0.40 * min(1.0, (speed_norm - 0.65) / 0.70))
 
                     # Pre-pinch stabilization: cushion fingertip dive while thumb & index close together.
                     if (
@@ -282,6 +302,7 @@ class GestureMouseController:
                 if not self._is_protected_target(*screen_point):
                     self._mouse_button(down=True)
                     self._pressed = True
+                    self._drag_unlocked = False
                     self._grab_origin_wrist = self._palm_anchor(points)
                     cursor_origin = self._cursor or screen_point
                     self._grab_origin_cursor = (
@@ -301,11 +322,23 @@ class GestureMouseController:
                 palm_now = self._palm_anchor(points)
                 dx = palm_now[0] - self._grab_origin_wrist[0]
                 dy = palm_now[1] - self._grab_origin_wrist[1]
-                _left, _top, width, height = self._virtual_screen()
-                self._move_cursor(
-                    self._grab_origin_cursor[0] + dx * width * self.cursor_gain,
-                    self._grab_origin_cursor[1] + dy * height * self.cursor_gain,
-                )
+                if not self._drag_unlocked:
+                    dist = math.hypot(dx, dy)
+                    if dist >= self.DRAG_DEADZONE_NORM:
+                        self._drag_unlocked = True
+                        eff_scale = (dist - self.DRAG_DEADZONE_NORM) / dist
+                        self._grab_origin_wrist = (
+                            self._grab_origin_wrist[0] + dx * (1.0 - eff_scale),
+                            self._grab_origin_wrist[1] + dy * (1.0 - eff_scale),
+                        )
+                        dx *= eff_scale
+                        dy *= eff_scale
+                if self._drag_unlocked:
+                    _left, _top, width, height = self._virtual_screen()
+                    self._move_cursor(
+                        self._grab_origin_cursor[0] + dx * width * self.cursor_gain,
+                        self._grab_origin_cursor[1] + dy * height * self.cursor_gain,
+                    )
 
         # Scroll only with an open palm and no held mouse button.
         if self._pressed:
@@ -329,6 +362,9 @@ class GestureMouseController:
             self._pending_click_gesture = click_gesture
             self._pending_click_hits = 0
         else:
+            if click_gesture in _NEUTRAL_CLICK_RESET_GESTURES:
+                self._fired_click_gesture = "UNKNOWN"
+
             if click_gesture == self._pending_click_gesture:
                 self._pending_click_hits += 1
             else:
@@ -337,20 +373,21 @@ class GestureMouseController:
 
             if (
                 self._pending_click_hits >= self.CLICK_CONFIRM_FRAMES
+                and click_gesture not in _NEUTRAL_CLICK_RESET_GESTURES
+                and click_gesture != "UNKNOWN"
                 and click_gesture != self._fired_click_gesture
                 and not self._pressed
-                and gesture != "PINCH"
             ):
                 self._fired_click_gesture = click_gesture
                 if not self._is_protected_target(*screen_point):
-                    if click_gesture == self.middle_click_gesture:
+                    if click_gesture == "PEACE":
+                        self._click(left=False)
+                        self._notify_click(screen_point)
+                    elif click_gesture == self.middle_click_gesture:
                         self._click_button("middle")
                         self._notify_click(screen_point)
                     elif click_gesture == "THUMBS UP":
                         self._click(left=True)
-                        self._notify_click(screen_point)
-                    elif click_gesture == "THREE FINGERS":
-                        self._click(left=False)
                         self._notify_click(screen_point)
                     elif click_gesture == "ROCK ON":
                         self._click(left=True)
@@ -382,14 +419,16 @@ class GestureMouseController:
             mode_label = "1-Slide step" if self.scroll_mode == "page" else "Smooth scroll"
             return f"Open hand ({mode_label}) · Move palm up or down"
         if gesture == "POINTING":
-            return "Pointing · Aim cursor · Pinch to drag"
+            return "Pointing · Aim · 2 fingers (Peace) to right-click"
         if gesture == "PINCH":
             return "Pinch · Hold to drag · Open hand to release"
         if gesture == "CLOSED FIST":
             return "Cursor locked safely · Extend index to resume"
+        if gesture == "PEACE":
+            return "PEACE (2 fingers) · Right click"
         if gesture == self.middle_click_gesture:
             return f"{gesture} · Middle click"
-        if gesture in {"THUMBS UP", "THREE FINGERS", "PEACE", "ROCK ON", "SHAKA", "OK SIGN"}:
+        if gesture in {"THUMBS UP", "THREE FINGERS", "ROCK ON", "SHAKA", "OK SIGN"}:
             return f"{gesture} active · Extend index to aim"
         return "Extend index finger to aim · Pinch to drag"
 
@@ -468,7 +507,7 @@ class GestureMouseController:
         else:
             # Velocity-adaptive smoothing scaled by user response slider.
             dist = math.hypot(x - self._cursor[0], y - self._cursor[1])
-            alpha = min(1.0, max(0.12, self.cursor_smoothing + dist / 340.0))
+            alpha = min(1.0, max(0.28, self.cursor_smoothing + dist / 220.0))
             smooth_x = self._cursor[0] + alpha * (x - self._cursor[0])
             smooth_y = self._cursor[1] + alpha * (y - self._cursor[1])
         self._cursor = smooth_x, smooth_y
@@ -489,7 +528,7 @@ class GestureMouseController:
             return
         dt = max(0.004, min(0.05, now - self._last_glide_at)) if self._last_glide_at else 0.016
         self._last_glide_at = now
-        alpha = min(0.65, max(0.18, self.cursor_smoothing * (dt / 0.022)))
+        alpha = min(0.85, max(0.28, self.cursor_smoothing * (dt / 0.016)))
         nx = cx + alpha * dx
         ny = cy + alpha * dy
         if (round(nx), round(ny)) != (round(cx), round(cy)):
@@ -520,6 +559,7 @@ class GestureMouseController:
             self._mouse_button(down=False)
             self._notify_button(False)
         self._pressed = False
+        self._drag_unlocked = False
         self._grab_origin_wrist = None
         self._grab_origin_cursor = None
         self._reset_scroll_state()
@@ -663,9 +703,11 @@ class GestureMouseController:
             self._release_button()
         self._grab_hits = 0
         self._release_hits = 0
+        self._drag_unlocked = False
         self._pointer_hand_position = None
         self._pointer_anchor_ts = 0.0
         self._prev_pinch_ratio = math.inf
+        self._unknown_pointer_frames = 0
         self._pointer_mode = None
         self._pointer_state_mode = ""
         self._target_cursor = self._cursor

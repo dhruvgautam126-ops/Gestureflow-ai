@@ -3,16 +3,17 @@
 from __future__ import annotations
 
 import ctypes
+import functools
 import html
 import json
 import os
 import re
 import subprocess
+import tempfile
 import time
 from ctypes import wintypes
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import quote
 
 from gestureflow_ai.paths import get_app_root
 
@@ -24,10 +25,46 @@ _FILE_EXTENSIONS = (
     "mp4", "mkv", "mov", "mp3", "wav", "zip",
 )
 _EXT_PATTERN = re.compile(
-    r"([A-Za-z0-9 _.\-\(\)\[\]]+\.(?:" + "|".join(_FILE_EXTENSIONS) + r"))\b",
+    r"([A-Za-z0-9 _.\-\(\)\[\]+',&@#]+\.(?:" + "|".join(_FILE_EXTENSIONS) + r"))(?=\s|$|[\"')\]>])",
     re.IGNORECASE,
 )
+_TITLE_SPLIT_PATTERN = re.compile(r"\s+[-–—|•·]\s+|:\s+")
 _SHELL_CLASSES = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"}
+
+
+@functools.lru_cache(maxsize=1)
+def _win32_clipboard_apis():
+    """Configure 64-bit-safe argtypes/restype for Windows clipboard & window APIs."""
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+
+    user32.GetForegroundWindow.argtypes = []
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.GetWindowTextW.restype = ctypes.c_int
+    user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.GetClassNameW.restype = ctypes.c_int
+    user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user32.PostMessageW.restype = wintypes.BOOL
+
+    user32.IsClipboardFormatAvailable.argtypes = [wintypes.UINT]
+    user32.IsClipboardFormatAvailable.restype = wintypes.BOOL
+    user32.OpenClipboard.argtypes = [wintypes.HWND]
+    user32.OpenClipboard.restype = wintypes.BOOL
+    user32.CloseClipboard.argtypes = []
+    user32.CloseClipboard.restype = wintypes.BOOL
+    user32.GetClipboardData.argtypes = [wintypes.UINT]
+    user32.GetClipboardData.restype = wintypes.HANDLE
+
+    kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+    kernel32.GlobalLock.restype = wintypes.LPVOID
+    kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+    kernel32.GlobalUnlock.restype = wintypes.BOOL
+
+    shell32.DragQueryFileW.argtypes = [wintypes.HANDLE, wintypes.UINT, wintypes.LPWSTR, wintypes.UINT]
+    shell32.DragQueryFileW.restype = wintypes.UINT
+    return user32, kernel32, shell32
 
 
 @dataclass(frozen=True)
@@ -68,7 +105,7 @@ def inspect_active_foreground_target(
 
     # 2. If File Explorer is active, read selected item via Shell COM
     if can_close and cls_name in {"CabinetWClass", "ExploreWClass"}:
-        explorer_path = _explorer_focused_file()
+        explorer_path = _explorer_focused_file(hwnd)
         if explorer_path is not None and explorer_path.is_file():
             return GrabbedTarget(
                 path=explorer_path,
@@ -113,7 +150,7 @@ def dismiss_foreground_window(hwnd: int) -> bool:
     if os.name != "nt" or not hwnd:
         return False
     try:
-        user32 = ctypes.windll.user32
+        user32, _, _ = _win32_clipboard_apis()
         buf = ctypes.create_unicode_buffer(256)
         user32.GetWindowTextW(wintypes.HWND(hwnd), buf, 256)
         if "gestureflow" in buf.value.lower():
@@ -125,7 +162,7 @@ def dismiss_foreground_window(hwnd: int) -> bool:
 
 def _foreground_window_info() -> tuple[int, str, str]:
     try:
-        user32 = ctypes.windll.user32
+        user32, _, _ = _win32_clipboard_apis()
         hwnd = int(user32.GetForegroundWindow() or 0)
         if not hwnd:
             return 0, "", ""
@@ -141,9 +178,7 @@ def _foreground_window_info() -> tuple[int, str, str]:
 def _clipboard_file_paths() -> list[Path]:
     paths: list[Path] = []
     try:
-        user32 = ctypes.windll.user32
-        kernel32 = ctypes.windll.kernel32
-        shell32 = ctypes.windll.shell32
+        user32, kernel32, shell32 = _win32_clipboard_apis()
         if not user32.IsClipboardFormatAvailable(15):
             return paths
         if not user32.OpenClipboard(0):
@@ -177,8 +212,7 @@ def _clipboard_file_paths() -> list[Path]:
 
 def _clipboard_text() -> str:
     try:
-        user32 = ctypes.windll.user32
-        kernel32 = ctypes.windll.kernel32
+        user32, kernel32, _ = _win32_clipboard_apis()
         if not user32.IsClipboardFormatAvailable(13):  # CF_UNICODETEXT
             return ""
         if not user32.OpenClipboard(0):
@@ -200,34 +234,114 @@ def _clipboard_text() -> str:
         return ""
 
 
-def _explorer_focused_file() -> Path | None:
-    script = (
+def _first_valid_file(lines: list[str]) -> Path | None:
+    for line in lines:
+        cleaned = line.strip()
+        if not cleaned:
+            continue
+        p = Path(cleaned)
+        if p.is_file():
+            return p
+    return None
+
+
+def _explorer_focused_file(target_hwnd: int = 0) -> Path | None:
+    """Query File Explorer's active window selection quickly via WSH JScript, with PS fallback."""
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    target = int(target_hwnd or 0)
+    js_script = (
+        f"var target = {target};\n"
+        "var sh = new ActiveXObject('Shell.Application');\n"
+        "var wins = sh.Windows();\n"
+        "var exact = [], other = [];\n"
+        "for (var i = 0; i < wins.Count; i++) {\n"
+        "  try {\n"
+        "    var w = wins.Item(i);\n"
+        "    var doc = w.Document;\n"
+        "    if (!doc) continue;\n"
+        "    var bucket = (target && w.HWND == target) ? exact : other;\n"
+        "    var sel = doc.SelectedItems();\n"
+        "    if (sel && sel.Count > 0) {\n"
+        "      for (var k = 0; k < Math.min(sel.Count, 5); k++) { bucket.push(sel.Item(k).Path); }\n"
+        "    } else if (doc.FocusedItem) {\n"
+        "      bucket.push(doc.FocusedItem.Path);\n"
+        "    }\n"
+        "  } catch (e) {}\n"
+        "}\n"
+        "var out = exact.concat(other);\n"
+        "for (var j = 0; j < out.length; j++) { WScript.Echo(out[j]); }\n"
+    )
+    js_path: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", suffix=".js", encoding="utf-8", delete=False
+        ) as tmp:
+            tmp.write(js_script)
+            js_path = tmp.name
+        res = subprocess.run(
+            ["cscript", "//NoLogo", "//B", "//E:JScript", js_path],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=1.5,
+            creationflags=flags,
+        )
+        if res.returncode == 0:
+            return _first_valid_file(res.stdout.splitlines())
+    except Exception:
+        pass
+    finally:
+        if js_path:
+            try:
+                os.unlink(js_path)
+            except OSError:
+                pass
+
+    ps_script = (
+        f"$target = {target}; "
         "$sh = New-Object -ComObject Shell.Application; "
+        "$exact = @(); $other = @(); "
         "foreach ($w in $sh.Windows()) { "
         "  try { "
         "    if ($w.HWND -eq [int]([System.Diagnostics.Process]::GetCurrentProcess().MainWindowHandle)) { continue }; "
         "    $sel = $w.Document.SelectedItems(); "
-        "    if ($sel -and $sel.Count -gt 0) { $sel.Item(0).Path; break } "
-        "    if ($w.Document.FocusedItem) { $w.Document.FocusedItem.Path; break } "
+        "    $p = $null; "
+        "    if ($sel -and $sel.Count -gt 0) { $p = $sel.Item(0).Path } "
+        "    elseif ($w.Document.FocusedItem) { $p = $w.Document.FocusedItem.Path } "
+        "    if ($p) { if ($target -and [int]$w.HWND -eq $target) { $exact += $p } else { $other += $p } } "
         "  } catch {} "
-        "}"
+        "} "
+        "($exact + $other) | ForEach-Object { $_ }"
     )
     try:
         res = subprocess.run(
-            ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_script],
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
-            timeout=1.4,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            timeout=6.0,
+            creationflags=flags,
         )
-        candidate = res.stdout.strip().splitlines()
-        if candidate:
-            p = Path(candidate[0].strip())
-            if p.is_file():
-                return p
+        found = _first_valid_file(res.stdout.splitlines())
+        if found is not None:
+            return found
     except Exception:
         pass
     return None
+
+
+def _extract_title_filenames(title: str) -> list[str]:
+    candidates: list[str] = []
+    seen: set[str] = set()
+    parts = [part.strip() for part in _TITLE_SPLIT_PATTERN.split(title) if part.strip()]
+    parts.append(title)
+    for part in parts:
+        for match in _EXT_PATTERN.findall(part):
+            cleaned = match.strip()
+            if cleaned and cleaned not in seen:
+                seen.add(cleaned)
+                candidates.append(cleaned)
+    return candidates
 
 
 def _resolve_file_from_window_title(title: str) -> Path | None:
@@ -238,8 +352,8 @@ def _resolve_file_from_window_title(title: str) -> Path | None:
         if direct.is_file():
             return direct
 
-    matches = _EXT_PATTERN.findall(title)
-    if not matches:
+    names = _extract_title_filenames(title)
+    if not names:
         return None
 
     home = Path.home()
@@ -250,13 +364,13 @@ def _resolve_file_from_window_title(title: str) -> Path | None:
         home / "Pictures",
         home / "Videos",
         get_app_root(),
+        Path.cwd(),
     ]
     onedrive = os.environ.get("OneDrive")
     if onedrive:
         od = Path(onedrive)
-        roots.extend([od / "Desktop", od / "Documents", od / "Pictures"])
+        roots.extend([od / "Desktop", od / "Documents", od / "Downloads", od / "Pictures"])
 
-    names = [m.strip() for m in matches if m.strip()]
     for name in names:
         for base in roots:
             if not base.is_dir():
