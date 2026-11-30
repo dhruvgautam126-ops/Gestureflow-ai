@@ -75,9 +75,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
     if (!hands || hands.length === 0) {
       updateGestureHUD(
-        isTrackingPaused ? "TRACKING PAUSED" : "NO HAND DETECTED",
-        isTrackingPaused ? "Show 🤙 Shaka to resume tracking" : "Show your hand to the camera",
-        isTrackingPaused ? "⏸️" : "🖐️",
+        isTrackingPaused ? "Tracking paused" : "No hand detected",
+        isTrackingPaused ? "Show Shaka to resume tracking" : "Show your hand to the camera",
+        "",
         1.0
       );
       updateBottomCaption("READY", "Show one hand clearly", false);

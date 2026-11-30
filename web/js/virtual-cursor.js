@@ -115,7 +115,7 @@ class VirtualCursor {
         this.x = tx;
         this.y = ty;
       }
-      if (this.cursorLabel) this.cursorLabel.textContent = "👆 TOUCH";
+      if (this.cursorLabel) this.cursorLabel.textContent = "TOUCH";
       if (this.cursorEl) {
         this.cursorEl.classList.add("mode-touch");
         this.cursorEl.classList.remove("mode-pointing", "mode-pinch", "mode-scroll", "mode-locked");
@@ -280,20 +280,20 @@ class VirtualCursor {
 
     if (this.cursorLabel) {
       const labelMap = {
-        POINTING: "☝️ PALM AIM",
-        "THUMB TAP": "👍 TAP CLICK",
-        PINCH: "🤏 DRAG",
-        PEACE: "✌️ RIGHT (V)",
-        "OPEN HAND": "🖐️ SCROLL",
-        "APP SWITCH": "✋ SWAP APPS",
-        "THREE FINGERS": "3️⃣ MIDDLE",
-        "ROCK ON": "🤟 DOUBLE",
-        SHAKA: "🤙 PAUSE",
-        "OK SIGN": "👌 MUTE",
-        "THUMBS UP": "👍 LEFT",
-        "THUMBS DOWN": "👎 BACK",
-        "CLOSED FIST": "🔒 LOCKED",
-        UNKNOWN: "✋ HOLD",
+        POINTING: "PALM AIM",
+        "THUMB TAP": "TAP CLICK",
+        PINCH: "DRAG",
+        PEACE: "RIGHT (V)",
+        "OPEN HAND": "SCROLL",
+        "APP SWITCH": "SWAP APPS",
+        "THREE FINGERS": "MIDDLE",
+        "ROCK ON": "DOUBLE",
+        SHAKA: "PAUSE",
+        "OK SIGN": "MUTE",
+        "THUMBS UP": "LEFT",
+        "THUMBS DOWN": "BACK",
+        "CLOSED FIST": "LOCKED",
+        UNKNOWN: "HOLD",
       };
       this.cursorLabel.textContent = labelMap[gesture] || gesture;
     }
