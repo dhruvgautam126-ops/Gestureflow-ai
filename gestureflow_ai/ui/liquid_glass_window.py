@@ -2098,9 +2098,9 @@ def main(*, start_in_tray: bool = False) -> None:
     window = LiquidGlassWindow(root)
     window._instance_guard = guard
     window.pack(fill="both", expand=True)
-    # Closing the main window transitions cleanly to Mini PiP, Mini ✕ hides to 24/7 Tray,
-    # and Exit (Footer or Tray menu) performs complete shutdown.
-    root.protocol("WM_DELETE_WINDOW", window._enter_mini_mode)
+    # Closing the main window (X) hides cleanly to the 24/7 System Tray so voice & tray
+    # stay alive; only Exit (Footer or Tray menu) performs complete shutdown.
+    root.protocol("WM_DELETE_WINDOW", window._hide_to_tray)
     if start_in_tray:
         try:
             root.withdraw()
@@ -2110,5 +2110,5 @@ def main(*, start_in_tray: bool = False) -> None:
         print("GestureFlow AI running 24/7 in the taskbar system tray.", flush=True)
     else:
         root.after(40, lambda: _bring_window_to_front(root))
-        print("GestureFlow AI window is open. Minimize to 24/7 Tray, or click Exit to quit.", flush=True)
+        print("GestureFlow AI window is open. Close (X) hides to 24/7 Tray; Exit in tray quits.", flush=True)
     root.mainloop()

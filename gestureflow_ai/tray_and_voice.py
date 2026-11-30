@@ -20,9 +20,12 @@ VOICE_ARISE_PHRASES: tuple[str, ...] = (
     "gestureflow open",
     "open gestureflow",
     "show gestureflow",
-    # Short wake words the user may naturally say
+    # Short & natural wake phrases
     "arise",
     "a rise",
+    "in the mic arise",
+    "arise now",
+    "wake up gestureflow",
     "gestureflow",
     "open app",
     "gesture flow arise",
@@ -39,10 +42,14 @@ VOICE_CLOSE_PHRASES: tuple[str, ...] = (
     "gestureflow hide",
     "close gesture flow",
     "hide gesture flow",
-    # Short close words the user may naturally say
+    # Short & natural close phrases
     "close",
     "close app",
+    "close window",
+    "close the window",
     "hide app",
+    "hide window",
+    "go to tray",
 )
 
 VOICE_MINI_PHRASES: tuple[str, ...] = (
@@ -51,6 +58,11 @@ VOICE_MINI_PHRASES: tuple[str, ...] = (
     "gestureflow mini view",
     "gesture flow mini",
     "mini gesture flow",
+    "mini view",
+    "minimize",
+    "minimize window",
+    "minimize gestureflow",
+    "mini",
 )
 
 ALL_VOICE_PHRASES: tuple[str, ...] = (
@@ -85,6 +97,15 @@ def parse_voice_phrase(
         return "hide"
     if normalized in {normalize_voice_phrase(p) for p in VOICE_MINI_PHRASES}:
         return "mini"
+
+    # Keyword fallback for DictationGrammar (e.g., "in the mic arise", "please close")
+    words = normalized.split()
+    if any(w in ("arise", "arises") for w in words) or "a rise" in normalized:
+        return "show"
+    if "mini view" in normalized or "minimize" in words:
+        return "mini"
+    if "close" in words and "gestureflow" in words:
+        return "hide"
     return None
 
 
@@ -239,7 +260,13 @@ try {{
         $gb.Culture = $chosen.Culture
         $gb.Append($choices)
         $grammar = New-Object System.Speech.Recognition.Grammar($gb)
+        $grammar.Priority = 10
         $engine.LoadGrammar($grammar)
+        try {{
+            $dictation = New-Object System.Speech.Recognition.DictationGrammar
+            $dictation.Priority = 0
+            $engine.LoadGrammar($dictation)
+        }} catch {{}}
         $engine.SetInputToDefaultAudioDevice()
         $engine.BabbleTimeout = [TimeSpan]::FromSeconds(3.0)
         $engine.EndSilenceTimeout = [TimeSpan]::FromMilliseconds(350)
@@ -255,7 +282,18 @@ try {{
         }})
         $engine.Add_SpeechRecognitionRejected({{
             param($sender, $args)
-            # Silently ignore rejected/low-confidence phrases so the engine stays alive
+            try {{
+                if ($null -ne $args -and $null -ne $args.Result -and $args.Result.Alternates.Count -gt 0) {{
+                    $best = $args.Result.Alternates[0]
+                    if ($null -ne $best -and $best.Confidence -ge 0.48) {{
+                        Emit-Json @{{
+                            type='voice'
+                            phrase=$best.Text
+                            confidence=[Math]::Round([double]$best.Confidence, 4)
+                        }}
+                    }}
+                }}
+            }} catch {{}}
         }})
         $engine.Add_RecognizeCompleted({{
             param($sender, $args)
