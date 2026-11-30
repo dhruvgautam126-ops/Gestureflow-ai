@@ -6,6 +6,7 @@ from PyInstaller.utils.hooks import collect_all
 
 project_root = Path(SPECPATH).resolve().parent
 mp_datas, mp_binaries, mp_hiddenimports = collect_all("mediapipe")
+cv2_datas, cv2_binaries, cv2_hiddenimports = collect_all("cv2")
 
 datas = [
     (str(project_root / "models" / "gesture" / "gesture_recognizer.task"), "models/gesture"),
@@ -15,14 +16,14 @@ datas = [
     (str(project_root / "LICENSES"), "LICENSES"),
     (str(project_root / "README.md"), "."),
     (str(project_root / "GUIDE.md"), "."),
-] + mp_datas
+] + mp_datas + cv2_datas
 
 a = Analysis(
     [str(project_root / "gestureflow_ai" / "__main__.py")],
     pathex=[str(project_root)],
-    binaries=mp_binaries,
+    binaries=mp_binaries + cv2_binaries,
     datas=datas,
-    hiddenimports=mp_hiddenimports + [
+    hiddenimports=mp_hiddenimports + cv2_hiddenimports + [
         "gestureflow_ai.pose_classifier",
         "gestureflow_ai.air_grab",
         "gestureflow_ai.tray_and_voice",
