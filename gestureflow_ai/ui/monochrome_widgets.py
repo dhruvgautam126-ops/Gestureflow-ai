@@ -165,22 +165,22 @@ class PillButton(tk.Canvas):
 
         if self._variant == "primary":
             if disabled:
-                fill, outline, fg = "#132944", "#244369", "#5c7d9e"
+                fill, outline, fg = "#10233a", "#1e3756", "#5c7d9e"
             elif self._pressed:
-                fill, outline, fg = "#0ea5c6", "#a5f3fc", TEXT_DARK
+                fill, outline, fg = "#cfe6f7", "#ffffff", TEXT_DARK
             elif self._hovered:
-                fill, outline, fg = "#67e8f9", "#ecfeff", TEXT_DARK
+                fill, outline, fg = "#ffffff", "#ffffff", TEXT_DARK
             else:
-                fill, outline, fg = ACCENT_CYAN, "#a5f3fc", TEXT_DARK
+                fill, outline, fg = "#edf6fc", "#d8ecfa", TEXT_DARK
         else:
             if disabled:
-                fill, outline, fg = "#0d1b30", "#1c3352", "#4d6b8a"
+                fill, outline, fg = "#0b182b", "#172c47", "#4d6b8a"
             elif self._pressed:
-                fill, outline, fg = "#1c3e66", "#7dd3fc", TEXT_PRIMARY
+                fill, outline, fg = "#173456", "#4b749f", TEXT_PRIMARY
             elif self._hovered:
-                fill, outline, fg = "#173457", "#67e8f9", TEXT_PRIMARY
+                fill, outline, fg = "#142d4c", "#3c628a", TEXT_PRIMARY
             else:
-                fill, outline, fg = "#122946", "#3b6b99", TEXT_PRIMARY
+                fill, outline, fg = "#0f223a", "#234062", TEXT_PRIMARY
 
         _draw_rounded_rect(
             self, 1, 1, w - 1, h - 1, (h - 2) / 2.0,

@@ -101,7 +101,7 @@ def configure_glass_style(root: tk.Tk) -> None:
     style.configure(
         "Subtitle.TLabel",
         background=SURFACE,
-        foreground="#7dd3fc",
+        foreground="#8fb3d4",
         font=("Segoe UI", 9),
     )
     style.configure(
@@ -525,7 +525,7 @@ class LiquidGlassWindow(DetectionWindow):
         )
         ttk.Label(
             brand,
-            text="Touchless Desktop & Air Handoff",
+            text="Offline Hand Gesture & Air Handoff",
             style="Subtitle.TLabel",
         ).grid(row=1, column=0, sticky="w", pady=(2, 0))
 
