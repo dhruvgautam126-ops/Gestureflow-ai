@@ -303,22 +303,48 @@ class TestVerticalPalmScrollAndNewActions(unittest.TestCase):
             ctrl.active = True
             ctrl._cursor = (500.0, 400.0)
 
-            # Frame 1 anchors pose
+            # Frame 1 anchors pose cleanly
             ctrl.update(*self._hand("POINTING"), source_seq=1)
+            ctrl.update(*self._hand("POINTING"), source_seq=2)
 
-            # Single-frame flicker must NOT trigger an accidental click.
-            ctrl.update(*self._hand("PEACE"), source_seq=2)
+            # Single-frame & 2-frame flicker must NOT trigger an accidental PEACE right click.
+            ctrl.update(*self._hand("PEACE"), source_seq=3)
+            ctrl.update(*self._hand("PEACE"), source_seq=4)
             self.assertEqual(dummy.events, [])
 
-            # Second consecutive PEACE (2 fingers open) frame confirms -> right click (0x0008, 0x0010)
-            msg_right = ctrl.update(*self._hand("PEACE"), source_seq=3)
+            # Third consecutive PEACE frame confirms -> right click (0x0008, 0x0010) + PICKED caption
+            msg_right = ctrl.update(*self._hand("PEACE"), source_seq=5)
             self.assertEqual([f for f, _ in dummy.events], [0x0008, 0x0010])
             self.assertIn("right click", msg_right.lower())
+            self.assertEqual(ctrl.get_caption_state()[2:5], ("PEACE", "Right click (V)", True))
+
+            # Direct gesture chaining WITHOUT neutral reset + cooldown must NOT overlap/fire!
+            dummy.events.clear()
+            for seq in (6, 7, 8):
+                ctrl.update(*self._hand("THREE FINGERS"), source_seq=seq)
+            self.assertEqual(dummy.events, [])
+
+            # Only 1 neutral frame is NOT enough to re-arm; require >= 2 neutral frames + cooldown.
+            ctrl.update(*self._hand("POINTING"), source_seq=9)
+            ctrl.update(*self._hand("THREE FINGERS"), source_seq=10)
+            ctrl.update(*self._hand("THREE FINGERS"), source_seq=11)
+            ctrl.update(*self._hand("THREE FINGERS"), source_seq=12)
+            self.assertEqual(dummy.events, [])
+
+            # Helper to step cleanly back through neutral idle (2 frames) and clear cooldown
+            seq_num = 20
+            def _neutral_ready():
+                nonlocal seq_num
+                ctrl.update(*self._hand("POINTING"), source_seq=seq_num)
+                seq_num += 1
+                ctrl.update(*self._hand("POINTING"), source_seq=seq_num)
+                seq_num += 1
+                ctrl._last_action_at -= 0.35
 
             # THUMB TAP (2 frames) -> left click (0x0002, 0x0004) without moving cursor
+            _neutral_ready()
             dummy.events.clear()
-            ctrl.update(*self._hand("POINTING"), source_seq=30)
-            msg_left = ctrl.update(*self._hand("THUMB TAP"), source_seq=31)
+            ctrl.update(*self._hand("THUMB TAP"), source_seq=31)
             self.assertEqual(dummy.events, [])
             msg_left = ctrl.update(*self._hand("THUMB TAP"), source_seq=32)
             self.assertEqual([f for f, _ in dummy.events], [0x0002, 0x0004])
@@ -329,7 +355,7 @@ class TestVerticalPalmScrollAndNewActions(unittest.TestCase):
             self.assertEqual(dummy.events, [])
 
             # Hybrid fast tap: 1 frame THUMB TAP -> 1 frame PINCH -> OPEN HAND release = 1 Left Click.
-            ctrl.update(*self._hand("POINTING"), source_seq=34)
+            _neutral_ready()
             dummy.events.clear()
             ctrl.update(*self._hand("THUMB TAP"), source_seq=35)
             cand_pinch, trk_pinch = self._hand("PINCH")
@@ -338,51 +364,55 @@ class TestVerticalPalmScrollAndNewActions(unittest.TestCase):
             ctrl.update(*self._hand("OPEN HAND"), source_seq=37)
             self.assertEqual([f for f, _ in dummy.events], [0x0002, 0x0004])
 
-            # THREE FINGERS (2 frames) -> middle click (0x0020 down, 0x0040 up)
+            # THREE FINGERS (3 frames after neutral) -> middle click (0x0020 down, 0x0040 up)
+            _neutral_ready()
             dummy.events.clear()
-            ctrl.update(*self._hand("THREE FINGERS"), source_seq=4)
-            ctrl.update(*self._hand("THREE FINGERS"), source_seq=5)
+            for idx in range(3):
+                ctrl.update(*self._hand("THREE FINGERS"), source_seq=40 + idx)
             self.assertEqual([f for f, _ in dummy.events], [0x0020, 0x0040])
 
-            # ROCK ON (2 frames) -> double left click (2x left down+up)
+            # ROCK ON (3 frames after neutral) -> double left click (2x left down+up)
+            _neutral_ready()
             dummy.events.clear()
-            ctrl.update(*self._hand("ROCK ON"), source_seq=6)
-            ctrl.update(*self._hand("ROCK ON"), source_seq=7)
+            for idx in range(3):
+                ctrl.update(*self._hand("ROCK ON"), source_seq=50 + idx)
             self.assertEqual([f for f, _ in dummy.events], [0x0002, 0x0004, 0x0002, 0x0004])
 
             # UNKNOWN flicker while holding a pose must NOT fire phantom repeat clicks,
-            # while returning to neutral POINTING for 1 frame re-arms repeat clicks cleanly.
+            # while returning to neutral POINTING for 2 frames + cooldown re-arms cleanly.
+            _neutral_ready()
             dummy.events.clear()
-            ctrl.update(*self._hand("THUMBS UP"), source_seq=8)
-            ctrl.update(*self._hand("THUMBS UP"), source_seq=9)
+            for idx in range(3):
+                ctrl.update(*self._hand("THUMBS UP"), source_seq=60 + idx)
             self.assertEqual([f for f, _ in dummy.events], [0x0002, 0x0004])
             dummy.events.clear()
-            ctrl.update(*self._hand("UNKNOWN"), source_seq=10)
-            ctrl.update(*self._hand("UNKNOWN"), source_seq=11)
-            ctrl.update(*self._hand("THUMBS UP"), source_seq=12)
-            ctrl.update(*self._hand("THUMBS UP"), source_seq=13)
+            for idx, g in enumerate(("UNKNOWN", "UNKNOWN", "THUMBS UP", "THUMBS UP", "THUMBS UP")):
+                ctrl.update(*self._hand(g), source_seq=70 + idx)
             self.assertEqual(dummy.events, [])
-            ctrl.update(*self._hand("POINTING"), source_seq=14)
-            ctrl.update(*self._hand("THUMBS UP"), source_seq=15)
-            ctrl.update(*self._hand("THUMBS UP"), source_seq=16)
+            _neutral_ready()
+            for idx in range(3):
+                ctrl.update(*self._hand("THUMBS UP"), source_seq=80 + idx)
             self.assertEqual([f for f, _ in dummy.events], [0x0002, 0x0004])
 
-            # CLOSED FIST (2 frames) -> safe pause/lock (NO accidental clicks)
+            # CLOSED FIST -> safe pause/lock (NO accidental clicks)
+            _neutral_ready()
             dummy.events.clear()
-            ctrl.update(*self._hand("CLOSED FIST"), source_seq=17)
-            msg = ctrl.update(*self._hand("CLOSED FIST"), source_seq=18)
+            ctrl.update(*self._hand("CLOSED FIST"), source_seq=90)
+            msg = ctrl.update(*self._hand("CLOSED FIST"), source_seq=91)
             self.assertEqual(dummy.events, [])
             self.assertIn("locked", msg.lower())
 
-            # SHAKA (2 frames) -> media play/pause (VK 0xB3)
-            ctrl.update(*self._hand("SHAKA"), source_seq=19)
-            ctrl.update(*self._hand("SHAKA"), source_seq=20)
+            # SHAKA (3 frames after neutral) -> media play/pause (VK 0xB3)
+            _neutral_ready()
+            for idx in range(3):
+                ctrl.update(*self._hand("SHAKA"), source_seq=100 + idx)
             self.assertEqual(dummy.keys, [(0xB3, 0), (0xB3, 0x0002)])
 
-            # OK SIGN (2 frames) -> mute (VK 0xAD)
+            # OK SIGN (3 frames after neutral) -> mute (VK 0xAD)
+            _neutral_ready()
             dummy.keys.clear()
-            ctrl.update(*self._hand("OK SIGN"), source_seq=21)
-            ctrl.update(*self._hand("OK SIGN"), source_seq=22)
+            for idx in range(3):
+                ctrl.update(*self._hand("OK SIGN"), source_seq=110 + idx)
             self.assertEqual(dummy.keys, [(0xAD, 0), (0xAD, 0x0002)])
 
             # Explicit trigger_middle_click button action
@@ -424,26 +454,28 @@ class TestVerticalPalmScrollAndNewActions(unittest.TestCase):
 
             # Aim with POINTING, then open 2nd finger -> candidate PEACE locks cursor immediately.
             ctrl.update(*_hand_pose("POINTING", "POINTING", tip_x=0.50), source_seq=1)
+            ctrl.update(*_hand_pose("POINTING", "POINTING", tip_x=0.50), source_seq=2)
             cursor_on_target = tuple(dummy.cursor)
-            ctrl.update(*_hand_pose("PEACE", "POINTING", tip_x=0.56), source_seq=2)
+            ctrl.update(*_hand_pose("PEACE", "POINTING", tip_x=0.56), source_seq=3)
             self.assertEqual(tuple(dummy.cursor), cursor_on_target)
-            ctrl.update(*_hand_pose("PEACE", "PEACE", tip_x=0.56), source_seq=3)
-            self.assertEqual(dummy.events, [])
             ctrl.update(*_hand_pose("PEACE", "PEACE", tip_x=0.56), source_seq=4)
+            ctrl.update(*_hand_pose("PEACE", "PEACE", tip_x=0.56), source_seq=5)
+            self.assertEqual(dummy.events, [])
+            ctrl.update(*_hand_pose("PEACE", "PEACE", tip_x=0.56), source_seq=6)
             self.assertEqual([f for f, _ in dummy.events], [0x0008, 0x0010])
 
             # Stationary PINCH engages left mouse down without micro-dragging inside deadzone,
             # then drags smoothly once movement exceeds DRAG_DEADZONE_NORM.
             dummy.events.clear()
-            ctrl.update(*_hand_pose("PINCH", "PINCH", gap=0.02, palm_dx=0.0), source_seq=5)
-            ctrl.update(*_hand_pose("PINCH", "PINCH", gap=0.02, palm_dx=0.002), source_seq=6)
+            ctrl.update(*_hand_pose("PINCH", "PINCH", gap=0.02, palm_dx=0.0), source_seq=7)
+            ctrl.update(*_hand_pose("PINCH", "PINCH", gap=0.02, palm_dx=0.002), source_seq=8)
             self.assertEqual([f for f, _ in dummy.events], [0x0002])
             cursor_before_wobble = tuple(dummy.cursor)
-            ctrl.update(*_hand_pose("PINCH", "PINCH", gap=0.02, palm_dx=0.004), source_seq=7)
+            ctrl.update(*_hand_pose("PINCH", "PINCH", gap=0.02, palm_dx=0.004), source_seq=9)
             self.assertEqual(tuple(dummy.cursor), cursor_before_wobble)
-            ctrl.update(*_hand_pose("PINCH", "PINCH", gap=0.02, palm_dx=0.04), source_seq=8)
+            ctrl.update(*_hand_pose("PINCH", "PINCH", gap=0.02, palm_dx=0.04), source_seq=10)
             self.assertGreater(dummy.cursor[0], cursor_before_wobble[0] + 10)
-            ctrl.update(*_hand_pose("OPEN HAND", "OPEN HAND", gap=0.09, palm_dx=0.04), source_seq=9)
+            ctrl.update(*_hand_pose("OPEN HAND", "OPEN HAND", gap=0.09, palm_dx=0.04), source_seq=11)
             self.assertEqual([f for f, _ in dummy.events], [0x0002, 0x0004])
 
     def test_pointer_precision_curve_and_pre_pinch_stabilization(self) -> None:
@@ -655,16 +687,39 @@ class TestLiquidGlassAndShareUI(unittest.TestCase):
                 self.assertEqual(out.shape, frame.shape)
                 self.assertGreater(int(out.sum()), 0)
 
-        # Verify rounded-corner _show_frame works cleanly.
+        # Verify rounded-corner _show_frame & Mini-size HUD pill work cleanly.
         win._show_frame(np.full((240, 320, 3), 180, dtype=np.uint8))
         self.assertIsNotNone(win._corner_mask)
+        mini_blank = np.zeros((176, 340, 3), dtype=np.uint8)
+        win._draw_hud_pill(mini_blank, "PICKED: PEACE · Right click", (56, 189, 248))
+        self.assertGreater(int(mini_blank[135:, :].sum()), 0)
 
-        # Verify closing main view switches into Mini floating video window and restores cleanly.
+        # Verify bottom-center screen caption overlay renders centered near bottom of screen & hides cleanly.
+        cap = win.gesture_caption_overlay
+        cap.update_caption(
+            live_gesture="POINTING",
+            live_action="Aim (palm anchor)",
+            picked_gesture="THUMB TAP",
+            picked_action="Left click",
+            picked_fresh=True,
+            visible=True,
+        )
+        self.assertTrue(cap.visible)
+        self.assertIn("PICKED: THUMB TAP", cap._canvas.itemcget(cap._primary_text, "text"))
+        left, top, right, bottom = cap._work_area()
+        expected_x = left + max(8, (right - left - cap.WIDTH) // 2)
+        expected_y = max(top + 8, bottom - cap.HEIGHT - 14)
+        self.assertIn(f"+{expected_x}+{expected_y}", cap._window.geometry())
+        cap.update_caption(live_gesture="UNKNOWN", live_action="", visible=False)
+        self.assertFalse(cap.visible)
+
+        # Verify closing main view switches into Mini floating video window (protected from click-through) and restores cleanly.
         win._enter_mini_mode()
         root.update_idletasks()
         root.update()
         self.assertTrue(win._mini_mode)
         self.assertIsNotNone(win._mini_window)
+        self.assertIn(win._mini_window, win.gesture_mouse.protected_widgets)
         self.assertIs(win._active_preview_label(), win._mini_window.preview_label)
         self.assertEqual(win._mini_window.winfo_viewable(), 1)
         win._show_placeholder()

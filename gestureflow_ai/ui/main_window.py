@@ -13,7 +13,7 @@ from gestureflow_ai.camera.capture import CameraCapture as CameraService, Camera
 from gestureflow_ai.hand_gesture_advanced import AdvancedHandDetectionWorker
 from gestureflow_ai.camera.noise_cleaner import CameraNoiseCleaner
 from gestureflow_ai.gesture_mouse_control import GestureMouseController
-from gestureflow_ai.ui.water_effects import WaterCursorOverlay
+from gestureflow_ai.ui.water_effects import GestureCaptionOverlay, WaterCursorOverlay
 
 
 # --- Visual constants ---
@@ -173,6 +173,7 @@ class MainWindow(ttk.Frame):
 
         self._build()
         self.water_cursor = WaterCursorOverlay(self.parent)
+        self.gesture_caption_overlay = GestureCaptionOverlay(self.parent)
         self.gesture_mouse = GestureMouseController(
             self.parent,
             protected_widgets=(self.quit_button,),
@@ -409,6 +410,11 @@ class MainWindow(ttk.Frame):
                 self.water_cursor.destroy()
             except Exception:
                 pass
+        if hasattr(self, "gesture_caption_overlay"):
+            try:
+                self.gesture_caption_overlay.destroy()
+            except Exception:
+                pass
         self.gesture_mouse.stop()
         self.hand_detection.shutdown(timeout=1.0)
         self.coordinator.stop()
@@ -483,8 +489,20 @@ class MainWindow(ttk.Frame):
 
         self._process_device_share_gestures(hand_result)
 
+        share_win = getattr(self, "_device_share_window", None)
+        share_armed = False
+        if share_win is not None:
+            try:
+                share_armed = bool(
+                    share_win.winfo_exists() and getattr(share_win, "_gesture_armed", False)
+                )
+            except Exception:
+                share_armed = False
+
         if self.gesture_mouse.active:
-            if status.state != "on" or not self.coordinator.is_enabled(DetectorKind.HAND):
+            if share_armed:
+                self.gesture_mouse.stop()
+            elif status.state != "on" or not self.coordinator.is_enabled(DetectorKind.HAND):
                 self.gesture_mouse.stop()
                 if not hasattr(self, "water_backdrop"):
                     self._configure_cached(

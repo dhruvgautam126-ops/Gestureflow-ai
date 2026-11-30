@@ -467,6 +467,10 @@ class LiquidGlassWindow(DetectionWindow):
         self._active_info_tab = "tune"
         self._last_specs_refresh = 0.0
         self._gesture_row_labels: dict[str, ttk.Label] = {}
+        self._passive_picked_gesture: str = ""
+        self._passive_picked_action: str = ""
+        self._passive_picked_at: float = 0.0
+        self._passive_last_live: str = "UNKNOWN"
 
         self._camera_scan_results = queue.SimpleQueue()
         self._camera_scan_running = False
@@ -1090,6 +1094,8 @@ class LiquidGlassWindow(DetectionWindow):
                 on_toggle_mouse=self._toggle_gesture_control,
                 on_toggle_mirror=self._toggle_mirror_preview,
             )
+            if self._mini_window not in self.gesture_mouse.protected_widgets:
+                self.gesture_mouse.protected_widgets.append(self._mini_window)
             if self._mini_window.quit_button not in self.gesture_mouse.protected_widgets:
                 self.gesture_mouse.protected_widgets.append(self._mini_window.quit_button)
         self._mini_mode = True
@@ -1368,14 +1374,36 @@ class LiquidGlassWindow(DetectionWindow):
         self._smoothed_landmarks.clear()
         super()._toggle_camera()
 
+    def _active_hand_entry(self, candidates, tracks) -> tuple[int, str]:
+        """Select the tracked hand actively driving controls (or first candidate)."""
+        active_id = self.gesture_mouse._track_id if self.gesture_mouse.active else None
+        fallback_label = "UNKNOWN"
+        for index, candidate in enumerate(candidates or ()):
+            track = tracks[index] if tracks and index < len(tracks) else None
+            label = getattr(track, "stable_gesture", "UNKNOWN") if track else "UNKNOWN"
+            if label == "UNKNOWN":
+                label = getattr(candidate, "gesture", "UNKNOWN")
+            label = str(label)
+            if index == 0:
+                fallback_label = label
+            if active_id is not None and track is not None and getattr(track, "track_id", None) == active_id:
+                return index, label
+        return 0, fallback_label
+
+    def _resolve_action_label(self, gesture: str) -> tuple[str, str]:
+        if gesture == self.middle_click_var.get():
+            return "Middle click", VIOLET
+        return GESTURE_ACTIONS.get(gesture, ("Tracking", SKY))
+
     def _update_hand_display(self, hand_result) -> None:
         camera_on = self.camera.snapshot().state == "on"
+        hand_enabled = self.coordinator.is_enabled(DetectorKind.HAND)
         worker_state = self.hand_detection.snapshot()
 
         if hand_result is None:
             hand_count = 0
             primary_gesture = "UNKNOWN"
-            if camera_on and self.coordinator.is_enabled(DetectorKind.HAND):
+            if camera_on and hand_enabled:
                 can_start, can_stop = False, worker_state.state != "off"
                 badge_text, badge_fg = (
                     ("AI Error", CORAL)
@@ -1392,23 +1420,13 @@ class LiquidGlassWindow(DetectionWindow):
             candidates = hand_result.hand_candidates or ()
             tracks = hand_result.hand_visible_tracks or ()
             hand_count = len(candidates)
-            primary_gesture = "UNKNOWN"
-            for index, candidate in enumerate(candidates):
-                track = tracks[index] if index < len(tracks) else None
-                label = getattr(track, "stable_gesture", "UNKNOWN") if track else "UNKNOWN"
-                if label == "UNKNOWN":
-                    label = getattr(candidate, "gesture", "UNKNOWN")
-                if index == 0:
-                    primary_gesture = str(label)
-                    break
+            _active_idx, primary_gesture = self._active_hand_entry(candidates, tracks)
 
             can_start, can_stop = False, True
             if hand_count == 0:
                 badge_text, badge_fg = "Searching for hand…", MUTED
             elif primary_gesture in GESTURE_ACTIONS:
-                default_action, action_color = GESTURE_ACTIONS[primary_gesture]
-                if primary_gesture == self.middle_click_var.get():
-                    default_action, action_color = "Middle click", VIOLET
+                default_action, action_color = self._resolve_action_label(primary_gesture)
                 badge_text, badge_fg = f"{primary_gesture}  ·  {default_action}", action_color
             else:
                 badge_text, badge_fg = f"{hand_count} Hand Detected", SKY
@@ -1428,16 +1446,54 @@ class LiquidGlassWindow(DetectionWindow):
                 style="InnerActive.TLabel" if is_active else "InnerBody.TLabel",
             )
 
+        now = time.monotonic()
+        if self.gesture_mouse.active:
+            live_g, live_a, picked_g, picked_a, picked_fresh = (
+                self.gesture_mouse.get_caption_state(now)
+            )
+            if primary_gesture != "UNKNOWN" and live_g == "UNKNOWN":
+                live_g = primary_gesture
+                live_a = self._resolve_action_label(primary_gesture)[0]
+        else:
+            live_g = primary_gesture
+            live_a = (
+                self._resolve_action_label(primary_gesture)[0]
+                if primary_gesture != "UNKNOWN"
+                else "Waiting for hand"
+            )
+            if primary_gesture != "UNKNOWN" and primary_gesture != self._passive_last_live:
+                self._passive_picked_gesture = primary_gesture
+                self._passive_picked_action = live_a
+                self._passive_picked_at = now
+            self._passive_last_live = primary_gesture
+            picked_g = self._passive_picked_gesture
+            picked_a = self._passive_picked_action
+            picked_fresh = bool(picked_g and (now - self._passive_picked_at) <= 1.25)
+
+        caption_overlay = getattr(self, "gesture_caption_overlay", None)
+        if caption_overlay is not None:
+            caption_overlay.update_caption(
+                live_gesture=live_g,
+                live_action=live_a,
+                picked_gesture=picked_g,
+                picked_action=picked_a,
+                picked_fresh=picked_fresh,
+                visible=bool(camera_on and hand_enabled),
+            )
+
         ai_fps_text = f"{worker_state.processing_fps:.0f}" if (camera_on and worker_state.processing_fps > 0) else "—"
         self._island_pill.update_metrics(hands=f"{hand_count} / 2", ai=ai_fps_text)
         if self._mini_mode and self._mini_window is not None:
             try:
                 if self._mini_window.winfo_exists():
+                    mini_status = (
+                        f"Picked: {picked_g}" if picked_fresh and picked_g else badge_text
+                    )
                     self._mini_window.sync_status(
                         cam_on=camera_on,
                         mouse_on=self.gesture_mouse.active,
                         mirror_on=self.mirror_preview,
-                        gesture_text=badge_text,
+                        gesture_text=mini_status,
                     )
             except tk.TclError:
                 pass
@@ -1607,26 +1663,26 @@ class LiquidGlassWindow(DetectionWindow):
     def _draw_hud_pill(
         self, annotated: np.ndarray, text: str, border_bgr: tuple[int, int, int]
     ) -> None:
-        """Draw a translucent colorful HUD pill at bottom-center of the video."""
+        """Draw a translucent colorful HUD pill vertically down & centered on video."""
         height, width = annotated.shape[:2]
-        if width < 260 or height < 180 or not text:
+        if width < 180 or height < 120 or not text:
             return
-        font_scale = 0.56 if width >= 640 else 0.46
+        font_scale = 0.56 if width >= 640 else (0.46 if width >= 420 else 0.36)
+        pad_x, pad_y = (18, 9) if width >= 420 else (10, 5)
         (tw, th), baseline = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, font_scale, 1)
-        pad_x, pad_y = 18, 9
-        box_w = min(width - 24, tw + pad_x * 2)
+        box_w = min(width - 16, tw + pad_x * 2)
         box_h = th + baseline + pad_y * 2
-        x1 = max(12, (width - box_w) // 2)
-        y2 = height - 14
-        y1 = max(12, y2 - box_h)
-        x2 = min(width - 12, x1 + box_w)
+        x1 = max(8, (width - box_w) // 2)
+        y2 = height - (12 if height >= 260 else 8)
+        y1 = max(8, y2 - box_h)
+        x2 = min(width - 8, x1 + box_w)
 
         roi = annotated[y1:y2, x1:x2]
         overlay = roi.copy()
         overlay[:] = (32, 18, 10)
-        cv2.addWeighted(overlay, 0.72, roi, 0.28, 0.0, dst=roi)
+        cv2.addWeighted(overlay, 0.75, roi, 0.25, 0.0, dst=roi)
         cv2.rectangle(annotated, (x1, y1), (x2, y2), border_bgr, 1, cv2.LINE_AA)
-        tx = x1 + max(8, (box_w - tw) // 2)
+        tx = x1 + max(6, (box_w - tw) // 2)
         ty = y1 + pad_y + th
         cv2.putText(
             annotated,
@@ -1657,6 +1713,7 @@ class LiquidGlassWindow(DetectionWindow):
         seen_keys: set[int] = set()
         hud_summary = ""
         hud_color = palette[0]
+        active_idx, _active_lbl = self._active_hand_entry(candidates, tracks)
 
         for index, candidate in enumerate(candidates or ()):
             track = tracks[index] if tracks and index < len(tracks) else None
@@ -1708,14 +1765,19 @@ class LiquidGlassWindow(DetectionWindow):
             gesture = getattr(track, "stable_gesture", "UNKNOWN") if track else "UNKNOWN"
             if gesture == "UNKNOWN":
                 gesture = getattr(candidate, "gesture", "UNKNOWN")
-            if index == 0:
-                action = (
-                    "Middle click"
-                    if gesture == self.middle_click_var.get()
-                    else GESTURE_ACTIONS.get(gesture, ("Tracking", SKY))[0]
-                )
-                hud_summary = f"{gesture}  ·  {action}" if gesture != "UNKNOWN" else "Hand detected"
-                hud_color = (153, 211, 52) if gesture != "UNKNOWN" else palette[0]
+            if index == active_idx:
+                action = self._resolve_action_label(gesture)[0]
+                if self.gesture_mouse.active:
+                    _lg, _la, picked_g, picked_a, picked_fresh = self.gesture_mouse.get_caption_state(now)
+                    if picked_fresh and picked_g:
+                        hud_summary = f"PICKED: {picked_g}  ·  {picked_a}"
+                        hud_color = (56, 189, 248) if picked_g == "PEACE" else (153, 211, 52)
+                    else:
+                        hud_summary = f"NOW: {gesture}  ·  {action}" if gesture != "UNKNOWN" else "Hand detected"
+                        hud_color = (153, 211, 52) if gesture != "UNKNOWN" else palette[0]
+                else:
+                    hud_summary = f"NOW: {gesture}  ·  {action}" if gesture != "UNKNOWN" else "Hand detected"
+                    hud_color = (153, 211, 52) if gesture != "UNKNOWN" else palette[0]
 
             # Middle-of-palm pointer anchor mark + endpoint link (remains steady as fingers extend).
             if palm_in_frame:
@@ -1763,7 +1825,7 @@ class LiquidGlassWindow(DetectionWindow):
                     cv2.line(annotated, (px_c - 22, py_c), (px_c - 32, py_c), (238, 211, 34), 2, cv2.LINE_AA)
                     cv2.line(annotated, (px_c + 22, py_c), (px_c + 32, py_c), (238, 211, 34), 2, cv2.LINE_AA)
 
-        if hud_summary and width >= 300:
+        if hud_summary and width >= 180:
             self._draw_hud_pill(annotated, hud_summary, hud_color)
 
         self._smoothed_landmarks = {

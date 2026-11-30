@@ -47,7 +47,10 @@ class GestureMouseController:
     PINCH_APPROACH_RATIO = 0.56
     DRAG_DEADZONE_NORM = 0.009
     CONFIRM_FRAMES = 2
-    CLICK_CONFIRM_FRAMES = 2
+    CLICK_CONFIRM_FRAMES = 3
+    THUMB_TAP_CONFIRM_FRAMES = 2
+    NEUTRAL_RESET_FRAMES = 2
+    ACTION_COOLDOWN_SECONDS = 0.28
     LOST_HAND_RELEASE_SECONDS = 0.30
     HAND_RESELECT_SECONDS = 0.8
     SCROLL_STEP_NORM = 0.14
@@ -96,7 +99,12 @@ class GestureMouseController:
         self._pending_click_gesture = "UNKNOWN"
         self._pending_click_hits = 0
         self._fired_click_gesture = "UNKNOWN"
+        self._neutral_reset_hits = 0
         self._thumb_tap_cooldown = False
+        self._last_action_at: float = 0.0
+        self._last_picked_gesture: str = ""
+        self._last_picked_action: str = ""
+        self._last_picked_at: float = 0.0
         self._app_switch_hits = 0
         self._app_switch_anchor_x: float | None = None
         self._app_switch_last_at: float = 0.0
@@ -318,6 +326,7 @@ class GestureMouseController:
             self._prev_pinch_ratio = pinch_ratio
         screen_point = (round(self._cursor[0]), round(self._cursor[1]))
 
+        just_released_drag = False
         if not self._pressed:
             if grab_signal:
                 if (
@@ -350,6 +359,7 @@ class GestureMouseController:
                 self._release_hits = 0
             if self._release_hits >= (1 if open_palm else self.CONFIRM_FRAMES):
                 self._release_button()
+                just_released_drag = True
             elif self._grab_origin_wrist and self._grab_origin_cursor:
                 palm_now = self._palm_anchor(points)
                 dx = palm_now[0] - self._grab_origin_wrist[0]
@@ -373,7 +383,8 @@ class GestureMouseController:
                     )
 
         # Scroll only with an open palm and no held mouse button.
-        if self._pressed:
+        was_scroll_mode = self._scroll_mode
+        if self._pressed or just_released_drag:
             self._reset_scroll_state()
         elif open_palm and pinch_ratio >= self.PINCH_UP_RATIO:
             if not self._scroll_mode:
@@ -387,8 +398,14 @@ class GestureMouseController:
                 self._apply_vertical_scroll(points, now)
         else:
             self._reset_scroll_state()
+            if was_scroll_mode:
+                self._pending_click_hits = 0
+                self._neutral_reset_hits = 0
+                if self._last_scroll_emit_at > 0.0 and (now - self._last_scroll_emit_at) <= 0.6:
+                    self._last_action_at = now
 
         # Vertical sideways palm (4 fingers facing camera + thumb up): horizontal Alt+Tab app switching.
+        was_alt_held = self._app_switch_alt_held
         app_switch_active = (
             not self._pressed
             and not self._scroll_mode
@@ -416,15 +433,30 @@ class GestureMouseController:
             self._app_switch_miss_frames += 1
         else:
             self._release_app_switcher()
+            if was_alt_held:
+                self._last_action_at = now
+                self._record_picked("APP SWITCH", "Selected app", now)
+                self._pending_click_hits = 0
+                self._neutral_reset_hits = 0
 
-        if first_hand_frame or app_switch_active or self._app_switch_alt_held:
+        if first_hand_frame or app_switch_active or self._app_switch_alt_held or self._scroll_mode or self._pressed:
             self._previous_gesture = click_gesture
-            self._fired_click_gesture = click_gesture
+            if first_hand_frame:
+                if click_gesture in _NEUTRAL_CLICK_RESET_GESTURES:
+                    self._fired_click_gesture = "UNKNOWN"
+                    self._neutral_reset_hits = self.NEUTRAL_RESET_FRAMES
+                else:
+                    self._fired_click_gesture = click_gesture
+                    self._neutral_reset_hits = 0
             self._pending_click_gesture = click_gesture
             self._pending_click_hits = 0
         else:
             if click_gesture in _NEUTRAL_CLICK_RESET_GESTURES:
-                self._fired_click_gesture = "UNKNOWN"
+                self._neutral_reset_hits += 1
+                if self._neutral_reset_hits >= self.NEUTRAL_RESET_FRAMES:
+                    self._fired_click_gesture = "UNKNOWN"
+            else:
+                self._neutral_reset_hits = 0
 
             if click_gesture == self._pending_click_gesture:
                 self._pending_click_hits += 1
@@ -432,41 +464,60 @@ class GestureMouseController:
                 self._pending_click_gesture = click_gesture
                 self._pending_click_hits = 1
 
+            required_hits = (
+                self.THUMB_TAP_CONFIRM_FRAMES
+                if click_gesture == "THUMB TAP"
+                else self.CLICK_CONFIRM_FRAMES
+            )
+            cooldown_elapsed = (
+                self._last_action_at == 0.0
+                or (now - self._last_action_at) >= self.ACTION_COOLDOWN_SECONDS
+            )
             if (
-                self._pending_click_hits >= self.CLICK_CONFIRM_FRAMES
+                self._pending_click_hits >= required_hits
+                and cooldown_elapsed
                 and click_gesture not in _NEUTRAL_CLICK_RESET_GESTURES
                 and click_gesture != "UNKNOWN"
-                and click_gesture != self._fired_click_gesture
+                and self._fired_click_gesture == "UNKNOWN"
                 and not self._pressed
             ):
                 if click_gesture == "THUMB TAP":
                     if not self._thumb_tap_cooldown:
                         self._fired_click_gesture = click_gesture
                         self._thumb_tap_cooldown = True
+                        self._last_action_at = now
                         if not self._is_protected_target(*screen_point):
                             self._click(left=True)
+                            self._record_picked("THUMB TAP", "Left click", now)
                             self._notify_click(screen_point)
                 else:
                     self._fired_click_gesture = click_gesture
+                    self._last_action_at = now
                     if not self._is_protected_target(*screen_point):
                         if click_gesture == "PEACE":
                             self._click(left=False)
+                            self._record_picked("PEACE", "Right click (V)", now)
                             self._notify_click(screen_point)
                         elif click_gesture == self.middle_click_gesture:
                             self._click_button("middle")
+                            self._record_picked(click_gesture, "Middle click", now)
                             self._notify_click(screen_point)
                         elif click_gesture == "THUMBS UP":
                             self._click(left=True)
+                            self._record_picked("THUMBS UP", "Left click", now)
                             self._notify_click(screen_point)
                         elif click_gesture == "ROCK ON":
                             self._click(left=True)
                             self._click(left=True)
+                            self._record_picked("ROCK ON", "Double click", now)
                             self._notify_click(screen_point)
                         elif click_gesture == "OK SIGN":
                             self._press_media_key(0xAD)  # VK_VOLUME_MUTE
+                            self._record_picked("OK SIGN", "Mute toggled", now)
                             self._notify_click(screen_point)
                         elif click_gesture == "SHAKA":
                             self._press_media_key(0xB3)  # VK_MEDIA_PLAY_PAUSE
+                            self._record_picked("SHAKA", "Play / Pause", now)
                             self._notify_click(screen_point)
         self._previous_gesture = gesture
         if self._pressed or grab_signal:
@@ -635,12 +686,44 @@ class GestureMouseController:
         if self._pressed:
             self._mouse_button(down=False)
             self._notify_button(False)
+            now = time.monotonic()
+            self._last_action_at = now
+            self._record_picked(
+                "PINCH",
+                "Left click" if not self._drag_unlocked else "Drag dropped",
+                now,
+            )
+            self._pending_click_hits = 0
+            self._neutral_reset_hits = 0
         self._pressed = False
         self._drag_unlocked = False
         self._grab_origin_wrist = None
         self._grab_origin_cursor = None
         self._reset_scroll_state()
         self._release_hits = 0
+
+    def _record_picked(self, gesture: str, action: str, now: float) -> None:
+        self._last_picked_gesture = str(gesture)
+        self._last_picked_action = str(action)
+        self._last_picked_at = float(now)
+
+    def get_caption_state(
+        self, now: float | None = None
+    ) -> tuple[str, str, str, str, bool]:
+        """Return (live_gesture, live_action, picked_gesture, picked_action, picked_fresh)."""
+        ts = time.monotonic() if now is None else now
+        live_gesture = self._previous_gesture or "UNKNOWN"
+        live_action = self._status_text(live_gesture)
+        picked_fresh = bool(
+            self._last_picked_gesture and (ts - self._last_picked_at) <= 1.25
+        )
+        return (
+            live_gesture,
+            live_action,
+            self._last_picked_gesture,
+            self._last_picked_action,
+            picked_fresh,
+        )
 
     def _reset_scroll_state(self) -> None:
         self._scroll_mode = False
@@ -727,6 +810,11 @@ class GestureMouseController:
         except Exception:
             pass
         self._app_switch_last_at = now
+        self._record_picked(
+            "APP SWITCH",
+            "Next app ->" if forward else "<- Prev app",
+            now,
+        )
         self._notify_click(screen_point)
 
     def _release_app_switcher(self) -> None:
@@ -790,6 +878,11 @@ class GestureMouseController:
                         pass
                     self._last_scroll_dir = direction
                     self._last_scroll_emit_at = ts
+                    self._record_picked(
+                        "OPEN HAND",
+                        "Scroll / Slide UP" if direction > 0 else "Scroll / Slide DOWN",
+                        ts,
+                    )
             return
 
         # Continuous Smooth mode with EMA velocity smoothing & pacing.
@@ -810,6 +903,11 @@ class GestureMouseController:
                 pass
             self._scroll_accumulator -= wheel_units
             self._last_scroll_emit_at = ts
+            self._record_picked(
+                "OPEN HAND",
+                "Smooth scroll UP" if wheel_units > 0 else "Smooth scroll DOWN",
+                ts,
+            )
 
     def _reset_tracking(self, *, release: bool, keep_track: bool = False) -> None:
         self._release_app_switcher()
@@ -829,7 +927,12 @@ class GestureMouseController:
         self._pending_click_gesture = "UNKNOWN"
         self._pending_click_hits = 0
         self._fired_click_gesture = "UNKNOWN"
+        self._neutral_reset_hits = 0
         self._thumb_tap_cooldown = False
+        self._last_action_at = 0.0
+        self._last_picked_gesture = ""
+        self._last_picked_action = ""
+        self._last_picked_at = 0.0
         self._last_source_seq = None
         if not keep_track:
             self._track_id = None

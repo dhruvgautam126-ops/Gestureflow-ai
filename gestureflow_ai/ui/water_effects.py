@@ -248,10 +248,62 @@ class WaterBackdrop(tk.Canvas):
             self._animate_after_id = self.after(28, self._animate)
 
 
+_OVERLAY_WIN32_APIS = None
+
+
+def _overlay_win32_apis():
+    """Return cached Win32 functions for click-through transparent overlay windows."""
+    global _OVERLAY_WIN32_APIS
+    if _OVERLAY_WIN32_APIS is not None:
+        return _OVERLAY_WIN32_APIS
+    user32 = ctypes.windll.user32
+    get_long = user32.GetWindowLongW
+    get_long.argtypes = [wintypes.HWND, ctypes.c_int]
+    get_long.restype = ctypes.c_long
+    set_long = user32.SetWindowLongW
+    set_long.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_long]
+    set_long.restype = ctypes.c_long
+    get_cursor = user32.GetCursorPos
+    get_cursor.argtypes = [ctypes.POINTER(wintypes.POINT)]
+    get_cursor.restype = wintypes.BOOL
+    set_pos = user32.SetWindowPos
+    set_pos.argtypes = [
+        wintypes.HWND,
+        wintypes.HWND,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        wintypes.UINT,
+    ]
+    set_pos.restype = wintypes.BOOL
+    sys_param = user32.SystemParametersInfoW
+    sys_param.argtypes = [
+        wintypes.UINT,
+        wintypes.UINT,
+        ctypes.c_void_p,
+        wintypes.UINT,
+    ]
+    sys_param.restype = wintypes.BOOL
+    _OVERLAY_WIN32_APIS = (get_long, set_long, get_cursor, set_pos, sys_param)
+    return _OVERLAY_WIN32_APIS
+
+
+def _apply_click_through_window(window: tk.Toplevel) -> None:
+    if sys.platform != "win32":
+        return
+    try:
+        get_long, set_long, _, _, _ = _overlay_win32_apis()
+        hwnd = wintypes.HWND(window.winfo_id())
+        style = get_long(hwnd, -20)
+        style |= 0x00000020 | 0x00000080 | 0x00080000 | 0x08000000
+        set_long(hwnd, -20, style)
+    except Exception:
+        pass
+
+
 class WaterCursorOverlay:
     """Hollow optical precision reticle following the gesture-controlled cursor."""
-
-    _WIN32_APIS = None
 
     KEY = "#ff00fe"
     SIZE = 58
@@ -266,31 +318,7 @@ class WaterCursorOverlay:
 
     @classmethod
     def _win32(cls):
-        if cls._WIN32_APIS is not None:
-            return cls._WIN32_APIS
-        user32 = ctypes.windll.user32
-        get_long = user32.GetWindowLongW
-        get_long.argtypes = [wintypes.HWND, ctypes.c_int]
-        get_long.restype = ctypes.c_long
-        set_long = user32.SetWindowLongW
-        set_long.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_long]
-        set_long.restype = ctypes.c_long
-        get_cursor = user32.GetCursorPos
-        get_cursor.argtypes = [ctypes.POINTER(wintypes.POINT)]
-        get_cursor.restype = wintypes.BOOL
-        set_pos = user32.SetWindowPos
-        set_pos.argtypes = [
-            wintypes.HWND,
-            wintypes.HWND,
-            ctypes.c_int,
-            ctypes.c_int,
-            ctypes.c_int,
-            ctypes.c_int,
-            wintypes.UINT,
-        ]
-        set_pos.restype = wintypes.BOOL
-        cls._WIN32_APIS = (get_long, set_long, get_cursor, set_pos)
-        return cls._WIN32_APIS
+        return _overlay_win32_apis()[:4]
 
     def __init__(self, parent):
         self.parent = parent
@@ -482,3 +510,185 @@ class WaterCursorOverlay:
             canvas.coords(item, center - r, center - r, center + r, center + r)
             canvas.itemconfigure(item, outline=ring_color, state="normal")
         self._ripples = alive
+
+
+class GestureCaptionOverlay:
+    """Floating bottom-center on-screen caption showing live & picked gestures."""
+
+    KEY = "#ff00fe"
+    WIDTH = 470
+    HEIGHT = 56
+
+    def __init__(self, parent) -> None:
+        self.parent = parent
+        self.visible = False
+        self._last_render_key: tuple | None = None
+        self._positioned_work_area: tuple[int, int, int, int] | None = None
+
+        self._window = tk.Toplevel(parent)
+        self._window.overrideredirect(True)
+        self._window.configure(bg=self.KEY)
+        self._window.attributes("-topmost", True)
+        try:
+            self._window.attributes("-transparentcolor", self.KEY)
+        except tk.TclError:
+            pass
+
+        self._canvas = tk.Canvas(
+            self._window,
+            width=self.WIDTH,
+            height=self.HEIGHT,
+            bg=self.KEY,
+            borderwidth=0,
+            highlightthickness=0,
+        )
+        self._canvas.pack()
+
+        # Rounded frosted glass capsule background
+        w, h, r = self.WIDTH - 2, self.HEIGHT - 2, 18
+        pts = [
+            1 + r, 1, w - r, 1, w, 1, w, 1 + r,
+            w, h - r, w, h, w - r, h, 1 + r, h,
+            1, h, 1, h - r, 1, 1 + r, 1, 1,
+        ]
+        self._pill_bg = self._canvas.create_polygon(
+            pts,
+            smooth=True,
+            fill="#0b1628",
+            outline="#38bdf8",
+            width=2,
+        )
+        self._status_dot = self._canvas.create_oval(
+            18, 22, 28, 32, fill="#38bdf8", outline=""
+        )
+        self._primary_text = self._canvas.create_text(
+            self.WIDTH // 2 + 6,
+            21,
+            text="",
+            fill="#f1f5f9",
+            font=("Segoe UI", 10, "bold"),
+            anchor="center",
+        )
+        self._secondary_text = self._canvas.create_text(
+            self.WIDTH // 2 + 6,
+            40,
+            text="",
+            fill="#94a3b8",
+            font=("Segoe UI", 8),
+            anchor="center",
+        )
+        self._position_bottom_center()
+        self._window.withdraw()
+        _apply_click_through_window(self._window)
+
+    def _work_area(self) -> tuple[int, int, int, int]:
+        if sys.platform == "win32":
+            try:
+                rect = wintypes.RECT()
+                _, _, _, _, sys_param = _overlay_win32_apis()
+                if sys_param(48, 0, ctypes.byref(rect), 0):  # SPI_GETWORKAREA
+                    return (
+                        int(rect.left),
+                        int(rect.top),
+                        int(rect.right),
+                        int(rect.bottom),
+                    )
+            except Exception:
+                pass
+        screen_w = max(800, int(self._window.winfo_screenwidth()))
+        screen_h = max(600, int(self._window.winfo_screenheight()))
+        return (0, 0, screen_w, max(120, screen_h - 48))
+
+    def _position_bottom_center(self) -> None:
+        left, top, right, bottom = self._work_area()
+        area = (left, top, right, bottom)
+        if area == self._positioned_work_area:
+            return
+        self._positioned_work_area = area
+        pos_x = left + max(8, (right - left - self.WIDTH) // 2)
+        pos_y = max(top + 8, bottom - self.HEIGHT - 14)
+        self._window.geometry(f"{self.WIDTH}x{self.HEIGHT}+{pos_x}+{pos_y}")
+
+    def update_caption(
+        self,
+        *,
+        live_gesture: str,
+        live_action: str,
+        picked_gesture: str = "",
+        picked_action: str = "",
+        picked_fresh: bool = False,
+        visible: bool = True,
+    ) -> None:
+        if sys.platform != "win32" and not visible:
+            return
+        if not visible:
+            if self.visible:
+                self.visible = False
+                self._last_render_key = None
+                try:
+                    self._window.withdraw()
+                except tk.TclError:
+                    pass
+            return
+
+        if picked_fresh and picked_gesture:
+            dot_color = "#fbbf24" if picked_gesture == "PEACE" else "#34d399"
+            border_color = dot_color
+            primary = f"PICKED: {picked_gesture}  ·  {picked_action}"
+            if live_gesture and live_gesture not in ("UNKNOWN", picked_gesture):
+                secondary = f"Live now: {live_gesture}  ({live_action})"
+            else:
+                secondary = f"Active: {live_gesture}" if live_gesture and live_gesture != "UNKNOWN" else "Ready for next gesture"
+        elif live_gesture and live_gesture != "UNKNOWN":
+            dot_color = "#22d3ee" if live_gesture == "APP SWITCH" else (
+                "#64748b" if live_gesture == "CLOSED FIST" else "#38bdf8"
+            )
+            border_color = dot_color
+            primary = f"NOW: {live_gesture}  ·  {live_action}"
+            secondary = (
+                f"Last picked: {picked_gesture} ({picked_action})"
+                if picked_gesture
+                else "Show one hand clearly"
+            )
+        else:
+            dot_color = "#64748b"
+            border_color = "#1e3a5f"
+            primary = "READY  ·  Show one hand cleanly"
+            secondary = (
+                f"Last picked: {picked_gesture} ({picked_action})"
+                if picked_gesture
+                else "Gesture captions appear here live"
+            )
+
+        render_key = (primary, secondary, dot_color, border_color)
+        if render_key != self._last_render_key:
+            self._last_render_key = render_key
+            try:
+                self._canvas.itemconfigure(self._pill_bg, outline=border_color)
+                self._canvas.itemconfigure(self._status_dot, fill=dot_color)
+                self._canvas.itemconfigure(self._primary_text, text=primary[:58])
+                self._canvas.itemconfigure(
+                    self._secondary_text,
+                    text=secondary[:66],
+                    fill="#cbd5e1" if picked_fresh else "#94a3b8",
+                )
+            except tk.TclError:
+                return
+
+        if not self.visible:
+            self.visible = True
+            try:
+                self._position_bottom_center()
+                _apply_click_through_window(self._window)
+                self._window.deiconify()
+                _apply_click_through_window(self._window)
+                self._window.lift()
+            except tk.TclError:
+                pass
+
+    def destroy(self) -> None:
+        try:
+            self.visible = False
+            self._window.destroy()
+        except tk.TclError:
+            pass
