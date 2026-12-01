@@ -17,8 +17,12 @@ VOICE_ARISE_PHRASES: tuple[str, ...] = (
     "gestureflow arise",
     "gesture arise gestureflow",
     "arise gestureflow",
+    "gestureflow rise",
+    "gesture flow rise",
     "gestureflow open",
     "open gestureflow",
+    "open open",
+    "open",
     "show gestureflow",
     # Short & natural wake phrases + phonetic near-matches for closed grammar
     "arise",
@@ -59,6 +63,10 @@ VOICE_CLOSE_PHRASES: tuple[str, ...] = (
 
 VOICE_MINI_PHRASES: tuple[str, ...] = (
     "gestureflow mini",
+    "gestureflow min",
+    "gesture flow min",
+    "gestureflow minimize",
+    "gesture flow minimize",
     "mini view gestureflow",
     "gestureflow mini view",
     "gesture flow mini",
@@ -116,13 +124,15 @@ def parse_voice_phrase(
     if normalized in {normalize_voice_phrase(p) for p in VOICE_EXIT_PHRASES}:
         return "exit"
 
-    # Keyword fallback (e.g., "in the mic arise", "please close", "exit now")
+    # Keyword fallback (e.g., "in the mic arise", "gestureflow rise", "open open", "exit now")
     words = normalized.split()
-    if any(w in ("arise", "arises") for w in words) or "a rise" in normalized:
+    if any(w in ("arise", "arises", "rise") for w in words) or "a rise" in normalized:
         return "show"
-    if "mini view" in normalized or "minimize" in words:
+    if "open" in words and ("gestureflow" in words or normalized == "open" or normalized == "open open"):
+        return "show"
+    if "mini view" in normalized or "minimize" in words or "mini" in words or ("min" in words and "gestureflow" in words):
         return "mini"
-    if "exit" in words and ("gestureflow" in words or len(words) <= 2):
+    if "exit" in words or ("quit" in words and ("gestureflow" in words or len(words) <= 2)):
         return "exit"
     if "close" in words and ("gestureflow" in words or len(words) <= 2):
         return "hide"
@@ -435,9 +445,27 @@ class TrayVoiceController:
         self._proc: subprocess.Popen[str] | None = None
         self._events: queue.Queue[TrayVoiceEvent] = queue.Queue()
         self._reader_thread: threading.Thread | None = None
+        self._vosk_thread: threading.Thread | None = None
+        self._vosk_stop = threading.Event()
+        self._using_vosk = False
         self._lock = threading.Lock()
         self._last_voice_action_time = 0.0
         self._started = False
+
+    @staticmethod
+    def _resolve_vosk_model_dir() -> str | None:
+        try:
+            from gestureflow_ai.paths import get_resource_path
+
+            model_dir = get_resource_path("models", "vosk", "model")
+            if model_dir.is_dir():
+                import vosk  # noqa: F401
+                import sounddevice  # noqa: F401
+
+                return str(model_dir)
+        except Exception:
+            pass
+        return None
 
     def start(self) -> bool:
         """Launch the Windows Tray + offline Speech host if enabled."""
@@ -446,9 +474,14 @@ class TrayVoiceController:
         if self._started and self._proc is not None and self._proc.poll() is None:
             return True
 
+        vosk_model_dir = self._resolve_vosk_model_dir()
+        self._using_vosk = vosk_model_dir is not None
+
         script = build_powershell_host_script(
             app_title=self.app_title,
-            enable_voice=self.voice_enabled,
+            # If Vosk streaming STT is available, let Vosk handle all speech
+            # (much faster & speaker-independent) and use PowerShell for the tray only.
+            enable_voice=False if self._using_vosk else self.voice_enabled,
             autostart_enabled=self.autostart_enabled,
             icon_path=self.icon_path,
         )
@@ -490,7 +523,101 @@ class TrayVoiceController:
             daemon=True,
         )
         self._reader_thread.start()
+        if self._using_vosk and vosk_model_dir is not None:
+            if self._vosk_thread is None or not self._vosk_thread.is_alive():
+                self._vosk_stop.clear()
+                self._vosk_thread = threading.Thread(
+                    target=self._run_vosk_listener,
+                    args=(vosk_model_dir,),
+                    name="GestureFlowVoskListener",
+                    daemon=True,
+                )
+                self._vosk_thread.start()
         return True
+
+    def _run_vosk_listener(self, model_dir: str) -> None:
+        """Millisecond-latency offline streaming STT via Vosk + sounddevice."""
+        try:
+            import sounddevice as sd
+            import vosk
+
+            vosk.SetLogLevel(-1)
+            model = vosk.Model(model_dir)
+            rec = vosk.KaldiRecognizer(model, 16000)
+        except Exception as exc:
+            self.voice_available = False
+            self.voice_listening = False
+            self.last_status_reason = str(exc)
+            return
+
+        audio_q: queue.Queue[bytes] = queue.Queue(maxsize=32)
+
+        def _callback(indata, _frames, _time_info, status) -> None:
+            if status:
+                pass
+            if not self.voice_enabled or self._vosk_stop.is_set():
+                return
+            try:
+                audio_q.put_nowait(bytes(indata))
+            except queue.Full:
+                pass
+
+        self.voice_available = True
+        self.voice_listening = self.voice_enabled
+        self._events.put(
+            TrayVoiceEvent(
+                kind="status",
+                voice_available=True,
+                voice_listening=self.voice_enabled,
+                reason="",
+            )
+        )
+
+        try:
+            with sd.RawInputStream(
+                samplerate=16000,
+                blocksize=1600,
+                dtype="int16",
+                channels=1,
+                callback=_callback,
+            ):
+                while not self._vosk_stop.is_set():
+                    try:
+                        chunk = audio_q.get(timeout=0.2)
+                    except queue.Empty:
+                        continue
+                    if not self.voice_enabled:
+                        continue
+                    spoken = ""
+                    if rec.AcceptWaveform(chunk):
+                        res = json.loads(rec.Result() or "{}")
+                        spoken = str(res.get("text", "")).strip()
+                    else:
+                        part = json.loads(rec.PartialResult() or "{}")
+                        spoken = str(part.get("partial", "")).strip()
+                    if not spoken:
+                        continue
+                    action = parse_voice_phrase(spoken, confidence=0.95, min_confidence=0.28)
+                    if action is None:
+                        continue
+                    now = time.monotonic()
+                    if (now - self._last_voice_action_time) < self.cooldown_seconds:
+                        rec.Reset()
+                        continue
+                    self._last_voice_action_time = now
+                    rec.Reset()
+                    self._events.put(
+                        TrayVoiceEvent(
+                            kind="voice",
+                            action=action,
+                            phrase=spoken,
+                            confidence=0.95,
+                        )
+                    )
+        except Exception as exc:
+            self.voice_available = False
+            self.voice_listening = False
+            self.last_status_reason = str(exc)
 
     def _read_stdout_loop(self) -> None:
         proc = self._proc
@@ -547,6 +674,8 @@ class TrayVoiceController:
             )
 
         if kind == "status":
+            if self._using_vosk:
+                return None
             avail = bool(payload.get("voice_available", False))
             listening = bool(payload.get("voice_listening", False))
             reason = str(payload.get("reason", ""))
@@ -584,6 +713,9 @@ class TrayVoiceController:
 
     def set_voice_enabled(self, enabled: bool) -> None:
         self.voice_enabled = bool(enabled)
+        if self._using_vosk:
+            self.voice_listening = self.voice_enabled
+            return
         self._send_command("VOICE_ON" if self.voice_enabled else "VOICE_OFF")
 
     def set_autostart_enabled(self, enabled: bool) -> None:
@@ -623,6 +755,7 @@ class TrayVoiceController:
 
     def stop(self) -> None:
         """Stop the voice engine and clean up the system tray icon immediately."""
+        self._vosk_stop.set()
         proc = self._proc
         if proc is None:
             return
