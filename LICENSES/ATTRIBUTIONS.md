@@ -12,3 +12,11 @@ classification.
 
 The model package and its license are provided by Google. GestureFlow AI uses
 the `Open_Palm`, `Closed_Fist`, and `Thumb_Up` categories.
+
+## OpenWhispr
+
+GestureFlow AI integrates voice-dictation design patterns and waveform math
+inspired by OpenWhispr (cloned to `Desktop/HomeGuard/GestureFlow AI/openwhispr`).
+
+- Source: [OpenWhispr](https://github.com/OpenWhispr/openwhispr)
+- License: MIT License

@@ -29,6 +29,7 @@ a = Analysis(
         "gestureflow_ai.pose_classifier",
         "gestureflow_ai.air_grab",
         "gestureflow_ai.tray_and_voice",
+        "gestureflow_ai.voice_dictation",
         "gestureflow_ai.app_installer",
         "gestureflow_ai.single_instance",
         "gestureflow_ai.ui.liquid_glass_window",

@@ -33,6 +33,7 @@ from gestureflow_ai.hand_gesture_advanced import HAND_CONNECTIONS
 from gestureflow_ai.paths import get_app_root
 from gestureflow_ai.single_instance import SingleInstanceGuard
 from gestureflow_ai.tray_and_voice import TrayVoiceController
+from gestureflow_ai.voice_dictation import type_text_at_cursor
 from gestureflow_ai.ui.device_share_window import DeviceShareWindow
 from gestureflow_ai.ui.main_window import MainWindow as DetectionWindow, REQUESTED_FPS, REQUESTED_HEIGHT, REQUESTED_WIDTH, _font
 from gestureflow_ai.ui.monochrome_widgets import (
@@ -43,7 +44,7 @@ from gestureflow_ai.ui.monochrome_widgets import (
     PillDropdown,
     SegmentedPill,
 )
-from gestureflow_ai.ui.water_effects import WaterBackdrop, apply_window_clear_glass
+from gestureflow_ai.ui.water_effects import WaterBackdrop, WisprWaveformOverlay, apply_window_clear_glass
 
 
 BG = "#070d18"
@@ -485,6 +486,8 @@ class LiquidGlassWindow(DetectionWindow):
             icon_path=str(ico_candidate) if ico_candidate.is_file() else None,
         )
         self.tray_voice.start()
+        self.wispr_waveform_overlay = WisprWaveformOverlay(self.parent)
+        self._wispr_wave_after_id: str | None = None
         self._smoothed_landmarks: dict[int, tuple[np.ndarray, float]] = {}
         self._last_overlay_mirror: bool = self.mirror_preview
         self._active_info_tab = "tune"
@@ -710,6 +713,7 @@ class LiquidGlassWindow(DetectionWindow):
             self.parent.bind("<Control-Alt-a>", lambda _e: self._restore_from_tray(to_mini=False))
             self.parent.bind("<Control-Alt-s>", lambda _e: self._hide_to_tray())
             self.parent.bind("<Control-Alt-m>", lambda _e: self._restore_from_tray(to_mini=True))
+            self.parent.bind("<Control-Alt-w>", lambda _e: self._toggle_wispr_dictation())
         except Exception:
             pass
         self.after(100, self._poll_camera_scan)
@@ -933,7 +937,7 @@ class LiquidGlassWindow(DetectionWindow):
 
         ttk.Label(
             tune_tab,
-            text='OFFLINE VOICE ("ARISE" / "CLOSE") & TRAY',
+            text='OFFLINE VOICE ("ARISE" / "OPEN WISPR") & TRAY',
             style="InnerTitle.TLabel",
         ).grid(row=8, column=0, columnspan=2, sticky="w", pady=(0, 4))
 
@@ -950,16 +954,27 @@ class LiquidGlassWindow(DetectionWindow):
         )
         self.voice_wake_switch.grid(row=0, column=0, sticky="w")
 
+        self.wispr_button = PillButton(
+            voice_row,
+            text="Open Wispr",
+            command=self._toggle_wispr_dictation,
+            variant="primary",
+            surface_bg=SURFACE_CARD,
+            width=88,
+            height=26,
+        )
+        self.wispr_button.grid(row=0, column=1, sticky="e", padx=(0, 6))
+
         self.tray_hide_button = PillButton(
             voice_row,
             text="Tray Hide",
             command=self._hide_to_tray,
             variant="secondary",
             surface_bg=SURFACE_CARD,
-            width=86,
+            width=80,
             height=26,
         )
-        self.tray_hide_button.grid(row=0, column=1, sticky="e")
+        self.tray_hide_button.grid(row=0, column=2, sticky="e")
         self._tab_frames["tune"] = tune_tab
 
         # Tab 2: Clean Gesture Reference with live highlighting
@@ -1247,8 +1262,52 @@ class LiquidGlassWindow(DetectionWindow):
         self.tray_voice.set_voice_enabled(self._voice_wake_enabled)
         state = "ON" if self._voice_wake_enabled else "OFF"
         self._set_camera_notice(
-            f"Offline Voice Wake {state} ('arise' / 'shadow sleep' / 'exit' · Ctrl+Alt+A / S)."
+            f"Offline Voice Wake {state} ('arise' / 'shadow sleep' / 'open wispr' · Ctrl+Alt+A/S/W)."
         )
+
+    def _start_wispr_ui(self) -> None:
+        self.wispr_waveform_overlay.reset_wave()
+        self.wispr_waveform_overlay.show_wave(0.0)
+        if hasattr(self, "wispr_button"):
+            self.wispr_button.configure(text="Close Wispr")
+        self._set_camera_notice(
+            "OpenWhispr Voice Keyboard ON · Speak now, then say 'close wispr' (or pause 6s)."
+        )
+        if self._wispr_wave_after_id is None:
+            self._wispr_wave_after_id = self.after(55, self._tick_wispr_waveform)
+
+    def _stop_wispr_ui(self) -> None:
+        if self._wispr_wave_after_id is not None:
+            try:
+                self.after_cancel(self._wispr_wave_after_id)
+            except tk.TclError:
+                pass
+            self._wispr_wave_after_id = None
+        self.wispr_waveform_overlay.hide()
+        if hasattr(self, "wispr_button"):
+            self.wispr_button.configure(text="Open Wispr")
+
+    def _tick_wispr_waveform(self) -> None:
+        self._wispr_wave_after_id = None
+        if getattr(self, "_closing", False) or not self.tray_voice.dictation_active:
+            self.wispr_waveform_overlay.hide()
+            return
+        self.wispr_waveform_overlay.show_wave(self.tray_voice.current_audio_level())
+        try:
+            self._wispr_wave_after_id = self.after(55, self._tick_wispr_waveform)
+        except tk.TclError:
+            pass
+
+    def _toggle_wispr_dictation(self) -> None:
+        if self.tray_voice.dictation_active:
+            self.tray_voice.stop_dictation()
+            return
+        if self.tray_voice.start_dictation(emit_event=False):
+            self._start_wispr_ui()
+        else:
+            self._set_camera_notice(
+                "Offline Vosk model is required to run OpenWhispr voice keyboard."
+            )
 
     def _poll_tray_voice(self) -> None:
         """Drain background Windows tray & offline voice events on the Tk main thread."""
@@ -1266,6 +1325,34 @@ class LiquidGlassWindow(DetectionWindow):
                 if ev.kind == "status":
                     if self._voice_wake_enabled and ev.voice_available is False and ev.reason:
                         self._set_camera_notice(f"System Tray ready · Voice note: {ev.reason}")
+                elif ev.kind == "wispr":
+                    if ev.action == "open":
+                        self._start_wispr_ui()
+                    elif ev.action == "commit":
+                        self._stop_wispr_ui()
+                        if ev.text:
+                            spoken_text = ev.text
+                            threading.Thread(
+                                target=type_text_at_cursor,
+                                args=(spoken_text,),
+                                name="GestureFlowWisprType",
+                                daemon=True,
+                            ).start()
+                            self._set_camera_notice(f'Wispr typed: "{spoken_text[:54]}"')
+                        else:
+                            msg = (
+                                "OpenWhispr stopped (6s silence)."
+                                if ev.phrase == "timeout"
+                                else "OpenWhispr voice keyboard closed."
+                            )
+                            self._set_camera_notice(msg)
+                elif ev.action == "wispr_open":
+                    if self.tray_voice.start_dictation(emit_event=False):
+                        self._start_wispr_ui()
+                elif ev.action == "wispr_close":
+                    self.tray_voice.stop_dictation()
+                elif ev.action == "wispr_toggle":
+                    self._toggle_wispr_dictation()
                 elif ev.action == "show":
                     self._restore_from_tray(to_mini=False)
                     if ev.kind == "voice":
@@ -1302,6 +1389,11 @@ class LiquidGlassWindow(DetectionWindow):
     def _on_close(self) -> None:
         self._mini_mode = False
         self._hidden_to_tray = False
+        self._stop_wispr_ui()
+        try:
+            self.wispr_waveform_overlay.destroy()
+        except Exception:
+            pass
         try:
             self.tray_voice.stop()
         except Exception:

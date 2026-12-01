@@ -877,12 +877,40 @@ class TestLiquidGlassAndShareUI(unittest.TestCase):
         root.update()
         self.assertFalse(win._hidden_to_tray)
 
+        # Verify OpenWhispr monochrome capsule pill sits cleanly above captions & types cleaned text.
+        self.assertEqual(win.wispr_button.cget("text"), "Open Wispr")
+        _cx, cap_y = win.gesture_caption_overlay._position_bottom_center()
+        _wx, wispr_y = win.wispr_waveform_overlay._position_above_captions()
+        self.assertLess(wispr_y + win.wispr_waveform_overlay.HEIGHT, cap_y)
+        pill_rgba = win.wispr_waveform_overlay._render_stadium_rgba()
+        self.assertEqual(pill_rgba.size, (win.wispr_waveform_overlay.WIDTH, win.wispr_waveform_overlay.HEIGHT))
+        with patch("gestureflow_ai.ui.liquid_glass_window.type_text_at_cursor") as mock_type:
+            import time as _time
+            from gestureflow_ai.tray_and_voice import TrayVoiceEvent
+
+            win.tray_voice._events.put(TrayVoiceEvent(kind="wispr", action="open"))
+            win._poll_tray_voice()
+            self.assertTrue(win.wispr_waveform_overlay.visible)
+            win.tray_voice._events.put(
+                TrayVoiceEvent(kind="wispr", action="commit", text="hello from openwispr", stopped_by_command=True)
+            )
+            win._poll_tray_voice()
+            root.update_idletasks()
+            self.assertFalse(win.wispr_waveform_overlay.visible)
+            _time.sleep(0.05)
+            mock_type.assert_called_once_with("hello from openwispr")
+
         win._on_close()
         self.assertTrue(win._closing)
 
 
 class TestOfflineVoiceAndTray(unittest.TestCase):
     def test_voice_phrase_mapping_and_confidence_gate(self) -> None:
+        self.assertEqual(parse_voice_phrase("open wispr", 0.90), "wispr_open")
+        self.assertEqual(parse_voice_phrase("wispr open", 0.90), "wispr_open")
+        self.assertEqual(parse_voice_phrase("open whisper", 0.90), "wispr_open")
+        self.assertEqual(parse_voice_phrase("close wispr", 0.90), "wispr_close")
+        self.assertEqual(parse_voice_phrase("wispr close", 0.90), "wispr_close")
         self.assertEqual(parse_voice_phrase("GestureFlow arise", 0.92), "show")
         self.assertEqual(parse_voice_phrase("arise", 0.85), "show")
         self.assertEqual(parse_voice_phrase("Gesture arise, GestureFlow!", 0.85), "show")
@@ -893,6 +921,35 @@ class TestOfflineVoiceAndTray(unittest.TestCase):
         self.assertEqual(parse_voice_phrase("exit", 0.90), "exit")
         self.assertIsNone(parse_voice_phrase("GestureFlow arise", 0.45))
         self.assertIsNone(parse_voice_phrase("random background speech", 0.99))
+
+    def test_openwispr_transcript_cleaning_and_rms_levels(self) -> None:
+        from gestureflow_ai.voice_dictation import (
+            clean_dictation_transcript,
+            compute_rms_level,
+            has_close_wispr_suffix,
+        )
+
+        # Leading open command + trailing close command both removed cleanly
+        cleaned, by_cmd = clean_dictation_transcript("open wispr send the report close wispr")
+        self.assertEqual(cleaned, "send the report")
+        self.assertTrue(by_cmd)
+
+        cleaned2, by_cmd2 = clean_dictation_transcript("wispr open hello world whisper close")
+        self.assertEqual(cleaned2, "hello world")
+        self.assertTrue(by_cmd2)
+
+        # On 5-7s silence timeout (no close command at end), final words must stay intact!
+        cleaned3, by_cmd3 = clean_dictation_transcript("open wispr meet me at five thirty")
+        self.assertEqual(cleaned3, "meet me at five thirty")
+        self.assertFalse(by_cmd3)
+
+        self.assertTrue(has_close_wispr_suffix("finished typing close wispr"))
+        self.assertTrue(has_close_wispr_suffix("whisper close."))
+        self.assertFalse(has_close_wispr_suffix("this window is close enough"))
+
+        self.assertEqual(compute_rms_level(b"\x00" * 320), 0.0)
+        voiced = np.full(160, 4500, dtype=np.int16).tobytes()
+        self.assertGreater(compute_rms_level(voiced), 0.3)
 
     def test_powershell_host_uses_async_stdin_without_runspace_crash(self) -> None:
         from gestureflow_ai.tray_and_voice import build_powershell_host_script

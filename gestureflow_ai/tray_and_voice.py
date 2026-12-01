@@ -13,6 +13,15 @@ import threading
 import time
 from dataclasses import dataclass
 
+from gestureflow_ai.voice_dictation import (
+    DICTATION_SILENCE_TIMEOUT_SECONDS,
+    VOICE_WISPR_CLOSE_PHRASES,
+    VOICE_WISPR_OPEN_PHRASES,
+    clean_dictation_transcript,
+    compute_rms_level,
+    has_close_wispr_suffix,
+)
+
 VOICE_ARISE_PHRASES: tuple[str, ...] = (
     "gestureflow arise",
     "gesture arise gestureflow",
@@ -95,7 +104,12 @@ VOICE_EXIT_PHRASES: tuple[str, ...] = (
 )
 
 ALL_VOICE_PHRASES: tuple[str, ...] = (
-    VOICE_ARISE_PHRASES + VOICE_CLOSE_PHRASES + VOICE_MINI_PHRASES + VOICE_EXIT_PHRASES
+    VOICE_WISPR_OPEN_PHRASES
+    + VOICE_WISPR_CLOSE_PHRASES
+    + VOICE_ARISE_PHRASES
+    + VOICE_CLOSE_PHRASES
+    + VOICE_MINI_PHRASES
+    + VOICE_EXIT_PHRASES
 )
 
 
@@ -112,12 +126,25 @@ def parse_voice_phrase(
     confidence: float = 1.0,
     min_confidence: float = 0.48,
 ) -> str | None:
-    """Map an offline recognized phrase + confidence to 'show', 'hide', 'mini', or None."""
+    """Map an offline recognized phrase + confidence to 'wispr_open', 'wispr_close', 'show', 'hide', 'mini', 'exit', or None."""
     if confidence < min_confidence:
         return None
     normalized = normalize_voice_phrase(phrase)
     if not normalized:
         return None
+    # Check Wispr dictation triggers BEFORE generic "open" / "close" window commands
+    if normalized in {normalize_voice_phrase(p) for p in VOICE_WISPR_OPEN_PHRASES}:
+        return "wispr_open"
+    if normalized in {normalize_voice_phrase(p) for p in VOICE_WISPR_CLOSE_PHRASES}:
+        return "wispr_close"
+
+    words = normalized.split()
+    if any(w in ("wispr", "whisper", "whispr") for w in words):
+        if any(w in ("close", "stop") for w in words):
+            return "wispr_close"
+        if any(w in ("open", "start") for w in words):
+            return "wispr_open"
+
     # Normalize the target sets at match time so raw phrases like "gesture flow mini"
     # and "mini gesture flow" are matched correctly after the regex substitution.
     if normalized in {normalize_voice_phrase(p) for p in VOICE_ARISE_PHRASES}:
@@ -130,7 +157,6 @@ def parse_voice_phrase(
         return "exit"
 
     # Keyword fallback (e.g., "in the mic arise", "shadow sleep", "gestureflow rise", "open open")
-    words = normalized.split()
     if any(w in ("arise", "arises", "rise") for w in words) or "a rise" in normalized:
         return "show"
     if "shadow sleep" in normalized or "shadow" in words or "sleep" in words:
@@ -150,13 +176,15 @@ def parse_voice_phrase(
 class TrayVoiceEvent:
     """Normalized UI/voice event received from the background host."""
 
-    kind: str  # "action" | "voice" | "status"
+    kind: str  # "action" | "voice" | "status" | "wispr"
     action: str | None = None
     phrase: str = ""
     confidence: float = 0.0
     voice_available: bool | None = None
     voice_listening: bool | None = None
     reason: str = ""
+    text: str = ""
+    stopped_by_command: bool = False
 
 
 def build_powershell_host_script(
@@ -228,6 +256,7 @@ $menu = New-Object System.Windows.Forms.ContextMenuStrip
 $itemOpen = $menu.Items.Add('Arise / Open GestureFlow AI (Ctrl+Alt+A)')
 $itemMini = $menu.Items.Add('Mini Floating View (Ctrl+Alt+M)')
 $itemHide = $menu.Items.Add('Shadow Sleep to Tray (Ctrl+Alt+S)')
+$itemWispr = $menu.Items.Add('OpenWhispr Voice Keyboard (Ctrl+Alt+W)')
 $null = $menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
 $itemVoice = New-Object System.Windows.Forms.ToolStripMenuItem('Voice Wake (Offline)')
 $itemVoice.Checked = $voiceWanted
@@ -242,6 +271,7 @@ $notify.ContextMenuStrip = $menu
 $itemOpen.Add_Click({{ Emit-Json @{{ type='action'; action='show' }} }})
 $itemMini.Add_Click({{ Emit-Json @{{ type='action'; action='mini' }} }})
 $itemHide.Add_Click({{ Emit-Json @{{ type='action'; action='hide' }} }})
+$itemWispr.Add_Click({{ Emit-Json @{{ type='action'; action='wispr_toggle' }} }})
 $itemVoice.Add_Click({{ Emit-Json @{{ type='action'; action='toggle_voice' }} }})
 $itemAuto.Add_Click({{ Emit-Json @{{ type='action'; action='toggle_autostart' }} }})
 $itemExit.Add_Click({{ Emit-Json @{{ type='action'; action='exit' }} }})
@@ -452,6 +482,12 @@ class TrayVoiceController:
         self._last_voice_action_time = 0.0
         self._last_restart_attempt = 0.0
         self._started = False
+        self.dictation_silence_timeout = float(DICTATION_SILENCE_TIMEOUT_SECONDS)
+        self.dictation_active = False
+        self._dictation_start_requested = False
+        self._dictation_stop_requested = False
+        self._dictation_emit_open_event = True
+        self._current_rms_level = 0.0
 
     @staticmethod
     def _resolve_vosk_model_dir() -> str | None:
@@ -561,6 +597,7 @@ class TrayVoiceController:
                 (901, ord("A"), "show", "Ctrl+Alt+A (Arise)"),
                 (902, ord("S"), "hide", "Ctrl+Alt+S (Shadow Sleep)"),
                 (903, ord("M"), "mini", "Ctrl+Alt+M (Mini View)"),
+                (904, ord("W"), "wispr_toggle", "Ctrl+Alt+W (OpenWhispr Keyboard)"),
             )
             registered: list[int] = []
             for hk_id, vk, _act, _lbl in hotkeys:
@@ -675,13 +712,13 @@ class TrayVoiceController:
             return
 
         dev_idx, cap_rate = self._select_vosk_input_device(sd)
-        block_frames = max(800, int(round(cap_rate * 0.1)))
-        audio_q: queue.Queue[bytes] = queue.Queue(maxsize=32)
+        block_frames = max(640, int(round(cap_rate * 0.08)))
+        audio_q: queue.Queue[bytes] = queue.Queue(maxsize=48)
 
         def _callback(indata, _frames, _time_info, status) -> None:
             if status:
                 pass
-            if not self.voice_enabled or self._vosk_stop.is_set():
+            if (not self.voice_enabled and not self.dictation_active) or self._vosk_stop.is_set():
                 return
             try:
                 audio_q.put_nowait(bytes(indata))
@@ -699,6 +736,33 @@ class TrayVoiceController:
             )
         )
 
+        dictation_chunks: list[str] = []
+        last_partial = ""
+        dictation_last_activity = 0.0
+
+        def _commit_dictation(trailing: str = "", *, reason: str = "timeout") -> None:
+            nonlocal last_partial, dictation_last_activity
+            combined = " ".join(part for part in (*dictation_chunks, trailing) if part).strip()
+            cleaned, stopped_by_cmd = clean_dictation_transcript(combined)
+            dictation_chunks.clear()
+            last_partial = ""
+            dictation_last_activity = 0.0
+            self.dictation_active = False
+            self._dictation_start_requested = False
+            self._dictation_stop_requested = False
+            self._current_rms_level = 0.0
+            self._last_voice_action_time = time.monotonic()
+            rec.Reset()
+            self._events.put(
+                TrayVoiceEvent(
+                    kind="wispr",
+                    action="commit",
+                    phrase=reason,
+                    text=cleaned,
+                    stopped_by_command=stopped_by_cmd or (reason == "command"),
+                )
+            )
+
         try:
             with sd.RawInputStream(
                 device=dev_idx,
@@ -709,11 +773,38 @@ class TrayVoiceController:
                 callback=_callback,
             ):
                 while not self._vosk_stop.is_set():
-                    try:
-                        chunk = audio_q.get(timeout=0.2)
-                    except queue.Empty:
+                    now = time.monotonic()
+                    if self._dictation_start_requested:
+                        self._dictation_start_requested = False
+                        emit_open = self._dictation_emit_open_event
+                        self._dictation_emit_open_event = True
+                        dictation_chunks.clear()
+                        last_partial = ""
+                        dictation_last_activity = now
+                        self.dictation_active = True
+                        self._dictation_stop_requested = False
+                        self._current_rms_level = 0.0
+                        rec.Reset()
+                        if emit_open:
+                            self._events.put(TrayVoiceEvent(kind="wispr", action="open"))
+
+                    if self._dictation_stop_requested and self.dictation_active:
+                        self._dictation_stop_requested = False
+                        tail = str(json.loads(rec.FinalResult() or "{}").get("text", "")).strip()
+                        _commit_dictation(tail or last_partial, reason="manual")
                         continue
-                    if not self.voice_enabled:
+
+                    try:
+                        chunk = audio_q.get(timeout=0.09)
+                    except queue.Empty:
+                        if self.dictation_active:
+                            self._current_rms_level *= 0.6
+                            if (time.monotonic() - dictation_last_activity) >= self.dictation_silence_timeout:
+                                tail = str(json.loads(rec.FinalResult() or "{}").get("text", "")).strip()
+                                _commit_dictation(tail or last_partial, reason="timeout")
+                        continue
+
+                    if not self.voice_enabled and not self.dictation_active:
                         continue
                     if cap_rate != 16000 and len(chunk) >= 4:
                         arr = np.frombuffer(chunk, dtype=np.int16).astype(np.float32)
@@ -721,6 +812,40 @@ class TrayVoiceController:
                         xp = np.linspace(0.0, 1.0, len(arr), endpoint=False)
                         fp = np.linspace(0.0, 1.0, out_len, endpoint=False)
                         chunk = np.interp(fp, xp, arr).astype(np.int16).tobytes()
+
+                    now = time.monotonic()
+                    if self.dictation_active:
+                        rms = compute_rms_level(chunk)
+                        self._current_rms_level = rms
+                        if rms >= 0.025:
+                            dictation_last_activity = now
+
+                        if rec.AcceptWaveform(chunk):
+                            res = json.loads(rec.Result() or "{}")
+                            seg = str(res.get("text", "")).strip()
+                            if seg:
+                                dictation_last_activity = now
+                                last_partial = ""
+                                if has_close_wispr_suffix(seg):
+                                    _commit_dictation(seg, reason="command")
+                                    continue
+                                dictation_chunks.append(seg)
+                        else:
+                            part = json.loads(rec.PartialResult() or "{}")
+                            ptxt = str(part.get("partial", "")).strip()
+                            if ptxt:
+                                if ptxt != last_partial:
+                                    last_partial = ptxt
+                                    dictation_last_activity = now
+                                if has_close_wispr_suffix(ptxt):
+                                    _commit_dictation(ptxt, reason="command")
+                                    continue
+
+                        if (now - dictation_last_activity) >= self.dictation_silence_timeout:
+                            tail = str(json.loads(rec.FinalResult() or "{}").get("text", "")).strip()
+                            _commit_dictation(tail or last_partial, reason="timeout")
+                        continue
+
                     spoken = ""
                     if rec.AcceptWaveform(chunk):
                         res = json.loads(rec.Result() or "{}")
@@ -733,7 +858,29 @@ class TrayVoiceController:
                     action = parse_voice_phrase(spoken, confidence=0.95, min_confidence=0.28)
                     if action is None:
                         continue
-                    now = time.monotonic()
+                    if action == "wispr_open":
+                        if (now - self._last_voice_action_time) < 0.7:
+                            rec.Reset()
+                            continue
+                        self._last_voice_action_time = now
+                        dictation_chunks.clear()
+                        last_partial = ""
+                        dictation_last_activity = now
+                        self.dictation_active = True
+                        self._dictation_stop_requested = False
+                        self._current_rms_level = 0.0
+                        rec.Reset()
+                        self._events.put(
+                            TrayVoiceEvent(
+                                kind="wispr",
+                                action="open",
+                                phrase=spoken,
+                                confidence=0.95,
+                            )
+                        )
+                        continue
+                    if action == "wispr_close":
+                        continue
                     if (now - self._last_voice_action_time) < self.cooldown_seconds:
                         rec.Reset()
                         continue
@@ -750,6 +897,7 @@ class TrayVoiceController:
         except Exception as exc:
             self.voice_available = False
             self.voice_listening = False
+            self.dictation_active = False
             self.last_status_reason = str(exc)
 
     def _read_stdout_loop(self) -> None:
@@ -850,6 +998,25 @@ class TrayVoiceController:
             self.voice_listening = self.voice_enabled
             return
         self._send_command("VOICE_ON" if self.voice_enabled else "VOICE_OFF")
+
+    def start_dictation(self, *, emit_event: bool = True) -> bool:
+        """Activate free-form OpenWhispr voice typing mode."""
+        if not self._using_vosk:
+            return False
+        self._dictation_emit_open_event = bool(emit_event)
+        self._dictation_stop_requested = False
+        self._dictation_start_requested = True
+        self.dictation_active = True
+        return True
+
+    def stop_dictation(self) -> None:
+        """Flush and close active OpenWhispr voice typing mode."""
+        if self.dictation_active:
+            self._dictation_stop_requested = True
+
+    def current_audio_level(self) -> float:
+        """Latest normalized 0..1 microphone RMS level for the Wispr waveform HUD."""
+        return float(self._current_rms_level)
 
     def set_autostart_enabled(self, enabled: bool) -> None:
         self.autostart_enabled = bool(enabled)

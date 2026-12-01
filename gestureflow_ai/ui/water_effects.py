@@ -955,6 +955,308 @@ class GestureCaptionOverlay:
             self._window = None
 
 
+class WisprWaveformOverlay:
+    """Floating seamless black stadium-pill HUD with white amplitude waves above captions."""
+
+    WIDTH = 228
+    HEIGHT = 42
+    BAR_COUNT = 17
+    BAR_MIN_PX = 4
+    BAR_MAX_PX = 24
+    SUPERSAMPLE = 4
+
+    def __init__(self, parent) -> None:
+        self.parent = parent
+        self.visible = False
+        self._levels: list[float] = [0.0] * self.BAR_COUNT
+        self._phase = 0.0
+        self._last_topmost_at = 0.0
+        self._positioned_work_area: tuple[int, int, int, int] | None = None
+        self._geometry_str = f"{self.WIDTH}x{self.HEIGHT}+0+0"
+        self._native_hwnd: int = 0
+        self._window = None
+        self._canvas = None
+        self._photo = None
+
+        if sys.platform == "win32":
+            try:
+                user32, _gdi32 = _layered_win32_apis()
+                ex_style = (
+                    0x00080000  # WS_EX_LAYERED
+                    | 0x00000020  # WS_EX_TRANSPARENT (click-through)
+                    | 0x00000008  # WS_EX_TOPMOST
+                    | 0x00000080  # WS_EX_TOOLWINDOW (no taskbar button)
+                    | 0x08000000  # WS_EX_NOACTIVATE (never steals typing focus!)
+                )
+                hwnd = user32.CreateWindowExW(
+                    ex_style,
+                    "STATIC",
+                    "GestureFlowWisprPill",
+                    0x80000000,  # WS_POPUP (hidden initially)
+                    0,
+                    0,
+                    self.WIDTH,
+                    self.HEIGHT,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                self._native_hwnd = int(hwnd or 0)
+            except Exception:
+                self._native_hwnd = 0
+
+        if not self._native_hwnd:
+            self._window = tk.Toplevel(parent)
+            self._window.overrideredirect(True)
+            self._window.configure(bg="#050507")
+            self._window.attributes("-topmost", True)
+            self._canvas = tk.Canvas(
+                self._window,
+                width=self.WIDTH,
+                height=self.HEIGHT,
+                bg="#050507",
+                highlightthickness=0,
+            )
+            self._canvas.pack(fill="both", expand=True)
+            self._window.withdraw()
+
+        self._position_above_captions()
+
+    def _work_area(self) -> tuple[int, int, int, int]:
+        if sys.platform == "win32":
+            try:
+                rect = wintypes.RECT()
+                _, _, _, _, sys_param = _overlay_win32_apis()
+                if sys_param(48, 0, ctypes.byref(rect), 0):  # SPI_GETWORKAREA
+                    return (int(rect.left), int(rect.top), int(rect.right), int(rect.bottom))
+            except Exception:
+                pass
+        screen_w = max(800, int(self.parent.winfo_screenwidth()))
+        screen_h = max(600, int(self.parent.winfo_screenheight()))
+        return (0, 0, screen_w, max(120, screen_h - 48))
+
+    def _position_above_captions(self) -> tuple[int, int]:
+        left, top, right, bottom = self._work_area()
+        pos_x = left + max(8, (right - left - self.WIDTH) // 2)
+        # Hover directly above GestureCaptionOverlay (HEIGHT=60, bottom margin=12) with 10px gap
+        pos_y = max(top + 8, bottom - GestureCaptionOverlay.HEIGHT - 12 - self.HEIGHT - 10)
+        self._geometry_str = f"{self.WIDTH}x{self.HEIGHT}+{pos_x}+{pos_y}"
+        if (left, top, right, bottom) != self._positioned_work_area:
+            self._positioned_work_area = (left, top, right, bottom)
+            if self._native_hwnd:
+                try:
+                    _, _, _, set_pos, _ = _overlay_win32_apis()
+                    set_pos(
+                        wintypes.HWND(self._native_hwnd),
+                        wintypes.HWND(-1),
+                        pos_x,
+                        pos_y,
+                        self.WIDTH,
+                        self.HEIGHT,
+                        0x0010 | 0x0001,  # SWP_NOACTIVATE | SWP_NOSIZE
+                    )
+                except Exception:
+                    pass
+            elif self._window is not None:
+                try:
+                    self._window.geometry(self._geometry_str)
+                except tk.TclError:
+                    pass
+        return pos_x, pos_y
+
+    def _render_stadium_rgba(self) -> Image.Image:
+        """Render a seamless black stadium pill with monochrome white flowing waveform bars."""
+        ss = self.SUPERSAMPLE
+        w, h = self.WIDTH, self.HEIGHT
+        w4, h4 = w * ss, h * ss
+        img = Image.new("RGBA", (w4, h4), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(img)
+
+        pad = 2 * ss
+        x1, y1 = pad, pad
+        x2, y2 = w4 - pad - 1, h4 - pad - 1
+        pill_h4 = max(4, y2 - y1)
+        radius4 = pill_h4 // 2
+
+        # Soft monochrome ambient shadow for legibility against bright backgrounds
+        draw.rounded_rectangle(
+            (x1, y1 + ss, x2, y2 + ss),
+            radius=radius4,
+            fill=(0, 0, 0, 95),
+        )
+        # Single continuous stadium capsule (horizontal box + seamless left/right hemispheres)
+        draw.rounded_rectangle(
+            (x1, y1, x2, y2),
+            radius=radius4,
+            fill=(4, 4, 6, 250),
+            outline=(255, 255, 255, 76),
+            width=ss,
+        )
+
+        # Flowing white monochrome amplitude bars centered smoothly inside the black interior
+        bar_w = 3 * ss
+        gap = 5 * ss
+        total_w = self.BAR_COUNT * bar_w + (self.BAR_COUNT - 1) * gap
+        start_x = (w4 - total_w) // 2
+        cy = (y1 + y2) // 2
+        half_mid = (self.BAR_COUNT - 1) / 2.0
+
+        for idx, lvl in enumerate(self._levels):
+            dist = abs(idx - half_mid) / max(1.0, half_mid)
+            envelope = 1.0 - 0.34 * (dist * dist)
+            # Subtle ambient pulse when active + crisp syllable amplitude response
+            ripple = 0.08 * (0.5 + 0.5 * math.sin(self._phase + idx * 0.55)) if lvl > 0.03 else 0.0
+            eff = min(1.0, max(0.0, lvl * envelope + ripple * envelope))
+            bar_px = self.BAR_MIN_PX + eff * (self.BAR_MAX_PX - self.BAR_MIN_PX)
+            bar_h4 = int(round(bar_px * ss))
+            bx1 = start_x + idx * (bar_w + gap)
+            bx2 = bx1 + bar_w
+            by1 = cy - bar_h4 // 2
+            by2 = by1 + bar_h4
+            tone = int(round(225 + 30 * envelope))
+            alpha = 215 if lvl <= 0.02 else 255
+            draw.rounded_rectangle(
+                (bx1, by1, bx2, by2),
+                radius=max(1, bar_w // 2),
+                fill=(tone, tone, tone, alpha),
+            )
+
+        resample = getattr(getattr(Image, "Resampling", Image), "LANCZOS", Image.BICUBIC)
+        return img.resize((w, h), resample=resample)
+
+    def _blit_native(self, img: Image.Image, pos_x: int, pos_y: int) -> None:
+        if not self._native_hwnd:
+            return
+        try:
+            user32, gdi32 = _layered_win32_apis()
+            w, h = img.size
+            rgba = np.asarray(img, dtype=np.uint8).copy()
+            alpha = rgba[..., 3:4].astype(np.float32) / 255.0
+            bgra = np.empty((h, w, 4), dtype=np.uint8)
+            bgra[..., 0] = np.clip(rgba[..., 2] * alpha[..., 0], 0, 255).astype(np.uint8)
+            bgra[..., 1] = np.clip(rgba[..., 1] * alpha[..., 0], 0, 255).astype(np.uint8)
+            bgra[..., 2] = np.clip(rgba[..., 0] * alpha[..., 0], 0, 255).astype(np.uint8)
+            bgra[..., 3] = rgba[..., 3]
+
+            screen_dc = user32.GetDC(None)
+            mem_dc = gdi32.CreateCompatibleDC(screen_dc)
+            bmi = _BITMAPINFO()
+            bmi.bmiHeader.biSize = ctypes.sizeof(_BITMAPINFOHEADER)
+            bmi.bmiHeader.biWidth = w
+            bmi.bmiHeader.biHeight = -h
+            bmi.bmiHeader.biPlanes = 1
+            bmi.bmiHeader.biBitCount = 32
+            bmi.bmiHeader.biCompression = 0
+
+            bits_ptr = ctypes.c_void_p()
+            h_bmp = gdi32.CreateDIBSection(mem_dc, ctypes.byref(bmi), 0, ctypes.byref(bits_ptr), None, 0)
+            old_bmp = gdi32.SelectObject(mem_dc, h_bmp)
+            ctypes.memmove(bits_ptr, bgra.ctypes.data, bgra.nbytes)
+
+            pt_dst = wintypes.POINT(pos_x, pos_y)
+            pt_src = wintypes.POINT(0, 0)
+            sz = _SIZE(w, h)
+            blend = _BLENDFUNCTION(0, 0, 255, 1)
+            user32.UpdateLayeredWindow(
+                wintypes.HWND(self._native_hwnd),
+                screen_dc,
+                ctypes.byref(pt_dst),
+                ctypes.byref(sz),
+                mem_dc,
+                ctypes.byref(pt_src),
+                0,
+                ctypes.byref(blend),
+                0x00000002,
+            )
+            gdi32.SelectObject(mem_dc, old_bmp)
+            gdi32.DeleteObject(h_bmp)
+            gdi32.DeleteDC(mem_dc)
+            user32.ReleaseDC(None, screen_dc)
+        except Exception:
+            pass
+
+    def reset_wave(self) -> None:
+        self._levels = [0.0] * self.BAR_COUNT
+        self._phase = 0.0
+
+    def show_wave(self, level: float = 0.0) -> None:
+        self._phase = (self._phase + 0.45) % (math.tau * 4)
+        clamped = max(0.0, min(1.0, float(level)))
+        self._levels.pop(0)
+        self._levels.append(clamped)
+
+        pos_x, pos_y = self._position_above_captions()
+        img = self._render_stadium_rgba()
+        if self._native_hwnd:
+            self._blit_native(img, pos_x, pos_y)
+            now = time.monotonic()
+            was_visible = self.visible
+            self.visible = True
+            if not was_visible or (now - self._last_topmost_at) >= 0.45:
+                self._last_topmost_at = now
+                try:
+                    user32, _ = _layered_win32_apis()
+                    _, _, _, set_pos, _ = _overlay_win32_apis()
+                    if not was_visible:
+                        user32.ShowWindow(wintypes.HWND(self._native_hwnd), 8)  # SW_SHOWNA
+                    set_pos(
+                        wintypes.HWND(self._native_hwnd),
+                        wintypes.HWND(-1),
+                        pos_x,
+                        pos_y,
+                        self.WIDTH,
+                        self.HEIGHT,
+                        0x0010 | 0x0040,  # SWP_NOACTIVATE | SWP_SHOWWINDOW
+                    )
+                except Exception:
+                    pass
+        elif self._window is not None and self._canvas is not None:
+            try:
+                self._photo = ImageTk.PhotoImage(img)
+                self._canvas.delete("all")
+                self._canvas.create_image(0, 0, anchor="nw", image=self._photo)
+                if not self.visible:
+                    self.visible = True
+                    self._window.deiconify()
+                    self._window.lift()
+            except tk.TclError:
+                pass
+
+    def hide(self) -> None:
+        if not self.visible:
+            return
+        self.visible = False
+        self.reset_wave()
+        if self._native_hwnd:
+            try:
+                user32, _ = _layered_win32_apis()
+                user32.ShowWindow(wintypes.HWND(self._native_hwnd), 0)  # SW_HIDE
+            except Exception:
+                pass
+        elif self._window is not None:
+            try:
+                self._window.withdraw()
+            except tk.TclError:
+                pass
+
+    def destroy(self) -> None:
+        self.visible = False
+        if self._native_hwnd:
+            try:
+                user32, _ = _layered_win32_apis()
+                user32.DestroyWindow(wintypes.HWND(self._native_hwnd))
+            except Exception:
+                pass
+            self._native_hwnd = 0
+        if self._window is not None:
+            try:
+                self._window.destroy()
+            except tk.TclError:
+                pass
+            self._window = None
+
+
 def apply_window_clear_glass(window: tk.Misc, *, alpha: float = 0.94) -> None:
     """Apply smooth translucent glass opacity and Windows 11 DWM rounded crystal rim."""
     try:
