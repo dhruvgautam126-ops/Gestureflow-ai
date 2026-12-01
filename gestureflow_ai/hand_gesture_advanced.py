@@ -22,10 +22,11 @@ HAND_MODEL = get_resource_path("models", "gesture", "gesture_recognizer.task")
 
 MAX_HANDS = 2
 MAX_PEOPLE = 2
-DETECTION_CONFIDENCE = 0.35
-HAND_PRESENCE_CONFIDENCE = 0.35
-HAND_TRACKING_CONFIDENCE = 0.45
+DETECTION_CONFIDENCE = 0.58
+HAND_PRESENCE_CONFIDENCE = 0.55
+HAND_TRACKING_CONFIDENCE = 0.52
 HANDEDNESS_LABEL_THRESHOLD = 0.60
+MIN_HANDEDNESS_ACCEPT_SCORE = 0.45
 HANDEDNESS_TRACK_THRESHOLD = 0.75
 HANDEDNESS_HISTORY_SIZE = 5
 HANDEDNESS_CONFIRM_HITS = 4
@@ -539,12 +540,25 @@ def _make_hand_candidates(result, width: int, height: int) -> list[_HandCandidat
             category = handedness_groups[index][0]
             category_name = str(getattr(category, "category_name", ""))
             handedness_score = float(getattr(category, "score", 0.0) or 0.0)
+        if handedness_score < MIN_HANDEDNESS_ACCEPT_SCORE:
+            continue
         handedness = None
         if handedness_score >= HANDEDNESS_LABEL_THRESHOLD:
             if category_name.lower() == "left":
                 handedness = "LEFT"
             elif category_name.lower() == "right":
                 handedness = "RIGHT"
+
+        # Reject non-hand hallucinations (e.g. face/chin/background blobs at high Response)
+        palm_len = float(np.linalg.norm(image_points[9, :2] - image_points[0, :2]))
+        if palm_len < 0.025:
+            continue
+        finger_span = float(
+            np.linalg.norm(image_points[12, :2] - image_points[9, :2])
+            + np.linalg.norm(image_points[8, :2] - image_points[5, :2])
+        ) * 0.5
+        if (finger_span / palm_len) < 0.18 or (finger_span / palm_len) > 2.6:
+            continue
 
         visible_points = image_points[in_frame := (
             (image_points[:, 0] >= -LANDMARK_IN_FRAME_TOLERANCE)

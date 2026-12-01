@@ -853,3 +853,62 @@ def _local_address() -> str:
     if candidates:
         return candidates[0]
     return "127.0.0.1"
+
+
+def has_windows_firewall_rules(port: int = SHARE_PORT) -> bool:
+    """Return True if Windows Defender Firewall inbound rules exist for LAN sharing."""
+    if os.name != "nt":
+        return True
+    import subprocess
+
+    creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+    rule_name = f"GestureFlow AI Share TCP {int(port)}"
+    try:
+        res = subprocess.run(
+            ["netsh", "advfirewall", "firewall", "show", "rule", f"name={rule_name}"],
+            capture_output=True,
+            text=True,
+            timeout=4,
+            creationflags=creation_flags,
+        )
+        return res.returncode == 0
+    except Exception:
+        return False
+
+
+def allow_windows_firewall_rules(port: int = SHARE_PORT) -> tuple[bool, str]:
+    """Request standard Windows UAC elevation to allow inbound LAN file receiving."""
+    if os.name != "nt":
+        return True, "Firewall rules are not needed on this OS."
+    import subprocess
+
+    tcp_rule = f"GestureFlow AI Share TCP {int(port)}"
+    udp_rule = f"GestureFlow AI Share UDP {DISCOVERY_PORT}"
+    cmd = (
+        f'netsh advfirewall firewall delete rule name="{tcp_rule}" >nul 2>&1 & '
+        f'netsh advfirewall firewall delete rule name="{udp_rule}" >nul 2>&1 & '
+        f'netsh advfirewall firewall add rule name="{tcp_rule}" dir=in action=allow '
+        f'protocol=TCP localport={int(port)} profile=any & '
+        f'netsh advfirewall firewall add rule name="{udp_rule}" dir=in action=allow '
+        f'protocol=UDP localport={DISCOVERY_PORT} profile=any'
+    )
+    creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+    ps = (
+        "$p = Start-Process -FilePath 'cmd.exe' "
+        f"-ArgumentList '/c {cmd.replace(chr(39), chr(39)*2)}' "
+        "-Verb RunAs -WindowStyle Hidden -Wait -PassThru; "
+        "exit $p.ExitCode"
+    )
+    try:
+        res = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", ps],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            creationflags=creation_flags,
+        )
+        if res.returncode == 0 and has_windows_firewall_rules(port):
+            return True, f"Windows Firewall now allows incoming LAN transfers on TCP {port} & UDP {DISCOVERY_PORT}."
+        return False, "Firewall permission was cancelled or failed."
+    except Exception as exc:
+        return False, f"Could not update Windows Firewall: {exc}"

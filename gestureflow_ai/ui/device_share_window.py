@@ -17,8 +17,11 @@ from gestureflow_ai.air_grab import (
 from gestureflow_ai.device_sharing import (
     APPROVAL_TIMEOUT_SECONDS,
     DeviceShareReceiver,
+    _all_local_addresses,
+    allow_windows_firewall_rules,
     check_receiver,
     discover_receivers,
+    has_windows_firewall_rules,
     pull_grabbed_file,
     send_file,
     send_gesture_state,
@@ -305,6 +308,16 @@ class DeviceShareWindow(tk.Toplevel):
             command=self._open_received_folder,
             style="ShareSecondary.TButton",
         ).pack(side="left", padx=(6, 0))
+        if os.name == "nt":
+            self.firewall_button = ttk.Button(
+                recv_btns,
+                text="Allow Firewall",
+                command=self._allow_firewall,
+                style="ShareSecondary.TButton",
+            )
+            self.firewall_button.pack(side="left", padx=(6, 0))
+        else:
+            self.firewall_button = None
         ttk.Checkbutton(
             recv_btns,
             text="Auto-open file",
@@ -1042,16 +1055,45 @@ class DeviceShareWindow(tk.Toplevel):
             return
         self.receiver_button.configure(text="Stop receiving")
         self.copy_details_button.configure(state="normal")
+        all_ips = [ip for ip in _all_local_addresses() if ip != address]
+        alt_line = f"\nOther LAN IPs: {', '.join(all_ips[:3])}" if all_ips else ""
+        fw_ok = has_windows_firewall_rules(port)
+        fw_line = (
+            ""
+            if fw_ok
+            else "\nFirewall note: Click 'Allow Firewall' if another laptop cannot reach this IP."
+        )
         self.receiver_details.configure(
             text=(
-                f"Receiver READY · IP {address} · Port {port}\n"
+                f"Receiver READY · IP {address} · Port {port}{alt_line}\n"
                 f"Pairing code: {code}\n"
-                f"Save folder: {self.receiver.receive_directory}"
+                f"Save folder: {self.receiver.receive_directory}{fw_line}"
             )
         )
         self.status.set(
-            f"Receiver ready at {address}:{port} (code {code}). Share these details with the sender."
+            f"Receiver ready at {address}:{port} (code {code})."
+            + ("" if fw_ok else " Click 'Allow Firewall' if blocked on Wi-Fi.")
         )
+
+    def _allow_firewall(self) -> None:
+        port = self.receiver.port if self.receiver.running else 8765
+        ok, msg = allow_windows_firewall_rules(port)
+        self.status.set(msg)
+        if ok:
+            if self.firewall_button is not None:
+                self.firewall_button.configure(text="Firewall OK")
+            if self.receiver.running:
+                all_ips = [ip for ip in _all_local_addresses() if ip != self.receiver.address]
+                alt_line = f"\nOther LAN IPs: {', '.join(all_ips[:3])}" if all_ips else ""
+                self.receiver_details.configure(
+                    text=(
+                        f"Receiver READY · IP {self.receiver.address} · Port {self.receiver.port}{alt_line}\n"
+                        f"Pairing code: {self.receiver.code}\n"
+                        f"Save folder: {self.receiver.receive_directory}"
+                    )
+                )
+        else:
+            messagebox.showwarning("Windows Firewall", msg, parent=self)
 
     def _open_received_folder(self) -> None:
         try:

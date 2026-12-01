@@ -20,11 +20,14 @@ VOICE_ARISE_PHRASES: tuple[str, ...] = (
     "gestureflow open",
     "open gestureflow",
     "show gestureflow",
-    # Short & natural wake phrases
+    # Short & natural wake phrases + phonetic near-matches for closed grammar
     "arise",
     "a rise",
+    "rise",
+    "a rice",
     "in the mic arise",
     "arise now",
+    "wake up",
     "wake up gestureflow",
     "gestureflow",
     "open app",
@@ -42,8 +45,10 @@ VOICE_CLOSE_PHRASES: tuple[str, ...] = (
     "gestureflow hide",
     "close gesture flow",
     "hide gesture flow",
-    # Short & natural close phrases
+    # Short & natural close-to-tray phrases + phonetic near-matches
     "close",
+    "clothes",
+    "closed",
     "close app",
     "close window",
     "close the window",
@@ -65,8 +70,19 @@ VOICE_MINI_PHRASES: tuple[str, ...] = (
     "mini",
 )
 
+VOICE_EXIT_PHRASES: tuple[str, ...] = (
+    "exit",
+    "ex it",
+    "exit gestureflow",
+    "exit gesture flow",
+    "exit app",
+    "quit gestureflow",
+    "quit gesture flow",
+    "shut down gestureflow",
+)
+
 ALL_VOICE_PHRASES: tuple[str, ...] = (
-    VOICE_ARISE_PHRASES + VOICE_CLOSE_PHRASES + VOICE_MINI_PHRASES
+    VOICE_ARISE_PHRASES + VOICE_CLOSE_PHRASES + VOICE_MINI_PHRASES + VOICE_EXIT_PHRASES
 )
 
 
@@ -97,14 +113,18 @@ def parse_voice_phrase(
         return "hide"
     if normalized in {normalize_voice_phrase(p) for p in VOICE_MINI_PHRASES}:
         return "mini"
+    if normalized in {normalize_voice_phrase(p) for p in VOICE_EXIT_PHRASES}:
+        return "exit"
 
-    # Keyword fallback for DictationGrammar (e.g., "in the mic arise", "please close")
+    # Keyword fallback (e.g., "in the mic arise", "please close", "exit now")
     words = normalized.split()
     if any(w in ("arise", "arises") for w in words) or "a rise" in normalized:
         return "show"
     if "mini view" in normalized or "minimize" in words:
         return "mini"
-    if "close" in words and "gestureflow" in words:
+    if "exit" in words and ("gestureflow" in words or len(words) <= 2):
+        return "exit"
+    if "close" in words and ("gestureflow" in words or len(words) <= 2):
         return "hide"
     return None
 
@@ -263,13 +283,13 @@ try {{
         $grammar.Priority = 10
         $engine.LoadGrammar($grammar)
         try {{
-            $dictation = New-Object System.Speech.Recognition.DictationGrammar
-            $dictation.Priority = 0
-            $engine.LoadGrammar($dictation)
+            # Lower internal SAPI rejection threshold so short 1-word commands ("arise", "close", "exit")
+            # are delivered to SpeechRecognized rather than silently dropped on laptop mics.
+            $engine.UpdateRecognizerSetting("CFGConfidenceRejectionThreshold", 20)
         }} catch {{}}
         $engine.SetInputToDefaultAudioDevice()
-        $engine.BabbleTimeout = [TimeSpan]::FromSeconds(3.0)
-        $engine.EndSilenceTimeout = [TimeSpan]::FromMilliseconds(350)
+        $engine.BabbleTimeout = [TimeSpan]::FromSeconds(2.5)
+        $engine.EndSilenceTimeout = [TimeSpan]::FromMilliseconds(320)
         $engine.Add_SpeechRecognized({{
             param($sender, $args)
             if ($null -ne $args -and $null -ne $args.Result) {{
@@ -285,7 +305,7 @@ try {{
             try {{
                 if ($null -ne $args -and $null -ne $args.Result -and $args.Result.Alternates.Count -gt 0) {{
                     $best = $args.Result.Alternates[0]
-                    if ($null -ne $best -and $best.Confidence -ge 0.48) {{
+                    if ($null -ne $best -and $best.Confidence -ge 0.25) {{
                         Emit-Json @{{
                             type='voice'
                             phrase=$best.Text
@@ -395,7 +415,7 @@ class TrayVoiceController:
         enable_voice: bool = True,
         autostart_enabled: bool = False,
         icon_path: str | None = None,
-        min_confidence: float = 0.48,
+        min_confidence: float = 0.28,
         enabled: bool | None = None,
         cooldown_seconds: float = 1.4,
     ) -> None:
