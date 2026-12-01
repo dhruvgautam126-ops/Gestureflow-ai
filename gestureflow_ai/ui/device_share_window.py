@@ -460,13 +460,13 @@ class DeviceShareWindow(tk.Toplevel):
             style="ShareSecondary.TButton",
         )
         self.gesture_button.grid(row=0, column=1, sticky="ew", padx=4)
-        self.paste_button = ttk.Button(
+        self.auto_handoff_button = ttk.Button(
             action_row,
-            text="Paste & Open",
-            command=self._paste_now,
+            text="Auto Fist→Open: ON",
+            command=self._toggle_auto_handoff,
             style="SharePrimary.TButton",
         )
-        self.paste_button.grid(row=0, column=2, sticky="ew", padx=4)
+        self.auto_handoff_button.grid(row=0, column=2, sticky="ew", padx=4)
         self.paste_gesture_button = ttk.Button(
             action_row,
             text="Arm Fist→Open Paste",
@@ -783,7 +783,6 @@ class DeviceShareWindow(tk.Toplevel):
             return
         self._sending = True
         self.send_button.configure(state="disabled")
-        self.paste_button.configure(state="disabled")
         self.status.set(f"Importing file from {host}:{port}…")
         self._emit_caption("IMPORTING FILE…", f"Receiving from {host}:{port}", True)
 
@@ -869,6 +868,41 @@ class DeviceShareWindow(tk.Toplevel):
         self.status.set("Show OPEN HAND → close into CLOSED FIST to hold the file.")
         self._preflight_check_target(target[0], target[1])
 
+    def _toggle_auto_handoff(self) -> None:
+        enabled = not self._auto_gesture_handoff.get()
+        self._auto_gesture_handoff.set(enabled)
+        self.auto_handoff_button.configure(
+            text="Auto Fist→Open: ON" if enabled else "Auto Fist→Open: OFF"
+        )
+        self.status.set(
+            "Automated Fist→Open handoff ON (no button needed)."
+            if enabled
+            else "Automated Fist→Open handoff paused."
+        )
+
+    def _ensure_receiver_ready_for_auto(self) -> bool:
+        """Verify the File Receiver window is open and listening on the LAN."""
+        try:
+            if not self.winfo_exists():
+                return False
+        except tk.TclError:
+            return False
+        if not self.receiver.running:
+            try:
+                address, port, code = self.receiver.start(allow_port_fallback=True)
+                self.receiver_button.configure(text="Stop receiving")
+                self.copy_details_button.configure(state="normal")
+                self.receiver_details.configure(
+                    text=(
+                        f"Receiver READY · IP {address} · Port {port}\n"
+                        f"Pairing code: {code}\n"
+                        f"Save folder: {self.receiver.receive_directory}"
+                    )
+                )
+            except OSError:
+                return False
+        return True
+
     def _process_passive_auto_handoff(self, candidates, tracks) -> None:
         """Zero-button Open/Close hand automation when IPs are connected."""
         if not self._auto_gesture_handoff.get() or self._sending:
@@ -891,12 +925,37 @@ class DeviceShareWindow(tk.Toplevel):
         code = self.code.get().strip()
         try:
             port = int(self.port.get().strip() or "8765")
+            if not 1 <= port <= 65535:
+                port = 8765
         except ValueError:
             port = 8765
 
-        # Laptop B (Connected to Laptop A holding a file): Closed Fist -> Open Hand imports automatically
-        if host and code and prev == "CLOSED FIST" and gesture == "OPEN HAND":
+        # Laptop B (Connected to Laptop A holding a file): Closed Fist -> Open Hand
+        # Verifies receiver is open, port is valid, and pickup/pairing code matches,
+        # then imports automatically and opens the Received folder.
+        if host and prev == "CLOSED FIST" and gesture == "OPEN HAND":
+            if not self._ensure_receiver_ready_for_auto():
+                self.status.set("Receiver not ready for automated import.")
+                return
+            # Sync auto_code from discovered devices if code box is empty
+            if not code:
+                for dev in self._discovered_devices:
+                    if dev.get("host") == host and int(dev.get("port", 8765)) == port:
+                        grab = dev.get("grab") or {}
+                        auto_code = str(grab.get("auto_code", "")).strip()
+                        if auto_code:
+                            code = auto_code
+                            self.code.set(code)
+                            break
+            if not code:
+                self.status.set(
+                    f"Port {port} checked, but Pickup/Pairing code is empty. Scan Wi-Fi or enter code."
+                )
+                return
             self._passive_last_action_at = now
+            self.status.set(
+                f"Verified Receiver, Port {port} & Code — importing from {host}:{port}…"
+            )
             self._start_pull_transfer(host, port, code)
             return
 
@@ -1066,7 +1125,6 @@ class DeviceShareWindow(tk.Toplevel):
             self.gesture_button.configure(text="Arm hand push")
             self._sending = True
             self.send_button.configure(state="disabled")
-            self.paste_button.configure(state="disabled")
             self._gesture_jobs.put(("state", host, port, code, "released", path))
             self._gesture_jobs.put(("transfer", host, port, code, path))
             self.status.set("Hand opened! Sending file… approve it on the receiving device.")
@@ -1222,12 +1280,12 @@ class DeviceShareWindow(tk.Toplevel):
             return
         self._sending = False
         self.send_button.configure(state="normal")
-        self.paste_button.configure(state="normal")
         if kind == "pull":
             if success:
                 saved_path = Path(message)
                 self.status.set(f"File imported & saved: {saved_path}")
                 self._emit_caption(f"FILE IMPORTED · {saved_path.name}", "Saved to Received folder", True)
+                self._open_received_folder()
                 if self._auto_open_received.get() and hasattr(os, "startfile"):
                     try:
                         os.startfile(str(saved_path))
