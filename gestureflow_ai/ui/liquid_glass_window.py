@@ -707,6 +707,9 @@ class LiquidGlassWindow(DetectionWindow):
         try:
             self.parent.bind("<F11>", lambda _e: self._toggle_expo_mode())
             self.parent.bind("<Escape>", lambda _e: self._exit_expo_mode())
+            self.parent.bind("<Control-Alt-a>", lambda _e: self._restore_from_tray(to_mini=False))
+            self.parent.bind("<Control-Alt-s>", lambda _e: self._hide_to_tray())
+            self.parent.bind("<Control-Alt-m>", lambda _e: self._restore_from_tray(to_mini=True))
         except Exception:
             pass
         self.after(100, self._poll_camera_scan)
@@ -1211,12 +1214,12 @@ class LiquidGlassWindow(DetectionWindow):
             self.parent.withdraw()
         except tk.TclError:
             pass
-        self.tray_voice.set_tooltip("GestureFlow AI · Tray ('GestureFlow arise' to open)")
+        self.tray_voice.set_tooltip("GestureFlow AI · Shadow Sleep ('arise' / Ctrl+Alt+A)")
         if not self._tray_hint_shown:
             self._tray_hint_shown = True
             self.tray_voice.notify(
-                "GestureFlow AI in Background",
-                "Say 'GestureFlow arise' or click the taskbar tray icon near clock/battery to reopen.",
+                "GestureFlow AI in Shadow Sleep",
+                "Say 'arise' (or press Ctrl+Alt+A) to reopen, or say 'exit' to quit.",
             )
 
     def _restore_from_tray(self, *, to_mini: bool = False) -> None:
@@ -1244,7 +1247,7 @@ class LiquidGlassWindow(DetectionWindow):
         self.tray_voice.set_voice_enabled(self._voice_wake_enabled)
         state = "ON" if self._voice_wake_enabled else "OFF"
         self._set_camera_notice(
-            f"Offline Voice Wake {state} ('GestureFlow arise' / 'GestureFlow close')."
+            f"Offline Voice Wake {state} ('arise' / 'shadow sleep' / 'exit' · Ctrl+Alt+A / S)."
         )
 
     def _poll_tray_voice(self) -> None:

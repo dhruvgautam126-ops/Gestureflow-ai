@@ -42,6 +42,11 @@ VOICE_ARISE_PHRASES: tuple[str, ...] = (
 )
 
 VOICE_CLOSE_PHRASES: tuple[str, ...] = (
+    "shadow sleep",
+    "shadow",
+    "sleep",
+    "gestureflow shadow sleep",
+    "gestureflow sleep",
     "gestureflow close",
     "close gestureflow",
     "close the gestureflow",
@@ -124,10 +129,12 @@ def parse_voice_phrase(
     if normalized in {normalize_voice_phrase(p) for p in VOICE_EXIT_PHRASES}:
         return "exit"
 
-    # Keyword fallback (e.g., "in the mic arise", "gestureflow rise", "open open", "exit now")
+    # Keyword fallback (e.g., "in the mic arise", "shadow sleep", "gestureflow rise", "open open")
     words = normalized.split()
     if any(w in ("arise", "arises", "rise") for w in words) or "a rise" in normalized:
         return "show"
+    if "shadow sleep" in normalized or "shadow" in words or "sleep" in words:
+        return "hide"
     if "open" in words and ("gestureflow" in words or normalized == "open" or normalized == "open open"):
         return "show"
     if "mini view" in normalized or "minimize" in words or "mini" in words or ("min" in words and "gestureflow" in words):
@@ -218,9 +225,9 @@ $notify.Text = '{title_escaped} (Offline)'
 $notify.Visible = $true
 
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
-$itemOpen = $menu.Items.Add('Open GestureFlow AI')
-$itemMini = $menu.Items.Add('Mini Floating View')
-$itemHide = $menu.Items.Add('Hide to Tray (24/7 Background)')
+$itemOpen = $menu.Items.Add('Arise / Open GestureFlow AI (Ctrl+Alt+A)')
+$itemMini = $menu.Items.Add('Mini Floating View (Ctrl+Alt+M)')
+$itemHide = $menu.Items.Add('Shadow Sleep to Tray (Ctrl+Alt+S)')
 $null = $menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
 $itemVoice = New-Object System.Windows.Forms.ToolStripMenuItem('Voice Wake (Offline)')
 $itemVoice.Checked = $voiceWanted
@@ -441,6 +448,9 @@ class TrayVoiceController:
         self._vosk_thread: threading.Thread | None = None
         self._vosk_stop = threading.Event()
         self._using_vosk = False
+        self._hotkey_thread: threading.Thread | None = None
+        self._hotkey_tid: int = 0
+        self._hotkey_stop = threading.Event()
         self._lock = threading.Lock()
         self._last_voice_action_time = 0.0
         self._started = False
@@ -526,7 +536,69 @@ class TrayVoiceController:
                     daemon=True,
                 )
                 self._vosk_thread.start()
+        if self._hotkey_thread is None or not self._hotkey_thread.is_alive():
+            self._hotkey_stop.clear()
+            self._hotkey_thread = threading.Thread(
+                target=self._run_global_hotkeys,
+                name="GestureFlowGlobalHotkeys",
+                daemon=True,
+            )
+            self._hotkey_thread.start()
         return True
+
+    def _run_global_hotkeys(self) -> None:
+        """Listen globally for Ctrl+Alt+A (Arise), Ctrl+Alt+S (Shadow Sleep), Ctrl+Alt+M (Mini)."""
+        if sys.platform != "win32":
+            return
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            user32 = ctypes.windll.user32
+            kernel32 = ctypes.windll.kernel32
+            self._hotkey_tid = int(kernel32.GetCurrentThreadId())
+            # MOD_ALT (0x1) | MOD_CONTROL (0x2) | MOD_NOREPEAT (0x4000)
+            mods = 0x0001 | 0x0002 | 0x4000
+            hotkeys = (
+                (901, ord("A"), "show", "Ctrl+Alt+A (Arise)"),
+                (902, ord("S"), "hide", "Ctrl+Alt+S (Shadow Sleep)"),
+                (903, ord("M"), "mini", "Ctrl+Alt+M (Mini View)"),
+            )
+            registered: list[int] = []
+            for hk_id, vk, _act, _lbl in hotkeys:
+                if user32.RegisterHotKey(None, hk_id, mods, vk):
+                    registered.append(hk_id)
+            if not registered:
+                return
+
+            msg = wintypes.MSG()
+            wm_hotkey = 0x0312
+            id_map = {hk_id: (act, lbl) for hk_id, _vk, act, lbl in hotkeys}
+            try:
+                while not self._hotkey_stop.is_set():
+                    res = user32.GetMessageW(ctypes.byref(msg), None, 0, 0)
+                    if res <= 0:
+                        break
+                    if msg.message == wm_hotkey:
+                        entry = id_map.get(int(msg.wParam))
+                        if entry is not None:
+                            act, lbl = entry
+                            self._events.put(
+                                TrayVoiceEvent(
+                                    kind="action",
+                                    action=act,
+                                    phrase=lbl,
+                                )
+                            )
+            finally:
+                for hk_id in registered:
+                    try:
+                        user32.UnregisterHotKey(None, hk_id)
+                    except Exception:
+                        pass
+                self._hotkey_tid = 0
+        except Exception:
+            pass
 
     @staticmethod
     def _select_vosk_input_device(sd) -> tuple[int | None, int]:
@@ -819,6 +891,14 @@ class TrayVoiceController:
     def stop(self) -> None:
         """Stop the voice engine and clean up the system tray icon immediately."""
         self._vosk_stop.set()
+        self._hotkey_stop.set()
+        if sys.platform == "win32" and self._hotkey_tid:
+            try:
+                import ctypes
+
+                ctypes.windll.user32.PostThreadMessageW(int(self._hotkey_tid), 0x0012, 0, 0)
+            except Exception:
+                pass
         proc = self._proc
         if proc is None:
             return
