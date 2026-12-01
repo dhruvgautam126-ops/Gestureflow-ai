@@ -16,6 +16,7 @@ from gestureflow_ai.device_sharing import (
     sanitize_filename,
     send_file,
     send_gesture_state,
+    sync_peer_status,
 )
 
 
@@ -170,6 +171,40 @@ class TestDeviceSharingProtocol(unittest.TestCase):
         self.assertTrue(saved.is_file())
         self.assertEqual(saved.read_bytes(), b"Bidirectional Air-Grab payload")
         self.assertEqual(list(pull_dir.glob(".incoming-*.part")), [])
+
+    def test_sync_peer_status_refreshes_pairing_and_pickup_codes(self) -> None:
+        # Default receiver has allow_auto_grab_discovery=False, so /sync stays disabled.
+        self.assertIsNone(sync_peer_status("127.0.0.1", self.port, timeout=1.0))
+
+        self.receiver.stop()
+        auto_recv = DeviceShareReceiver(
+            receive_directory=self.recv_dir,
+            port=0,
+            enable_discovery=False,
+            allow_auto_grab_discovery=True,
+        )
+        _addr, port, pairing_code = auto_recv.start()
+        try:
+            synced = sync_peer_status("127.0.0.1", port, timeout=1.5)
+            self.assertIsNotNone(synced)
+            self.assertEqual(synced["pairing_code"], pairing_code)
+            self.assertNotIn("grab", synced)
+
+            src1 = Path(self.tmpdir.name) / "first.txt"
+            src1.write_bytes(b"one")
+            _a, _p, pickup1, _fn = auto_recv.hold_grabbed_file(src1, pickup_code="112233")
+            synced1 = sync_peer_status("127.0.0.1", port, timeout=1.5)
+            self.assertIsNotNone(synced1)
+            self.assertEqual(synced1["grab"]["auto_code"], pickup1)
+
+            src2 = Path(self.tmpdir.name) / "second.txt"
+            src2.write_bytes(b"two")
+            _a, _p, pickup2, _fn = auto_recv.hold_grabbed_file(src2, pickup_code="445566")
+            synced2 = sync_peer_status("127.0.0.1", port, timeout=1.5)
+            self.assertIsNotNone(synced2)
+            self.assertEqual(synced2["grab"]["auto_code"], pickup2)
+        finally:
+            auto_recv.stop()
 
 
 class TestAirGrabResolution(unittest.TestCase):

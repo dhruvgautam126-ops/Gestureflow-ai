@@ -16,6 +16,7 @@ from gestureflow_ai.air_grab import (
 )
 from gestureflow_ai.device_sharing import (
     APPROVAL_TIMEOUT_SECONDS,
+    SHARE_PORT,
     DeviceShareReceiver,
     _all_local_addresses,
     allow_windows_firewall_rules,
@@ -25,6 +26,7 @@ from gestureflow_ai.device_sharing import (
     pull_grabbed_file,
     send_file,
     send_gesture_state,
+    sync_peer_status,
 )
 
 
@@ -38,6 +40,8 @@ ACCENT = "#22d3ee"
 GREEN = "#34d399"
 AMBER = "#fbbf24"
 RED = "#fb7185"
+AUTO_SYNC_INTERVAL_MS = 2000
+AUTO_GESTURE_COOLDOWN_SECONDS = 2.5
 
 
 class DeviceShareWindow(tk.Toplevel):
@@ -49,28 +53,39 @@ class DeviceShareWindow(tk.Toplevel):
         self._on_arm = on_arm
         self._on_caption = on_caption
         self.title("GestureFlow AI · Wi-Fi File Handoff")
-        self.geometry("650x790")
-        self.minsize(580, 710)
+        self.geometry("620x710")
+        self.minsize(560, 640)
         self.configure(bg=BG)
         self.transient(parent)
         self.receiver = DeviceShareReceiver(allow_auto_grab_discovery=True)
         self.selected_file = tk.StringVar(value="No file selected")
         self.host = tk.StringVar()
-        self.port = tk.StringVar(value="8765")
+        self.port = tk.StringVar(value=str(SHARE_PORT))
         self.code = tk.StringVar()
         self.status = tk.StringVar(
-            value="Connect IPs via Scan Wi-Fi, then use Open Hand / Closed Fist to Grab & Import."
+            value="Click Scan Wi-Fi once to connect IPs · Auto-sync (2s) & 2–3s Gesture Automation are ON."
         )
         self._show_code = tk.BooleanVar(value=True)
         self._auto_close_grabbed = tk.BooleanVar(value=False)
         self._auto_open_received = tk.BooleanVar(value=True)
         self._auto_gesture_handoff = tk.BooleanVar(value=True)
         self._poll_id = None
+        self._sync_id = None
         self._closed = False
         self._sending = False
         self._send_results: queue.Queue[tuple[str, bool, str]] = queue.Queue()
         self._discovery_results: queue.Queue[list[dict]] = queue.Queue()
         self._discovered_devices: list[dict] = []
+        self._connected_once = False
+        self._last_connected_host = ""
+        self._last_connected_port = SHARE_PORT
+        self._last_connected_name = ""
+        self._peer_has_grab = False
+        self._peer_grab_filename = ""
+        self._sync_in_flight = False
+        self._sync_generation = 0
+        self._sync_results: queue.Queue[tuple[int, str, int, dict | None]] = queue.Queue()
+        self._force_code_reset = False
         self._gesture_jobs: queue.Queue[tuple] = queue.Queue()
         self._gesture_armed = False
         self._gesture_mode = "push"  # "push" | "grab" | "paste"
@@ -85,6 +100,13 @@ class DeviceShareWindow(tk.Toplevel):
         self._passive_last_gesture = "UNKNOWN"
         self._passive_last_action_at = 0.0
         self._pending_approval = None
+        self.air_grab_arm_btn = None
+        self.copy_details_button = None
+        self.test_button = None
+        self.toggle_code_btn = None
+        self.gesture_button = None
+        self.auto_handoff_button = None
+        self.paste_gesture_button = None
         self._gesture_worker = threading.Thread(
             target=self._gesture_sender,
             name="GestureFlowShareSender",
@@ -94,6 +116,8 @@ class DeviceShareWindow(tk.Toplevel):
         self._build()
         self.protocol("WM_DELETE_WINDOW", self._close)
         self._poll_id = self.after(150, self._poll_incoming)
+        self.after(100, self._ensure_receiver_ready_for_auto)
+        self._sync_id = self.after(AUTO_SYNC_INTERVAL_MS, self._auto_sync_tick)
 
     def _build(self) -> None:
         style = ttk.Style(self)
@@ -204,79 +228,57 @@ class DeviceShareWindow(tk.Toplevel):
         ).grid(row=0, column=0, sticky="w")
         ttk.Label(
             outer,
-            text="Grab any open file or page with Open Hand → Closed Fist (generates a pickup code), then open your fist on the other Wi-Fi laptop to paste & open.",
+            text="Click Scan Wi-Fi once to connect laptops. Show Open Hand → Closed Fist to grab, then Closed Fist → Open Hand on the other laptop to auto-import (syncs every 2s).",
             style="ShareText.TLabel",
-            wraplength=580,
+            wraplength=560,
             justify="left",
         ).grid(row=1, column=0, sticky="w", pady=(3, 10))
 
-        # --- Air-Grab Pickup card ---
+        # --- Air-Grab Pickup card (Zero-button automatic gesture grab) ---
         grab_card = ttk.Frame(outer, style="ShareSub.TFrame", padding=12)
         grab_card.grid(row=2, column=0, sticky="ew", pady=(0, 8))
         grab_card.columnconfigure(0, weight=1)
 
         ttk.Label(
             grab_card,
-            text="AIR-GRAB FROM THIS LAPTOP (CLOSED FIST PICKUP)",
+            text="AIR-GRAB FROM THIS LAPTOP (OPEN HAND → CLOSED FIST)",
             style="ShareSection.TLabel",
-        ).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 4))
-
-        self.grab_details = ttk.Label(
-            grab_card,
-            text="No file grabbed yet. Arm Air-Grab, switch to your open file/page, and show Open Hand → Closed Fist.",
-            style="ShareCardText.TLabel",
-            wraplength=570,
-            justify="left",
-        )
-        self.grab_details.grid(row=1, column=0, columnspan=2, sticky="w", pady=(0, 6))
-
-        grab_btns = ttk.Frame(grab_card, style="ShareSub.TFrame")
-        grab_btns.grid(row=2, column=0, columnspan=2, sticky="ew")
-        self.air_grab_arm_btn = ttk.Button(
-            grab_btns,
-            text="Arm Air-Grab (Fist)",
-            command=self._toggle_air_grab_arm,
-            style="SharePrimary.TButton",
-        )
-        self.air_grab_arm_btn.pack(side="left")
-        ttk.Button(
-            grab_btns,
-            text="Grab Active File Now",
-            command=lambda: self._perform_air_grab(prefer_selected=True),
-            style="ShareSecondary.TButton",
-        ).pack(side="left", padx=(8, 0))
-        ttk.Button(
-            grab_btns,
-            text="Copy Code",
-            command=self._copy_grab_info,
-            style="ShareSecondary.TButton",
-        ).pack(side="left", padx=(8, 0))
+        ).grid(row=0, column=0, sticky="w", pady=(0, 4))
         ttk.Checkbutton(
-            grab_btns,
+            grab_card,
             text="Close grabbed app",
             variable=self._auto_close_grabbed,
             style="Share.TCheckbutton",
-        ).pack(side="right")
+        ).grid(row=0, column=1, sticky="e")
 
-        # --- Receive / Paste section ---
+        self.grab_details = ttk.Label(
+            grab_card,
+            text="Auto-armed every 2–3s. Switch to any open file/page (or choose one) and show Open Hand → Closed Fist.",
+            style="ShareCardText.TLabel",
+            wraplength=550,
+            justify="left",
+        )
+        self.grab_details.grid(row=1, column=0, columnspan=2, sticky="w", pady=(0, 2))
+
+        # --- Receive / Auto-Import section ---
         recv_card = ttk.Frame(outer, style="ShareSub.TFrame", padding=12)
         recv_card.grid(row=3, column=0, sticky="ew", pady=(0, 8))
         recv_card.columnconfigure(0, weight=1)
 
         ttk.Label(
             recv_card,
-            text="RECEIVE / PASTE ON THIS LAPTOP",
+            text="RECEIVE / AUTO-IMPORT ON THIS LAPTOP",
             style="ShareSection.TLabel",
         ).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 4))
 
         self.receiver_details = ttk.Label(
             recv_card,
             text=(
-                "Receiver is OFF.\n"
+                "Starting receiver…\n"
                 f"Save folder: {self.receiver.receive_directory}"
             ),
             style="ShareCardText.TLabel",
-            wraplength=560,
+            wraplength=550,
             justify="left",
         )
         self.receiver_details.grid(
@@ -292,26 +294,12 @@ class DeviceShareWindow(tk.Toplevel):
             style="SharePrimary.TButton",
         )
         self.receiver_button.pack(side="left")
-        self.copy_details_button = ttk.Button(
-            recv_btns,
-            text="Copy info",
-            command=self._copy_pairing_info,
-            style="ShareSecondary.TButton",
-            state="disabled",
-        )
-        self.copy_details_button.pack(side="left", padx=(6, 0))
-        ttk.Button(
-            recv_btns,
-            text="Folder",
-            command=self._change_receive_folder,
-            style="ShareSecondary.TButton",
-        ).pack(side="left", padx=(6, 0))
         ttk.Button(
             recv_btns,
             text="Open received",
             command=self._open_received_folder,
             style="ShareSecondary.TButton",
-        ).pack(side="left", padx=(6, 0))
+        ).pack(side="left", padx=(8, 0))
         if os.name == "nt":
             self.firewall_button = ttk.Button(
                 recv_btns,
@@ -319,7 +307,7 @@ class DeviceShareWindow(tk.Toplevel):
                 command=self._allow_firewall,
                 style="ShareSecondary.TButton",
             )
-            self.firewall_button.pack(side="left", padx=(6, 0))
+            self.firewall_button.pack(side="left", padx=(8, 0))
         else:
             self.firewall_button = None
         ttk.Checkbutton(
@@ -333,7 +321,7 @@ class DeviceShareWindow(tk.Toplevel):
             recv_card,
             text="No remote handoff in progress.",
             style="ShareCardMuted.TLabel",
-            wraplength=560,
+            wraplength=550,
         )
         self.remote_status.grid(
             row=3, column=0, columnspan=3, sticky="w", pady=(6, 0)
@@ -365,14 +353,14 @@ class DeviceShareWindow(tk.Toplevel):
             style="ShareDecline.TButton",
         ).pack(side="left", padx=(6, 0))
 
-        # --- Connect / Send / Paste card ---
+        # --- Connect / Wi-Fi Search & 2s Auto-Sync card ---
         send_card = ttk.Frame(outer, style="ShareSub.TFrame", padding=12)
         send_card.grid(row=4, column=0, sticky="ew", pady=(0, 8))
         send_card.columnconfigure(1, weight=1)
 
         ttk.Label(
             send_card,
-            text="CONNECT OVER WI-FI (PASTE GRABBED FILE OR PUSH SELECTED FILE)",
+            text="CONNECT OVER WI-FI (AUTO-SYNC EVERY 2s)",
             style="ShareSection.TLabel",
         ).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 6))
 
@@ -380,16 +368,25 @@ class DeviceShareWindow(tk.Toplevel):
             send_card,
             textvariable=self.selected_file,
             style="ShareCardText.TLabel",
-            wraplength=420,
+            wraplength=340,
         ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(0, 6))
+        file_btns = ttk.Frame(send_card, style="ShareSub.TFrame")
+        file_btns.grid(row=1, column=2, sticky="e", pady=(0, 6))
         ttk.Button(
-            send_card,
+            file_btns,
             text="Choose file",
             command=self._choose_file,
             style="ShareSecondary.TButton",
-        ).grid(row=1, column=2, sticky="e", pady=(0, 6))
+        ).pack(side="left")
+        self.send_button = ttk.Button(
+            file_btns,
+            text="Push file",
+            command=self._send,
+            style="ShareSecondary.TButton",
+        )
+        self.send_button.pack(side="left", padx=(6, 0))
 
-        # Nearby receiver scan row
+        # Nearby Wi-Fi / LAN search row (kept!)
         self.discovered_var = tk.StringVar(value="Scan Wi-Fi or enter IP manually")
         self.discovered_combo = ttk.Combobox(
             send_card,
@@ -405,81 +402,43 @@ class DeviceShareWindow(tk.Toplevel):
             send_card,
             text="Scan Wi-Fi",
             command=self._scan_lan,
-            style="ShareSecondary.TButton",
+            style="SharePrimary.TButton",
         )
         self.scan_button.grid(row=2, column=2, sticky="ew", padx=(8, 0), pady=(0, 6))
 
         ttk.Label(send_card, text="Device IP", style="ShareCardMuted.TLabel").grid(
             row=3, column=0, sticky="w", padx=(0, 10), pady=3
         )
-        ttk.Entry(send_card, textvariable=self.host).grid(
-            row=3, column=1, sticky="ew", pady=3
-        )
-        self.test_button = ttk.Button(
-            send_card,
-            text="Test link",
-            command=self._test_connection,
-            style="ShareSecondary.TButton",
-        )
-        self.test_button.grid(row=3, column=2, sticky="ew", padx=(8, 0), pady=3)
+        self.host_entry = ttk.Entry(send_card, textvariable=self.host)
+        self.host_entry.grid(row=3, column=1, columnspan=2, sticky="ew", pady=3)
+        self.host_entry.bind("<Return>", self._on_host_edited)
+        self.host_entry.bind("<FocusOut>", self._on_host_edited)
 
         ttk.Label(send_card, text="Port", style="ShareCardMuted.TLabel").grid(
             row=4, column=0, sticky="w", padx=(0, 10), pady=3
         )
-        ttk.Entry(send_card, textvariable=self.port).grid(
-            row=4, column=1, sticky="ew", pady=3
-        )
+        self.port_entry = ttk.Entry(send_card, textvariable=self.port)
+        self.port_entry.grid(row=4, column=1, columnspan=2, sticky="ew", pady=3)
 
         ttk.Label(send_card, text="Pairing / Pickup code", style="ShareCardMuted.TLabel").grid(
             row=5, column=0, sticky="w", padx=(0, 10), pady=3
         )
         self.code_entry = ttk.Entry(send_card, textvariable=self.code)
-        self.code_entry.grid(row=5, column=1, sticky="ew", pady=3)
-        self.toggle_code_btn = ttk.Button(
-            send_card,
-            text="Hide",
-            command=self._toggle_code_visibility,
-            style="ShareSecondary.TButton",
-        )
-        self.toggle_code_btn.grid(row=5, column=2, sticky="ew", padx=(8, 0), pady=3)
+        self.code_entry.grid(row=5, column=1, columnspan=2, sticky="ew", pady=3)
 
-        action_row = ttk.Frame(send_card, style="ShareSub.TFrame")
-        action_row.grid(row=6, column=0, columnspan=3, sticky="ew", pady=(10, 0))
-        action_row.columnconfigure((0, 1, 2, 3), weight=1)
-        self.send_button = ttk.Button(
-            action_row,
-            text="Push file",
-            command=self._send,
-            style="ShareSecondary.TButton",
-        )
-        self.send_button.grid(row=0, column=0, sticky="ew", padx=(0, 4))
-        self.gesture_button = ttk.Button(
-            action_row,
-            text="Arm hand push",
-            command=self._toggle_gesture_handoff,
-            style="ShareSecondary.TButton",
-        )
-        self.gesture_button.grid(row=0, column=1, sticky="ew", padx=4)
-        self.auto_handoff_button = ttk.Button(
-            action_row,
-            text="Auto Fist→Open: ON",
-            command=self._toggle_auto_handoff,
-            style="SharePrimary.TButton",
-        )
-        self.auto_handoff_button.grid(row=0, column=2, sticky="ew", padx=4)
-        self.paste_gesture_button = ttk.Button(
-            action_row,
-            text="Arm Fist→Open Paste",
-            command=self._toggle_paste_gesture_arm,
-            style="ShareSecondary.TButton",
-        )
-        self.paste_gesture_button.grid(row=0, column=3, sticky="ew", padx=(4, 0))
+        ttk.Label(
+            send_card,
+            text="Automation ON (2–3s): IP & pairing/pickup code reset automatically every 2s once connected.",
+            style="ShareCardMuted.TLabel",
+            wraplength=550,
+            justify="left",
+        ).grid(row=6, column=0, columnspan=3, sticky="w", pady=(8, 0))
 
         self.status_label = ttk.Label(
             outer,
             textvariable=self.status,
             style="ShareAccent.TLabel",
-            wraplength=590,
+            wraplength=560,
             justify="left",
         )
         self.status_label.grid(row=5, column=0, sticky="ew", pady=(4, 0))
@@ -488,7 +447,8 @@ class DeviceShareWindow(tk.Toplevel):
         visible = not self._show_code.get()
         self._show_code.set(visible)
         self.code_entry.configure(show="" if visible else "*")
-        self.toggle_code_btn.configure(text="Hide" if visible else "Show")
+        if self.toggle_code_btn is not None:
+            self.toggle_code_btn.configure(text="Hide" if visible else "Show")
 
     def _copy_pairing_info(self) -> None:
         if not self.receiver.running:
@@ -537,34 +497,121 @@ class DeviceShareWindow(tk.Toplevel):
 
         threading.Thread(target=work, name="GestureFlowLANScan", daemon=True).start()
 
+    def _on_host_edited(self, _event=None) -> None:
+        host = self.host.get().strip()
+        if not host:
+            return
+        self._sync_generation += 1
+        self._sync_connected_peer(force_reset=True)
+
     def _apply_discovered_device(self, _event=None) -> None:
         selection = self.discovered_combo.current()
         if 0 <= selection < len(self._discovered_devices):
             dev = self._discovered_devices[selection]
-            self.host.set(dev["host"])
-            self.port.set(str(dev["port"]))
-            grab = dev.get("grab")
-            if grab:
-                auto_code = str(grab.get("auto_code", "")).strip()
-                if auto_code:
-                    self.code.set(auto_code)
-                    self.status.set(
-                        f"Connected to {dev['name']} holding '{grab['filename']}' (code auto-synced). "
-                        "Show Closed Fist -> Open Hand (or click Paste & Open) to import!"
-                    )
-                    self._emit_caption(
-                        f"READY TO IMPORT · {grab['filename']}",
-                        f"Open hand to import from {dev['name']}",
-                        False,
-                    )
-                else:
-                    self.status.set(
-                        f"Selected {dev['name']} holding '{grab['filename']}'. Enter Pickup Code, then click Paste & Open or Arm Fist→Open Paste."
-                    )
-            else:
-                self.status.set(
-                    f"Connected to {dev['name']} ({dev['host']}:{dev['port']}). Open/Close hand to Air-Grab & Import."
+            host = str(dev["host"]).strip()
+            port = int(dev["port"])
+            self._sync_generation += 1
+            self._connected_once = True
+            self._last_connected_host = host
+            self._last_connected_port = port
+            self._last_connected_name = str(dev.get("name") or host)
+            self.host.set(host)
+            self.port.set(str(port))
+            self._apply_sync_info(dev, force_reset=True)
+
+    def _apply_sync_info(self, info: dict, *, force_reset: bool = False) -> None:
+        host = str(info.get("host") or self._last_connected_host or self.host.get().strip()).strip()
+        port = int(info.get("port", self._last_connected_port or SHARE_PORT))
+        name = str(info.get("name") or host).strip()
+        if host:
+            self._connected_once = True
+            self._last_connected_host = host
+            self._last_connected_port = port
+            self._last_connected_name = name
+            if not self.host.get().strip():
+                self.host.set(host)
+        try:
+            focused = self.focus_get()
+        except tk.TclError:
+            focused = None
+        if focused is not getattr(self, "port_entry", None):
+            if self.port.get().strip() != str(port):
+                self.port.set(str(port))
+
+        grab = info.get("grab") if isinstance(info.get("grab"), dict) else None
+        if grab:
+            self._peer_has_grab = True
+            self._peer_grab_filename = str(grab.get("filename", "")).strip()
+            target_code = str(grab.get("auto_code") or info.get("pairing_code") or "").strip()
+        else:
+            self._peer_has_grab = False
+            self._peer_grab_filename = ""
+            target_code = str(info.get("pairing_code") or "").strip()
+
+        code_changed = bool(target_code) and (self.code.get().strip() != target_code)
+        if target_code and (force_reset or focused is not getattr(self, "code_entry", None)):
+            if code_changed or force_reset:
+                self.code.set(target_code)
+        self._force_code_reset = False
+
+        if self._sending:
+            return
+        if self._peer_has_grab and target_code:
+            self.status.set(
+                f"Auto-synced (2s) with {name} · Holding '{self._peer_grab_filename}' · Code {target_code} ready. Show Closed Fist → Open Hand to import!"
+            )
+            if force_reset or code_changed:
+                self._emit_caption(
+                    f"READY TO IMPORT · {self._peer_grab_filename}",
+                    f"Open hand to import from {name}",
+                    False,
                 )
+        elif target_code:
+            self.status.set(
+                f"Auto-synced (2s) with {name} ({host}:{port}) · Pairing code refreshed ({target_code})."
+            )
+        else:
+            self.status.set(
+                f"Connected to {name} ({host}:{port}). Open Hand → Closed Fist to Grab, Closed Fist → Open Hand to Import."
+            )
+
+    def _sync_connected_peer(self, *, force_reset: bool = False) -> None:
+        if self._closed or self._sync_in_flight:
+            return
+        try:
+            focused = self.focus_get()
+        except tk.TclError:
+            focused = None
+        if focused is getattr(self, "host_entry", None) and not force_reset:
+            return
+        target_host = self.host.get().strip() or (
+            self._last_connected_host if self._connected_once else ""
+        )
+        if not target_host:
+            return
+        try:
+            target_port = int(self.port.get().strip() or str(self._last_connected_port or SHARE_PORT))
+            if not 1 <= target_port <= 65535:
+                target_port = SHARE_PORT
+        except ValueError:
+            target_port = self._last_connected_port or SHARE_PORT
+
+        if force_reset:
+            self._force_code_reset = True
+        self._sync_in_flight = True
+        gen = self._sync_generation
+
+        def work():
+            info = sync_peer_status(target_host, target_port, timeout=1.0)
+            self._sync_results.put((gen, target_host, target_port, info))
+
+        threading.Thread(target=work, name="GestureFlowAutoSync", daemon=True).start()
+
+    def _auto_sync_tick(self) -> None:
+        if self._closed or not self.winfo_exists():
+            return
+        self._sync_connected_peer(force_reset=False)
+        self._sync_id = self.after(AUTO_SYNC_INTERVAL_MS, self._auto_sync_tick)
 
     def _test_connection(self) -> None:
         host = self.host.get().strip()
@@ -572,12 +619,13 @@ class DeviceShareWindow(tk.Toplevel):
         if not host:
             messagebox.showinfo("Enter IP", "Enter the receiving device's IP first.", parent=self)
             return
-        self.test_button.configure(state="disabled", text="Testing…")
-        self.status.set(f"Checking receiver at {host}:{port or '8765'}…")
+        if self.test_button is not None:
+            self.test_button.configure(state="disabled", text="Testing…")
+        self.status.set(f"Checking receiver at {host}:{port or SHARE_PORT}…")
 
         def work():
             try:
-                ok, msg = check_receiver(host, port or "8765", timeout=3.0)
+                ok, msg = check_receiver(host, port or str(SHARE_PORT), timeout=3.0)
             except Exception as exc:
                 ok, msg = False, str(exc)
             self._send_results.put(("check", ok, msg))
@@ -589,7 +637,7 @@ class DeviceShareWindow(tk.Toplevel):
         if path:
             self.selected_file.set(path)
             self.status.set(
-                f"Selected {Path(path).name}. Enter receiver details or click 'Arm hand push'."
+                f"Selected {Path(path).name}. Connect over Scan Wi-Fi or click 'Push file'."
             )
 
     def _copy_grab_info(self) -> None:
@@ -629,9 +677,10 @@ class DeviceShareWindow(tk.Toplevel):
         self._gesture_last_source_seq = None
         self._passive_last_gesture = "UNKNOWN"
         self._passive_last_action_at = 0.0
-        self.air_grab_arm_btn.configure(text="Cancel Air-Grab")
+        if self.air_grab_arm_btn is not None:
+            self.air_grab_arm_btn.configure(text="Cancel Air-Grab")
         self.status.set(
-            "Air-Grab armed! Switch to any open file/page and show OPEN HAND → CLOSED FIST (or hold CLOSED FIST)."
+            "Air-Grab armed! Switch to any open file/page and show OPEN HAND → CLOSED FIST."
         )
 
     def _perform_air_grab(self, *, prefer_selected: bool = False) -> None:
@@ -676,7 +725,7 @@ class DeviceShareWindow(tk.Toplevel):
             text=(
                 f"HELD READY: {fname}\n"
                 f"Pickup Code: {code}   ·   IP: {addr}:{port}\n"
-                "On your second Wi-Fi laptop: Scan Wi-Fi, enter this code, and open your fist!"
+                "Auto-sync (2s): Connected Wi-Fi laptop resets code automatically — open your fist there to import!"
             )
         )
         self.receiver_details.configure(
@@ -687,7 +736,8 @@ class DeviceShareWindow(tk.Toplevel):
             )
         )
         self.receiver_button.configure(text="Stop receiving")
-        self.copy_details_button.configure(state="normal")
+        if self.copy_details_button is not None:
+            self.copy_details_button.configure(state="normal")
         self.status.set(
             f"Grabbed '{fname}'! Code: {code} (IP {addr}:{port}). Open fist on Laptop B to import."
         )
@@ -744,7 +794,8 @@ class DeviceShareWindow(tk.Toplevel):
         self._gesture_last_source_seq = None
         self._passive_last_gesture = "UNKNOWN"
         self._passive_last_action_at = 0.0
-        self.paste_gesture_button.configure(text="Cancel Paste")
+        if self.paste_gesture_button is not None:
+            self.paste_gesture_button.configure(text="Cancel Paste")
         self.status.set(
             "Paste armed! Show CLOSED FIST and open into OPEN HAND to download & open the file."
         )
@@ -864,18 +915,20 @@ class DeviceShareWindow(tk.Toplevel):
         self._gesture_last_source_seq = None
         self._passive_last_gesture = "UNKNOWN"
         self._passive_last_action_at = 0.0
-        self.gesture_button.configure(text="Cancel hand push")
+        if self.gesture_button is not None:
+            self.gesture_button.configure(text="Cancel hand push")
         self.status.set("Show OPEN HAND → close into CLOSED FIST to hold the file.")
         self._preflight_check_target(target[0], target[1])
 
     def _toggle_auto_handoff(self) -> None:
         enabled = not self._auto_gesture_handoff.get()
         self._auto_gesture_handoff.set(enabled)
-        self.auto_handoff_button.configure(
-            text="Auto Fist→Open: ON" if enabled else "Auto Fist→Open: OFF"
-        )
+        if self.auto_handoff_button is not None:
+            self.auto_handoff_button.configure(
+                text="Auto Fist→Open: ON" if enabled else "Auto Fist→Open: OFF"
+            )
         self.status.set(
-            "Automated Fist→Open handoff ON (no button needed)."
+            "Automated Fist→Open handoff ON (every 2–3s)."
             if enabled
             else "Automated Fist→Open handoff paused."
         )
@@ -883,7 +936,7 @@ class DeviceShareWindow(tk.Toplevel):
     def _ensure_receiver_ready_for_auto(self) -> bool:
         """Verify the File Receiver window is open and listening on the LAN."""
         try:
-            if not self.winfo_exists():
+            if self._closed or not self.winfo_exists():
                 return False
         except tk.TclError:
             return False
@@ -891,12 +944,21 @@ class DeviceShareWindow(tk.Toplevel):
             try:
                 address, port, code = self.receiver.start(allow_port_fallback=True)
                 self.receiver_button.configure(text="Stop receiving")
-                self.copy_details_button.configure(state="normal")
+                if self.copy_details_button is not None:
+                    self.copy_details_button.configure(state="normal")
+                all_ips = [ip for ip in _all_local_addresses() if ip != address]
+                alt_line = f"\nOther LAN IPs: {', '.join(all_ips[:3])}" if all_ips else ""
+                fw_ok = has_windows_firewall_rules(port)
+                fw_line = (
+                    ""
+                    if fw_ok
+                    else "\nFirewall note: Click 'Allow Firewall' if another laptop cannot reach this IP."
+                )
                 self.receiver_details.configure(
                     text=(
-                        f"Receiver READY · IP {address} · Port {port}\n"
+                        f"Receiver READY · IP {address} · Port {port}{alt_line}\n"
                         f"Pairing code: {code}\n"
-                        f"Save folder: {self.receiver.receive_directory}"
+                        f"Save folder: {self.receiver.receive_directory}{fw_line}"
                     )
                 )
             except OSError:
@@ -904,7 +966,7 @@ class DeviceShareWindow(tk.Toplevel):
         return True
 
     def _process_passive_auto_handoff(self, candidates, tracks) -> None:
-        """Zero-button Open/Close hand automation when IPs are connected."""
+        """Zero-button Open/Close hand automation every 2–3 seconds once connected."""
         if not self._auto_gesture_handoff.get() or self._sending:
             return
         pairs = list(zip(candidates or (), tracks or ()))
@@ -918,17 +980,19 @@ class DeviceShareWindow(tk.Toplevel):
         now = time.monotonic()
         prev = self._passive_last_gesture
         self._passive_last_gesture = gesture
-        if (now - self._passive_last_action_at) < 2.5:
+        if (now - self._passive_last_action_at) < AUTO_GESTURE_COOLDOWN_SECONDS:
             return
 
-        host = self.host.get().strip()
+        host = self.host.get().strip() or (
+            self._last_connected_host if self._connected_once else ""
+        )
         code = self.code.get().strip()
         try:
-            port = int(self.port.get().strip() or "8765")
+            port = int(self.port.get().strip() or str(self._last_connected_port or SHARE_PORT))
             if not 1 <= port <= 65535:
-                port = 8765
+                port = SHARE_PORT
         except ValueError:
-            port = 8765
+            port = SHARE_PORT
 
         # Laptop B (Connected to Laptop A holding a file): Closed Fist -> Open Hand
         # Verifies receiver is open, port is valid, and pickup/pairing code matches,
@@ -937,19 +1001,19 @@ class DeviceShareWindow(tk.Toplevel):
             if not self._ensure_receiver_ready_for_auto():
                 self.status.set("Receiver not ready for automated import.")
                 return
-            # Sync auto_code from discovered devices if code box is empty
             if not code:
                 for dev in self._discovered_devices:
-                    if dev.get("host") == host and int(dev.get("port", 8765)) == port:
+                    if dev.get("host") == host and int(dev.get("port", SHARE_PORT)) == port:
                         grab = dev.get("grab") or {}
-                        auto_code = str(grab.get("auto_code", "")).strip()
+                        auto_code = str(grab.get("auto_code") or dev.get("pairing_code") or "").strip()
                         if auto_code:
                             code = auto_code
                             self.code.set(code)
                             break
             if not code:
+                self._sync_connected_peer(force_reset=True)
                 self.status.set(
-                    f"Port {port} checked, but Pickup/Pairing code is empty. Scan Wi-Fi or enter code."
+                    f"Port {port} checked — syncing live Pickup/Pairing code from {host}…"
                 )
                 return
             self._passive_last_action_at = now
@@ -959,8 +1023,9 @@ class DeviceShareWindow(tk.Toplevel):
             self._start_pull_transfer(host, port, code)
             return
 
-        # Laptop A (Source): Open Hand -> Closed Fist grabs active/selected file without closing app
-        if prev == "OPEN HAND" and gesture == "CLOSED FIST":
+        # Laptop A (Source): Open Hand -> Closed Fist grabs active/selected file.
+        # Skip local grab while connected peer is actively holding a file ready to import.
+        if prev == "OPEN HAND" and gesture == "CLOSED FIST" and not (host and self._peer_has_grab):
             self._passive_last_action_at = now
             self._perform_air_grab(prefer_selected=True)
 
@@ -1093,7 +1158,8 @@ class DeviceShareWindow(tk.Toplevel):
                 self._direct_fist_hits = 0
                 self._gesture_armed = False
                 self._armed_target = None
-                self.air_grab_arm_btn.configure(text="Arm Air-Grab (Fist)")
+                if self.air_grab_arm_btn is not None:
+                    self.air_grab_arm_btn.configure(text="Arm Air-Grab (Fist)")
                 self._perform_air_grab(prefer_selected=False)
             return
 
@@ -1104,7 +1170,8 @@ class DeviceShareWindow(tk.Toplevel):
             elif not self._paste_waiting_for_fist and gesture == "OPEN HAND":
                 self._gesture_armed = False
                 self._armed_target = None
-                self.paste_gesture_button.configure(text="Arm Fist→Open Paste")
+                if self.paste_gesture_button is not None:
+                    self.paste_gesture_button.configure(text="Arm Fist→Open Paste")
                 self._start_pull_transfer(host, port, code)
             return
 
@@ -1122,7 +1189,8 @@ class DeviceShareWindow(tk.Toplevel):
             self._gesture_holding = False
             self._gesture_armed = False
             self._armed_target = None
-            self.gesture_button.configure(text="Arm hand push")
+            if self.gesture_button is not None:
+                self.gesture_button.configure(text="Arm hand push")
             self._sending = True
             self.send_button.configure(state="disabled")
             self._gesture_jobs.put(("state", host, port, code, "released", path))
@@ -1159,9 +1227,12 @@ class DeviceShareWindow(tk.Toplevel):
         self._passive_last_gesture = "UNKNOWN"
         self._passive_last_action_at = 0.0
         if self.winfo_exists():
-            self.gesture_button.configure(text="Arm hand push")
-            self.air_grab_arm_btn.configure(text="Arm Air-Grab (Fist)")
-            self.paste_gesture_button.configure(text="Arm Fist→Open Paste")
+            if self.gesture_button is not None:
+                self.gesture_button.configure(text="Arm hand push")
+            if self.air_grab_arm_btn is not None:
+                self.air_grab_arm_btn.configure(text="Arm Air-Grab (Fist)")
+            if self.paste_gesture_button is not None:
+                self.paste_gesture_button.configure(text="Arm Fist→Open Paste")
             self.status.set(message)
 
     def _cancel_gesture_handoff(self, message: str) -> None:
@@ -1175,7 +1246,8 @@ class DeviceShareWindow(tk.Toplevel):
             self._clear_pending_approval()
             self.receiver.stop()
             self.receiver_button.configure(text="Start receiving")
-            self.copy_details_button.configure(state="disabled")
+            if self.copy_details_button is not None:
+                self.copy_details_button.configure(state="disabled")
             self.receiver_details.configure(
                 text=f"Receiver is OFF.\nSave folder: {self.receiver.receive_directory}"
             )
@@ -1188,7 +1260,8 @@ class DeviceShareWindow(tk.Toplevel):
             messagebox.showerror("Could not start receiver", str(exc), parent=self)
             return
         self.receiver_button.configure(text="Stop receiving")
-        self.copy_details_button.configure(state="normal")
+        if self.copy_details_button is not None:
+            self.copy_details_button.configure(state="normal")
         all_ips = [ip for ip in _all_local_addresses() if ip != address]
         alt_line = f"\nOther LAN IPs: {', '.join(all_ips[:3])}" if all_ips else ""
         fw_ok = has_windows_firewall_rules(port)
@@ -1266,7 +1339,8 @@ class DeviceShareWindow(tk.Toplevel):
 
     def _handle_async_result(self, kind: str, success: bool, message: str) -> None:
         if kind == "check":
-            self.test_button.configure(state="normal", text="Test link")
+            if self.test_button is not None:
+                self.test_button.configure(state="normal", text="Test link")
             self.status.set(
                 f"Connection OK: {message}" if success else f"Link check failed: {message}"
             )
@@ -1292,10 +1366,12 @@ class DeviceShareWindow(tk.Toplevel):
                     except OSError:
                         pass
             else:
-                self.status.set(f"Import failed: {message}")
+                self.status.set(f"Import failed: {message} · Re-syncing live code…")
                 self._emit_caption("IMPORT FAILED", message, False)
+            self._sync_connected_peer(force_reset=True)
             return
         self.status.set(message if success else f"Transfer failed: {message}")
+        self._sync_connected_peer(force_reset=True)
 
     def _clear_pending_approval(self) -> None:
         self._pending_approval = None
@@ -1337,6 +1413,28 @@ class DeviceShareWindow(tk.Toplevel):
 
         try:
             while True:
+                gen, target_host, _target_port, info = self._sync_results.get_nowait()
+                self._sync_in_flight = False
+                if gen != self._sync_generation:
+                    continue
+                current_host = self.host.get().strip()
+                if current_host and current_host != target_host:
+                    continue
+                if info is not None:
+                    self._apply_sync_info(info, force_reset=self._force_code_reset)
+                else:
+                    self._peer_has_grab = False
+                    self._peer_grab_filename = ""
+                    self._force_code_reset = False
+                    if self._connected_once and not self._sending:
+                        self.status.set(
+                            f"Waiting for {target_host} on Wi-Fi… retrying code sync every 2s."
+                        )
+        except queue.Empty:
+            pass
+
+        try:
+            while True:
                 devices = self._discovery_results.get_nowait()
                 self._discovered_devices = devices
                 self.scan_button.configure(state="normal", text="Scan Wi-Fi")
@@ -1354,9 +1452,14 @@ class DeviceShareWindow(tk.Toplevel):
                 else:
                     self.discovered_combo.configure(values=("No receivers found on LAN",))
                     self.discovered_var.set("No receivers found on LAN")
-                    self.status.set(
-                        "No Wi-Fi receivers replied. Ensure receiver or Air-Grab is ON and check Firewall."
-                    )
+                    if self._connected_once and self._last_connected_host:
+                        self.status.set(
+                            f"Auto-syncing with {self._last_connected_host} every 2s…"
+                        )
+                    else:
+                        self.status.set(
+                            "No Wi-Fi receivers replied. Ensure receiver or Air-Grab is ON and check Firewall."
+                        )
         except queue.Empty:
             pass
 
@@ -1409,12 +1512,14 @@ class DeviceShareWindow(tk.Toplevel):
         if self._closed:
             return
         self._closed = True
-        if self._poll_id is not None:
-            try:
-                self.after_cancel(self._poll_id)
-            except tk.TclError:
-                pass
-            self._poll_id = None
+        for timer_attr in ("_poll_id", "_sync_id"):
+            timer_id = getattr(self, timer_attr, None)
+            if timer_id is not None:
+                try:
+                    self.after_cancel(timer_id)
+                except tk.TclError:
+                    pass
+                setattr(self, timer_attr, None)
         self._clear_pending_approval()
         self._cancel_gesture_handoff("Device share window closed.")
         self.receiver.stop()

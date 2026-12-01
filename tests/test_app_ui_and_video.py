@@ -815,6 +815,52 @@ class TestLiquidGlassAndShareUI(unittest.TestCase):
             mock_pull.assert_called_once_with("127.0.0.1", share.receiver.port, "123456")
 
         win._device_share_window = share
+        # Verify excess File Share buttons are removed while Wi-Fi search remains.
+        self.assertIsNone(share.air_grab_arm_btn)
+        self.assertIsNone(share.gesture_button)
+        self.assertIsNone(share.paste_gesture_button)
+        self.assertIsNone(share.auto_handoff_button)
+        self.assertIsNone(share.test_button)
+        self.assertIsNone(share.copy_details_button)
+        self.assertEqual(share.scan_button.cget("text"), "Scan Wi-Fi")
+
+        # Verify connected-once peer auto-sync resets pairing & pickup codes cleanly.
+        share._apply_sync_info(
+            {
+                "name": "Laptop-B",
+                "host": "192.168.1.50",
+                "port": 8765,
+                "pairing_code": "88776655",
+            },
+            force_reset=True,
+        )
+        self.assertTrue(share._connected_once)
+        self.assertEqual(share.code.get(), "88776655")
+        share._apply_sync_info(
+            {
+                "name": "Laptop-B",
+                "host": "192.168.1.50",
+                "port": 8765,
+                "pairing_code": "88776655",
+                "grab": {"filename": "slides.pdf", "auto_code": "654321"},
+            }
+        )
+        self.assertEqual(share.code.get(), "654321")
+        self.assertTrue(share._peer_has_grab)
+
+        # Verify passive 2-3s automation pulls with synced code & avoids local grab overwrite.
+        share._gesture_armed = False
+        share._passive_last_gesture = "CLOSED FIST"
+        share._passive_last_action_at = 0.0
+        with patch.object(share, "_ensure_receiver_ready_for_auto", return_value=True), patch.object(
+            share, "_start_pull_transfer"
+        ) as mock_auto_pull:
+            share.process_hand_gestures(
+                (SimpleNamespace(quality=0.9),),
+                (SimpleNamespace(track_id=4, stable_gesture="OPEN HAND"),),
+                source_seq=20,
+            )
+            mock_auto_pull.assert_called_once_with("192.168.1.50", 8765, "654321")
         del share
 
         # Verify Voice Wake toggle and background tray hide/restore cycle.
@@ -838,12 +884,23 @@ class TestLiquidGlassAndShareUI(unittest.TestCase):
 class TestOfflineVoiceAndTray(unittest.TestCase):
     def test_voice_phrase_mapping_and_confidence_gate(self) -> None:
         self.assertEqual(parse_voice_phrase("GestureFlow arise", 0.92), "show")
+        self.assertEqual(parse_voice_phrase("arise", 0.85), "show")
         self.assertEqual(parse_voice_phrase("Gesture arise, GestureFlow!", 0.85), "show")
+        self.assertEqual(parse_voice_phrase("shadow sleep", 0.90), "hide")
         self.assertEqual(parse_voice_phrase("Close the GestureFlow", 0.90), "hide")
         self.assertEqual(parse_voice_phrase("gesture flow close", 0.88), "hide")
         self.assertEqual(parse_voice_phrase("Mini view GestureFlow", 0.88), "mini")
+        self.assertEqual(parse_voice_phrase("exit", 0.90), "exit")
         self.assertIsNone(parse_voice_phrase("GestureFlow arise", 0.45))
         self.assertIsNone(parse_voice_phrase("random background speech", 0.99))
+
+    def test_powershell_host_uses_async_stdin_without_runspace_crash(self) -> None:
+        from gestureflow_ai.tray_and_voice import build_powershell_host_script
+
+        script = build_powershell_host_script(enable_voice=False, autostart_enabled=True)
+        self.assertIn("ReadLineAsync()", script)
+        self.assertIn("$appCtx.ExitThread()", script)
+        self.assertNotIn("ThreadStart", script)
 
     def test_tray_voice_controller_decodes_events_with_cooldown(self) -> None:
         ctrl = TrayVoiceController(enabled=False, cooldown_seconds=2.0)

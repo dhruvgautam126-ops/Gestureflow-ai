@@ -344,39 +344,31 @@ try {{
     Emit-Json @{{ type='status'; voice_available=$false; voice_listening=$false; reason=$_.Exception.Message }}
 }}
 
-$cmdQueue = [System.Collections.Concurrent.ConcurrentQueue[string]]::new()
-$stdinClosed = $false
-$readerAction = {{
-    try {{
-        while ($true) {{
-            $line = [Console]::In.ReadLine()
-            if ($null -eq $line) {{
-                $script:stdinClosed = $true
-                break
-            }}
-            $cmdQueue.Enqueue($line)
-        }}
-    }} catch {{
-        $script:stdinClosed = $true
-    }}
+$script:readTask = $null
+try {{
+    $script:readTask = [Console]::In.ReadLineAsync()
+}} catch {{
+    $script:readTask = $null
 }}
-$psThread = [System.Threading.Thread]::new([System.Threading.ThreadStart]$readerAction)
-$psThread.IsBackground = $true
-$psThread.Start()
 
 $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 120
 $timer.Add_Tick({{
-    if ($script:stdinClosed) {{
-        $timer.Stop()
-        [System.Windows.Forms.Application]::ExitThread()
-        return
-    }}
-    $msg = $null
-    while ($cmdQueue.TryDequeue([ref]$msg)) {{
+    while ($null -ne $script:readTask -and $script:readTask.IsCompleted) {{
+        $msg = $null
+        try {{
+            $msg = $script:readTask.GetAwaiter().GetResult()
+        }} catch {{
+            $msg = $null
+        }}
+        if ($null -eq $msg) {{
+            $timer.Stop()
+            $appCtx.ExitThread()
+            return
+        }}
         if ($msg -eq 'QUIT') {{
             $timer.Stop()
-            [System.Windows.Forms.Application]::ExitThread()
+            $appCtx.ExitThread()
             return
         }} elseif ($msg -eq 'VOICE_ON') {{
             Set-VoiceState $true
@@ -395,6 +387,11 @@ $timer.Add_Tick({{
             if ($parts.Length -eq 2) {{
                 $notify.ShowBalloonTip(2400, $parts[0], $parts[1], [System.Windows.Forms.ToolTipIcon]::Info)
             }}
+        }}
+        try {{
+            $script:readTask = [Console]::In.ReadLineAsync()
+        }} catch {{
+            $script:readTask = $null
         }}
     }}
 }})
@@ -453,6 +450,7 @@ class TrayVoiceController:
         self._hotkey_stop = threading.Event()
         self._lock = threading.Lock()
         self._last_voice_action_time = 0.0
+        self._last_restart_attempt = 0.0
         self._started = False
 
     @staticmethod
@@ -870,9 +868,13 @@ class TrayVoiceController:
         """Restart the tray/voice PowerShell host if it has crashed unexpectedly."""
         if not self.enabled or sys.platform != "win32":
             return False
+        now = time.monotonic()
         with self._lock:
             if self._proc is not None and self._proc.poll() is None:
                 return False  # Still alive — do nothing
+            if (now - self._last_restart_attempt) < 4.0:
+                return False  # Backoff prevents rapid spawn loops or icon storms
+            self._last_restart_attempt = now
             # Reset inside the lock so _send_command won't see a stale dead proc
             self._proc = None
             self._started = False

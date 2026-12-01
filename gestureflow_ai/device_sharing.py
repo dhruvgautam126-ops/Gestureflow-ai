@@ -218,9 +218,45 @@ class DeviceShareReceiver:
                 except OSError:
                     pass
 
+            def _build_sync_payload(self, peer_ip: str) -> dict:
+                with receiver._lock:
+                    grab = dict(receiver._grabbed_item) if receiver._grabbed_item else None
+                payload = {
+                    "app": "GestureFlow AI",
+                    "name": socket.gethostname() or "GestureFlow Device",
+                    "host": _address_for_peer(peer_ip),
+                    "port": receiver.port,
+                    "pairing_code": receiver.code,
+                }
+                if grab is not None:
+                    payload["grab"] = {
+                        "filename": grab["filename"],
+                        "size": grab["size"],
+                        "title": grab.get("title", grab["filename"]),
+                        "auto_code": grab.get("code", ""),
+                    }
+                return payload
+
             def do_GET(self):
                 if self.path == "/health":
                     self._reply(200, "GestureFlow AI receiver ready")
+                    return
+                if self.path == "/sync":
+                    if not receiver._allow_auto_grab_discovery:
+                        self._reply(403, "Auto-sync disabled on this receiver")
+                        return
+                    body = json.dumps(self._build_sync_payload(self.client_address[0])).encode("utf-8")
+                    try:
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/json; charset=utf-8")
+                        self.send_header("Content-Length", str(len(body)))
+                        self.send_header("Connection", "close")
+                        self.end_headers()
+                        self.wfile.write(body)
+                        self.wfile.flush()
+                        self.close_connection = True
+                    except OSError:
+                        pass
                     return
                 if self.path == "/grab":
                     with receiver._lock:
@@ -413,6 +449,8 @@ class DeviceShareReceiver:
                         "host": _address_for_peer(addr[0]),
                         "port": self.port,
                     }
+                    if self._allow_auto_grab_discovery and self.code:
+                        payload["pairing_code"] = self.code
                     if grab is not None:
                         grab_payload = {
                             "filename": grab["filename"],
@@ -561,6 +599,49 @@ class DeviceShareReceiver:
         self._cleanup_stale_staged_files()
 
 
+def sync_peer_status(host: str, port: int | str = SHARE_PORT, timeout: float = 1.1) -> dict | None:
+    """Query a connected peer via HTTP /sync (or unicast UDP fallback) for live port & codes."""
+    try:
+        normalized_host, port_num = _normalize_target(host, port or SHARE_PORT)
+    except ValueError:
+        return None
+
+    connection = http.client.HTTPConnection(normalized_host, port_num, timeout=timeout)
+    try:
+        connection.request("GET", "/sync")
+        response = connection.getresponse()
+        raw = response.read(8192)
+        if response.status == 200:
+            info = json.loads(raw.decode("utf-8"))
+            if isinstance(info, dict) and info.get("app") == "GestureFlow AI":
+                info["host"] = normalized_host
+                info["port"] = int(info.get("port", port_num))
+                return info
+        if response.status == 403:
+            return None
+    except Exception:
+        pass
+    finally:
+        connection.close()
+
+    # Unicast UDP fallback handles peers whose HTTP port changed (e.g. port fallback after restart).
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.settimeout(min(0.6, max(0.2, timeout)))
+        sock.sendto(DISCOVERY_MAGIC, (normalized_host, DISCOVERY_PORT))
+        data, addr = sock.recvfrom(2048)
+        info = json.loads(data.decode("utf-8"))
+        if isinstance(info, dict) and info.get("app") == "GestureFlow AI":
+            info["host"] = normalized_host if addr[0] == normalized_host else addr[0]
+            info["port"] = int(info.get("port", port_num))
+            return info
+    except Exception:
+        return None
+    finally:
+        sock.close()
+    return None
+
+
 def check_receiver(host: str, port: int | str, timeout: float = 3.0) -> tuple[bool, str]:
     """Check whether a GestureFlow AI receiver is reachable via /health."""
     normalized_host, port_num = _normalize_target(host, port)
@@ -615,6 +696,8 @@ def discover_receivers(timeout: float = 1.2) -> list[dict]:
                 port = int(info.get("port", SHARE_PORT))
                 name = str(info.get("name") or host)
                 entry: dict = {"name": name, "host": host, "port": port}
+                if info.get("pairing_code"):
+                    entry["pairing_code"] = str(info["pairing_code"])
                 if isinstance(info.get("grab"), dict):
                     entry["grab"] = info["grab"]
                 devices[(host, port)] = entry
