@@ -2056,7 +2056,7 @@ def _fit_window_to_screen(root: tk.Tk) -> None:
 
 
 def _bring_window_to_front(root: tk.Tk) -> None:
-    """Raise the newly opened Tk window above PowerShell / IDE windows on Windows."""
+    """Raise and focus the GestureFlow AI window reliably above all Windows apps."""
     try:
         root.update_idletasks()
         root.deiconify()
@@ -2064,14 +2064,36 @@ def _bring_window_to_front(root: tk.Tk) -> None:
             root.state("normal")
         except tk.TclError:
             pass
+        if root.winfo_width() < 400 or root.winfo_height() < 300:
+            _fit_window_to_screen(root)
         if sys.platform == "win32":
             try:
+                user32 = ctypes.windll.user32
+                kernel32 = ctypes.windll.kernel32
                 hwnd = int(root.winfo_id())
-                # If winfo_id() is a child frame, walk up to top-level parent
-                parent_hwnd = ctypes.windll.user32.GetParent(hwnd)
-                target_hwnd = parent_hwnd or hwnd
-                ctypes.windll.user32.ShowWindow(target_hwnd, 9)  # SW_RESTORE
-                ctypes.windll.user32.SetForegroundWindow(target_hwnd)
+                target_hwnd = (
+                    int(user32.GetAncestor(hwnd, 2) or 0)
+                    or int(user32.GetParent(hwnd) or 0)
+                    or hwnd
+                )
+                fg_hwnd = user32.GetForegroundWindow()
+                fg_tid = user32.GetWindowThreadProcessId(fg_hwnd, None) if fg_hwnd else 0
+                cur_tid = kernel32.GetCurrentThreadId()
+                attached = False
+                if fg_tid and fg_tid != cur_tid:
+                    attached = bool(user32.AttachThreadInput(fg_tid, cur_tid, True))
+                try:
+                    user32.ShowWindow(target_hwnd, 9)  # SW_RESTORE
+                    user32.ShowWindow(target_hwnd, 5)  # SW_SHOW
+                    # HWND_TOPMOST (-1) then HWND_NOTOPMOST (-2) to pop to front cleanly
+                    flags = 0x0002 | 0x0001 | 0x0040  # SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW
+                    user32.SetWindowPos(target_hwnd, -1, 0, 0, 0, 0, flags)
+                    user32.BringWindowToTop(target_hwnd)
+                    user32.SetForegroundWindow(target_hwnd)
+                    user32.SetWindowPos(target_hwnd, -2, 0, 0, 0, 0, flags)
+                finally:
+                    if attached:
+                        user32.AttachThreadInput(fg_tid, cur_tid, False)
             except Exception:
                 pass
         root.lift()

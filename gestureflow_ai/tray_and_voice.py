@@ -179,14 +179,7 @@ $voiceListening = $false
 $engine = $null
 $recognizing = $false
 
-$hiddenForm = New-Object System.Windows.Forms.Form
-$hiddenForm.ShowInTaskbar = $false
-$hiddenForm.WindowState = [System.Windows.Forms.FormWindowState]::Minimized
-$hiddenForm.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedToolWindow
-$hiddenForm.Size = New-Object System.Drawing.Size(1, 1)
-$hiddenForm.StartPosition = [System.Windows.Forms.FormStartPosition]::Manual
-$hiddenForm.Location = New-Object System.Drawing.Point(-32000, -32000)
-$null = $hiddenForm.Handle
+$appCtx = New-Object System.Windows.Forms.ApplicationContext
 
 function Emit-Json($obj) {{
     try {{
@@ -401,7 +394,7 @@ $timer.Add_Tick({{
 $timer.Start()
 
 try {{
-    [System.Windows.Forms.Application]::Run($hiddenForm)
+    [System.Windows.Forms.Application]::Run($appCtx)
 }} finally {{
     if ($null -ne $engine) {{
         try {{ $engine.RecognizeAsyncCancel() }} catch {{}}
@@ -410,7 +403,7 @@ try {{
     $notify.Visible = $false
     $notify.Dispose()
     $menu.Dispose()
-    $hiddenForm.Dispose()
+    $appCtx.Dispose()
 }}
 """
 
@@ -535,9 +528,70 @@ class TrayVoiceController:
                 self._vosk_thread.start()
         return True
 
+    @staticmethod
+    def _select_vosk_input_device(sd) -> tuple[int | None, int]:
+        """Pick an active physical microphone (skipping silent virtual Voicemeeter/loopback devices)."""
+        virtual_keywords = (
+            "voicemeeter",
+            "vb-audio",
+            "stereo mix",
+            "wave out",
+            "cable output",
+            "virtual",
+            "sound mapper",
+        )
+        hardware_keywords = ("microphone", "mic", "headset", "array", "usb", "webcam", "realtek")
+        try:
+            devices = sd.query_devices()
+            default_in = sd.default.device[0] if isinstance(sd.default.device, (list, tuple)) else sd.default.device
+        except Exception:
+            return None, 16000
+
+        def _usable_sr(dev_idx: int | None, info: dict) -> int | None:
+            for rate in (16000, int(round(float(info.get("default_samplerate", 44100) or 44100))), 44100, 48000):
+                try:
+                    sd.check_input_settings(device=dev_idx, samplerate=rate, channels=1, dtype="int16")
+                    return rate
+                except Exception:
+                    continue
+            return None
+
+        scored: list[tuple[int, int, int]] = []
+        for idx, info in enumerate(devices):
+            if int(info.get("max_input_channels", 0) or 0) <= 0:
+                continue
+            # Prefer MME (hostapi 0) on Windows for reliable shared-mode mic capture
+            hostapi = int(info.get("hostapi", 0) or 0)
+            if hostapi != 0:
+                continue
+            rate = _usable_sr(idx, info)
+            if rate is None:
+                continue
+            name_low = str(info.get("name", "")).lower()
+            score = 0
+            if any(vk in name_low for vk in virtual_keywords):
+                score -= 100
+            if any(hk in name_low for hk in hardware_keywords):
+                score += 60
+            if idx == default_in:
+                score += 20
+            scored.append((score, idx, rate))
+
+        if scored:
+            scored.sort(key=lambda item: (-item[0], item[1]))
+            _score, best_idx, best_rate = scored[0]
+            return best_idx, best_rate
+
+        if isinstance(default_in, int) and 0 <= default_in < len(devices):
+            rate = _usable_sr(default_in, devices[default_in])
+            if rate is not None:
+                return default_in, rate
+        return None, 16000
+
     def _run_vosk_listener(self, model_dir: str) -> None:
         """Millisecond-latency offline streaming STT via Vosk + sounddevice."""
         try:
+            import numpy as np
             import sounddevice as sd
             import vosk
 
@@ -550,6 +604,8 @@ class TrayVoiceController:
             self.last_status_reason = str(exc)
             return
 
+        dev_idx, cap_rate = self._select_vosk_input_device(sd)
+        block_frames = max(800, int(round(cap_rate * 0.1)))
         audio_q: queue.Queue[bytes] = queue.Queue(maxsize=32)
 
         def _callback(indata, _frames, _time_info, status) -> None:
@@ -575,8 +631,9 @@ class TrayVoiceController:
 
         try:
             with sd.RawInputStream(
-                samplerate=16000,
-                blocksize=1600,
+                device=dev_idx,
+                samplerate=cap_rate,
+                blocksize=block_frames,
                 dtype="int16",
                 channels=1,
                 callback=_callback,
@@ -588,6 +645,12 @@ class TrayVoiceController:
                         continue
                     if not self.voice_enabled:
                         continue
+                    if cap_rate != 16000 and len(chunk) >= 4:
+                        arr = np.frombuffer(chunk, dtype=np.int16).astype(np.float32)
+                        out_len = max(1, int(round(len(arr) * 16000.0 / cap_rate)))
+                        xp = np.linspace(0.0, 1.0, len(arr), endpoint=False)
+                        fp = np.linspace(0.0, 1.0, out_len, endpoint=False)
+                        chunk = np.interp(fp, xp, arr).astype(np.int16).tobytes()
                     spoken = ""
                     if rec.AcceptWaveform(chunk):
                         res = json.loads(rec.Result() or "{}")
