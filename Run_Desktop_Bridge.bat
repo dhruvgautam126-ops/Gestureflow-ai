@@ -30,5 +30,5 @@ if not defined PY_EXE (
     exit /b 1
 )
 
-"%PY_EXE%" -m gestureflow_ai --bridge
+"%PY_EXE%" -m gestureflow_ai --bridge --lan %*
 pause

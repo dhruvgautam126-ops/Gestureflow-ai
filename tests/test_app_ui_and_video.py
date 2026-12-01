@@ -919,8 +919,82 @@ class TestOfflineVoiceAndTray(unittest.TestCase):
         self.assertEqual(parse_voice_phrase("gesture flow close", 0.88), "hide")
         self.assertEqual(parse_voice_phrase("Mini view GestureFlow", 0.88), "mini")
         self.assertEqual(parse_voice_phrase("exit", 0.90), "exit")
+        self.assertEqual(parse_voice_phrase("find", 0.88), "camera_find")
+        self.assertEqual(parse_voice_phrase("select the camera number 1", 0.88), "camera_select:1")
+        self.assertEqual(parse_voice_phrase("camera 0", 0.88), "camera_select:0")
+        self.assertEqual(parse_voice_phrase("activate camera", 0.88), "camera_on")
+        self.assertEqual(parse_voice_phrase("open camera", 0.88), "camera_on")
+        self.assertEqual(parse_voice_phrase("switch on the ai", 0.88), "ai_on")
+        self.assertEqual(parse_voice_phrase("switch off the ai", 0.88), "ai_off")
+        self.assertEqual(parse_voice_phrase("switch on and switch off the mouse", 0.88), "mouse_toggle")
+        self.assertEqual(parse_voice_phrase("display", 0.88), "guide_open")
+        self.assertEqual(parse_voice_phrase("open repositories", 0.88), "repo_open")
         self.assertIsNone(parse_voice_phrase("GestureFlow arise", 0.45))
         self.assertIsNone(parse_voice_phrase("random background speech", 0.99))
+
+    def test_white_aux_dot_cursor_overlay_and_voice_ui_controls(self) -> None:
+        import time
+        from gestureflow_ai.ui.water_effects import WaterCursorOverlay
+
+        root = tk.Tk()
+        root.geometry("1280x700+20+20")
+        root.withdraw()
+        configure_glass_style(root)
+        win = LiquidGlassWindow(root)
+        win.pack(fill="both", expand=True)
+        root.update()
+        try:
+            overlay = win.water_cursor
+            self.assertIsInstance(overlay, WaterCursorOverlay)
+            self.assertGreaterEqual(overlay.DOT_DIAMETER, 15)
+            self.assertLessEqual(overlay.DOT_DIAMETER, 30)
+            self.assertEqual(overlay.DOT_DIAMETER, 22)
+            dot_img = overlay._render_dot_rgba(time.monotonic())
+            self.assertEqual(dot_img.size, (58, 58))
+            cx, cy = dot_img.width // 2, dot_img.height // 2
+            r, g, b, a = dot_img.getpixel((cx, cy))
+            self.assertEqual((r, g, b), (255, 255, 255))
+            self.assertGreater(a, 240)
+
+            with patch.object(win, "_scan_camera_inputs") as mock_scan:
+                win._open_camera_finder()
+                mock_scan.assert_called_once()
+                self.assertTrue(win._open_camera_menu_after_scan)
+
+            win.camera_source_box.configure(values=("Camera 0", "Camera 1"))
+            with patch.object(win, "_select_camera_input") as mock_select:
+                win._select_camera_by_index(1)
+                mock_select.assert_called_once_with()
+                self.assertEqual(win.camera_source_var.get(), "Camera 1")
+                self.assertIn("Camera 1", win.camera_source_box._values)
+
+            with patch.object(win, "_toggle_camera") as mock_cam:
+                with patch.object(win.camera, "snapshot", return_value=SimpleNamespace(state="off")):
+                    win._set_camera_enabled(True)
+                    mock_cam.assert_called_once()
+
+            kind = win._hand_kind()
+            with patch.object(win.coordinator, "is_enabled", return_value=False), patch.object(
+                win, "_set_detector"
+            ) as mock_ai:
+                win._set_ai_enabled(True)
+                mock_ai.assert_called_once_with(kind, True)
+
+            with patch.object(win, "_toggle_gesture_control") as mock_mouse:
+                win.gesture_mouse.active = False
+                with patch.object(win.camera, "snapshot", return_value=SimpleNamespace(state="off")):
+                    win._set_mouse_enabled(True)
+                    mock_mouse.assert_not_called()
+                with patch.object(win.camera, "snapshot", return_value=SimpleNamespace(state="on")):
+                    win._set_mouse_enabled(None)
+                    mock_mouse.assert_called_once()
+
+            with patch("gestureflow_ai.ui.liquid_glass_window.webbrowser.open") as mock_browser:
+                win._open_repository_page()
+                mock_browser.assert_called_once()
+                self.assertIn("github.com/dhruvgautam126-ops/Gestureflow-ai", mock_browser.call_args[0][0])
+        finally:
+            win._on_close()
 
     def test_openwispr_transcript_cleaning_and_rms_levels(self) -> None:
         from gestureflow_ai.voice_dictation import (

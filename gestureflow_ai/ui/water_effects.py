@@ -425,17 +425,19 @@ def _apply_click_through_window(window: tk.Toplevel) -> None:
 
 
 class WaterCursorOverlay:
-    """Hollow optical precision reticle following the gesture-controlled cursor."""
+    """AUX-port sized pure white circular dot cursor (22px) floating cleanly above all apps."""
 
     KEY = "#ff00fe"
     SIZE = 58
+    DOT_DIAMETER = 22
+    SUPERSAMPLE = 4
     MODE_COLORS = {
-        "pointing": ("#38bdf8", "#a5f3fc"),
-        "pinch": ("#34d399", "#a7f3d0"),
-        "scroll": ("#a78bfa", "#ddd6fe"),
-        "switch": ("#22d3ee", "#a5f3fc"),
-        "locked": ("#64748b", "#94a3b8"),
-        "idle": ("#22d3ee", "#bae6fd"),
+        "pointing": ("#ffffff", "#ffffff"),
+        "pinch": ("#ffffff", "#f1f5f9"),
+        "scroll": ("#ffffff", "#e2e8f0"),
+        "switch": ("#ffffff", "#e2e8f0"),
+        "locked": ("#cbd5e1", "#94a3b8"),
+        "idle": ("#ffffff", "#e2e8f0"),
     }
 
     @classmethod
@@ -452,41 +454,66 @@ class WaterCursorOverlay:
         self._last_drawn_state: tuple | None = None
         self._speed = 0.0
         self._tick_after_id = None
-        self._window = tk.Toplevel(parent)
-        self._window.overrideredirect(True)
-        self._window.configure(bg=self.KEY)
-        self._window.attributes("-topmost", True)
-        try:
-            self._window.attributes("-transparentcolor", self.KEY)
-        except tk.TclError:
-            pass
-        self._window.geometry(f"{self.SIZE}x{self.SIZE}+0+0")
-        self._canvas = tk.Canvas(
-            self._window,
-            width=self.SIZE,
-            height=self.SIZE,
-            bg=self.KEY,
-            borderwidth=0,
-            highlightthickness=0,
-        )
-        self._canvas.pack()
-        self._outer_halo = self._canvas.create_oval(
-            0, 0, 0, 0, outline="#22d3ee", width=1
-        )
-        self._reticle_ring = self._canvas.create_oval(
-            0, 0, 0, 0, outline="#38bdf8", width=2
-        )
-        # 4 precision micro-crosshairs around a hollow center so buttons/links stay visible.
-        self._cross_ticks = [
-            self._canvas.create_line(0, 0, 0, 0, fill="#bae6fd", width=1, capstyle="round")
-            for _ in range(4)
-        ]
-        self._ripple_items = [
-            self._canvas.create_oval(0, 0, 0, 0, outline="#67e8f9", width=2, state="hidden")
-            for _ in range(4)
-        ]
-        self._window.withdraw()
-        self._apply_click_through()
+        self._native_hwnd: int = 0
+        self._window = None
+        self._canvas = None
+
+        if sys.platform == "win32":
+            try:
+                user32, _gdi32 = _layered_win32_apis()
+                ex_style = (
+                    0x00080000  # WS_EX_LAYERED
+                    | 0x00000020  # WS_EX_TRANSPARENT (click-through)
+                    | 0x00000008  # WS_EX_TOPMOST
+                    | 0x00000080  # WS_EX_TOOLWINDOW
+                    | 0x08000000  # WS_EX_NOACTIVATE
+                )
+                hwnd = user32.CreateWindowExW(
+                    ex_style,
+                    "STATIC",
+                    "GestureFlowCursorDot",
+                    0x80000000,  # WS_POPUP
+                    0,
+                    0,
+                    self.SIZE,
+                    self.SIZE,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                self._native_hwnd = int(hwnd or 0)
+            except Exception:
+                self._native_hwnd = 0
+
+        if not self._native_hwnd:
+            self._window = tk.Toplevel(parent)
+            self._window.overrideredirect(True)
+            self._window.configure(bg=self.KEY)
+            self._window.attributes("-topmost", True)
+            try:
+                self._window.attributes("-transparentcolor", self.KEY)
+            except tk.TclError:
+                pass
+            self._window.geometry(f"{self.SIZE}x{self.SIZE}+0+0")
+            self._canvas = tk.Canvas(
+                self._window,
+                width=self.SIZE,
+                height=self.SIZE,
+                bg=self.KEY,
+                borderwidth=0,
+                highlightthickness=0,
+            )
+            self._canvas.pack()
+            self._dot_item = self._canvas.create_oval(
+                0, 0, 0, 0, fill="#ffffff", outline="#0f172a", width=2
+            )
+            self._ripple_items = [
+                self._canvas.create_oval(0, 0, 0, 0, outline="#ffffff", width=2, state="hidden")
+                for _ in range(4)
+            ]
+            self._window.withdraw()
+            self._apply_click_through()
 
     def set_mode(self, mode: str) -> None:
         normalized = str(mode or "idle").lower()
@@ -501,19 +528,34 @@ class WaterCursorOverlay:
             return
         self.active = active
         if self.active:
-            self._apply_click_through()
-            self._window.deiconify()
-            self._apply_click_through()
+            if self._native_hwnd:
+                try:
+                    user32, _ = _layered_win32_apis()
+                    user32.ShowWindow(wintypes.HWND(self._native_hwnd), 8)  # SW_SHOWNA
+                except Exception:
+                    pass
+            elif self._window is not None:
+                self._apply_click_through()
+                self._window.deiconify()
+                self._apply_click_through()
+            self._last_drawn_state = None
             self._tick()
         else:
             if self._tick_after_id is not None:
                 try:
-                    self._window.after_cancel(self._tick_after_id)
+                    self.parent.after_cancel(self._tick_after_id)
                 except tk.TclError:
                     pass
                 self._tick_after_id = None
             self._last_cursor = None
-            self._window.withdraw()
+            if self._native_hwnd:
+                try:
+                    user32, _ = _layered_win32_apis()
+                    user32.ShowWindow(wintypes.HWND(self._native_hwnd), 0)  # SW_HIDE
+                except Exception:
+                    pass
+            elif self._window is not None:
+                self._window.withdraw()
 
     def set_pressed(self, pressed: bool) -> None:
         self.pressed = bool(pressed)
@@ -525,13 +567,26 @@ class WaterCursorOverlay:
     def destroy(self) -> None:
         try:
             if self._tick_after_id is not None:
-                self._window.after_cancel(self._tick_after_id)
-            self._window.destroy()
+                self.parent.after_cancel(self._tick_after_id)
+                self._tick_after_id = None
         except tk.TclError:
             pass
+        if self._native_hwnd:
+            try:
+                user32, _ = _layered_win32_apis()
+                user32.DestroyWindow(wintypes.HWND(self._native_hwnd))
+            except Exception:
+                pass
+            self._native_hwnd = 0
+        if self._window is not None:
+            try:
+                self._window.destroy()
+            except tk.TclError:
+                pass
+            self._window = None
 
     def _apply_click_through(self) -> None:
-        if sys.platform != "win32":
+        if sys.platform != "win32" or self._window is None:
             return
         try:
             get_long, set_long, _, _ = self._win32()
@@ -539,6 +594,96 @@ class WaterCursorOverlay:
             style = get_long(hwnd, -20)
             style |= 0x00000020 | 0x00000080 | 0x00080000 | 0x08000000
             set_long(hwnd, -20, style)
+        except Exception:
+            pass
+
+    def _render_dot_rgba(self, now: float) -> Image.Image:
+        """Render an anti-aliased 22px AUX-port style pure white circular dot."""
+        ss = self.SUPERSAMPLE
+        sz = self.SIZE
+        s4 = sz * ss
+        img = Image.new("RGBA", (s4, s4), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(img)
+        c4 = s4 // 2
+
+        effective_mode = "pinch" if self.pressed else self.mode
+        base_d = 16.0 if self.pressed else (18.0 if effective_mode == "locked" else float(self.DOT_DIAMETER))
+        r4 = int(round((base_d / 2.0) * ss))
+        dot_alpha = 175 if effective_mode == "locked" else 252
+
+        # Expanding subtle click ripples
+        alive: list[float] = []
+        for started in self._ripples:
+            age = now - started
+            if age < 0.55:
+                alive.append(started)
+                prog = age / 0.55
+                rip_r4 = r4 + int(round(prog * 15 * ss))
+                rip_alpha = max(0, int(round((1.0 - prog) * 185)))
+                if rip_alpha > 0:
+                    draw.ellipse(
+                        (c4 - rip_r4, c4 - rip_r4, c4 + rip_r4, c4 + rip_r4),
+                        outline=(255, 255, 255, rip_alpha),
+                        width=max(2, int(round(1.6 * ss))),
+                    )
+        self._ripples = alive
+
+        # Crisp dark contrast halo + pure solid white circular dot
+        rim4 = r4 + ss
+        draw.ellipse((c4 - rim4, c4 - rim4, c4 + rim4, c4 + rim4), fill=(10, 15, 28, 195))
+        draw.ellipse((c4 - r4, c4 - r4, c4 + r4, c4 + r4), fill=(255, 255, 255, dot_alpha))
+
+        resample = getattr(getattr(Image, "Resampling", Image), "LANCZOS", Image.BICUBIC)
+        return img.resize((sz, sz), resample=resample)
+
+    def _blit_native(self, img: Image.Image, pos_x: int, pos_y: int) -> None:
+        if not self._native_hwnd:
+            return
+        try:
+            user32, gdi32 = _layered_win32_apis()
+            w, h = img.size
+            rgba = np.asarray(img, dtype=np.uint8).copy()
+            alpha = rgba[..., 3:4].astype(np.float32) / 255.0
+            bgra = np.empty((h, w, 4), dtype=np.uint8)
+            bgra[..., 0] = np.clip(rgba[..., 2] * alpha[..., 0], 0, 255).astype(np.uint8)
+            bgra[..., 1] = np.clip(rgba[..., 1] * alpha[..., 0], 0, 255).astype(np.uint8)
+            bgra[..., 2] = np.clip(rgba[..., 0] * alpha[..., 0], 0, 255).astype(np.uint8)
+            bgra[..., 3] = rgba[..., 3]
+
+            screen_dc = user32.GetDC(None)
+            mem_dc = gdi32.CreateCompatibleDC(screen_dc)
+            bmi = _BITMAPINFO()
+            bmi.bmiHeader.biSize = ctypes.sizeof(_BITMAPINFOHEADER)
+            bmi.bmiHeader.biWidth = w
+            bmi.bmiHeader.biHeight = -h
+            bmi.bmiHeader.biPlanes = 1
+            bmi.bmiHeader.biBitCount = 32
+            bmi.bmiHeader.biCompression = 0
+
+            bits_ptr = ctypes.c_void_p()
+            h_bmp = gdi32.CreateDIBSection(mem_dc, ctypes.byref(bmi), 0, ctypes.byref(bits_ptr), None, 0)
+            old_bmp = gdi32.SelectObject(mem_dc, h_bmp)
+            ctypes.memmove(bits_ptr, bgra.ctypes.data, bgra.nbytes)
+
+            pt_dst = wintypes.POINT(pos_x, pos_y)
+            pt_src = wintypes.POINT(0, 0)
+            sz = _SIZE(w, h)
+            blend = _BLENDFUNCTION(0, 0, 255, 1)
+            user32.UpdateLayeredWindow(
+                wintypes.HWND(self._native_hwnd),
+                screen_dc,
+                ctypes.byref(pt_dst),
+                ctypes.byref(sz),
+                mem_dc,
+                ctypes.byref(pt_src),
+                0,
+                ctypes.byref(blend),
+                0x00000002,
+            )
+            gdi32.SelectObject(mem_dc, old_bmp)
+            gdi32.DeleteObject(h_bmp)
+            gdi32.DeleteDC(mem_dc)
+            user32.ReleaseDC(None, screen_dc)
         except Exception:
             pass
 
@@ -561,76 +706,87 @@ class WaterCursorOverlay:
                 measured = min(1.0, math.hypot(dx, dy) / (dt * 1700.0))
                 self._speed = self._speed * 0.70 + measured * 0.30
             self._last_cursor = (point.x, point.y, now)
-            if moved or self._last_drawn_state is None:
-                hwnd = wintypes.HWND(self._window.winfo_id())
-                set_window_pos(
-                    hwnd,
-                    wintypes.HWND(-1),
-                    point.x - self.SIZE // 2,
-                    point.y - self.SIZE // 2,
-                    self.SIZE,
-                    self.SIZE,
-                    0x0010 | 0x0040,
-                )
-            self._draw()
+            pos_x = point.x - self.SIZE // 2
+            pos_y = point.y - self.SIZE // 2
+
+            if self._native_hwnd:
+                effective_mode = "pinch" if self.pressed else self.mode
+                ripple_count = len(self._ripples)
+                state_key = (effective_mode, self.pressed, ripple_count > 0)
+                if ripple_count > 0 or state_key != self._last_drawn_state:
+                    self._last_drawn_state = state_key
+                    img = self._render_dot_rgba(now)
+                    self._blit_native(img, pos_x, pos_y)
+                elif moved:
+                    set_window_pos(
+                        wintypes.HWND(self._native_hwnd),
+                        wintypes.HWND(-1),
+                        pos_x,
+                        pos_y,
+                        self.SIZE,
+                        self.SIZE,
+                        0x0010 | 0x0001,
+                    )
+                if moved or self._last_drawn_state is None:
+                    set_window_pos(
+                        wintypes.HWND(self._native_hwnd),
+                        wintypes.HWND(-1),
+                        pos_x,
+                        pos_y,
+                        self.SIZE,
+                        self.SIZE,
+                        0x0010 | 0x0040,
+                    )
+            else:
+                if moved or self._last_drawn_state is None:
+                    hwnd = wintypes.HWND(self._window.winfo_id())
+                    set_window_pos(
+                        hwnd,
+                        wintypes.HWND(-1),
+                        pos_x,
+                        pos_y,
+                        self.SIZE,
+                        self.SIZE,
+                        0x0010 | 0x0040,
+                    )
+                self._draw(now)
         except Exception:
             pass
         if self.active and self._tick_after_id is None:
-            self._tick_after_id = self._window.after(16, self._tick)
+            self._tick_after_id = self.parent.after(16, self._tick)
 
-    def _draw(self) -> None:
-        now = time.monotonic()
+    def _draw(self, now: float | None = None) -> None:
+        if self._canvas is None:
+            return
+        now = now or time.monotonic()
         canvas = self._canvas
         center = self.SIZE / 2
         effective_mode = "pinch" if self.pressed else self.mode
-        ring_color, tick_color = self.MODE_COLORS.get(
-            effective_mode, self.MODE_COLORS["idle"]
-        )
-        speed_bucket = round(self._speed * 10)
-        state_key = (effective_mode, speed_bucket)
+        base_r = 8.0 if self.pressed else (9.0 if effective_mode == "locked" else self.DOT_DIAMETER / 2.0)
+        state_key = (effective_mode, self.pressed)
         if state_key != self._last_drawn_state:
             self._last_drawn_state = state_key
-            base_r = 10.0 if self.pressed else (13.0 + min(4.0, self._speed * 4.0))
-            halo_r = base_r + 5.0
             canvas.coords(
-                self._outer_halo,
-                center - halo_r, center - halo_r,
-                center + halo_r, center + halo_r,
+                self._dot_item,
+                center - base_r,
+                center - base_r,
+                center + base_r,
+                center + base_r,
             )
-            canvas.itemconfigure(self._outer_halo, outline=tick_color)
-            canvas.coords(
-                self._reticle_ring,
-                center - base_r, center - base_r,
-                center + base_r, center + base_r,
-            )
-            canvas.itemconfigure(
-                self._reticle_ring,
-                outline=ring_color,
-                width=2 if effective_mode != "locked" else 1,
-            )
-            inner_gap = base_r - 3.5
-            outer_tip = base_r + 2.5
-            tick_coords = (
-                (center, center - outer_tip, center, center - inner_gap),
-                (center, center + inner_gap, center, center + outer_tip),
-                (center - outer_tip, center, center - inner_gap, center),
-                (center + inner_gap, center, center + outer_tip, center),
-            )
-            for item, coords in zip(self._cross_ticks, tick_coords):
-                canvas.coords(item, *coords)
-                canvas.itemconfigure(item, fill=tick_color)
+            fill_col = "#cbd5e1" if effective_mode == "locked" else "#ffffff"
+            canvas.itemconfigure(self._dot_item, fill=fill_col, outline="#0f172a")
 
         alive = []
         for index, started in enumerate(self._ripples):
             age = now - started
             item = self._ripple_items[index]
-            if age >= 0.65:
+            if age >= 0.55:
                 canvas.itemconfigure(item, state="hidden")
                 continue
             alive.append(started)
-            r = 12 + age * 46
+            r = base_r + (age / 0.55) * 14
             canvas.coords(item, center - r, center - r, center + r, center + r)
-            canvas.itemconfigure(item, outline=ring_color, state="normal")
+            canvas.itemconfigure(item, outline="#ffffff", state="normal")
         self._ripples = alive
 
 

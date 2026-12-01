@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import ctypes
 import hmac
+import ipaddress
 import json
 import os
 import secrets
+import socket
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -15,12 +19,13 @@ from urllib.parse import urlparse
 
 import numpy as np
 
-from gestureflow_ai.gesture_mouse_control import GestureMouseController
+from gestureflow_ai.gesture_mouse_control import GestureMouseController, ctypes_user32
 from gestureflow_ai.hand_gesture_advanced import _HandCandidate, _HandTrack
 
 DEFAULT_BRIDGE_HOST = "127.0.0.1"
 DEFAULT_BRIDGE_PORT = 8765
 ALLOWED_ORIGIN_HOSTS = frozenset({"localhost", "127.0.0.1", "dhruvgautam126-ops.github.io"})
+ALLOWED_APP_SCHEMES = frozenset({"http", "https", "capacitor", "ionic"})
 
 _GESTURE_ALIASES = {
     "VICTORY": "PEACE",
@@ -29,19 +34,39 @@ _GESTURE_ALIASES = {
 
 
 def is_allowed_origin(origin: str | None) -> bool:
-    """Allow requests only from localhost or the official GitHub Pages deployment."""
+    """Allow requests only from localhost, trusted GitHub Pages, mobile shell, or LAN IP."""
     if not origin:
         return True
     try:
         parsed = urlparse(origin.strip())
     except ValueError:
         return False
-    if parsed.scheme not in {"http", "https"}:
+    if parsed.scheme not in ALLOWED_APP_SCHEMES:
         return False
     hostname = (parsed.hostname or "").lower()
     if hostname in ALLOWED_ORIGIN_HOSTS:
         return True
-    return False
+    if parsed.scheme in {"capacitor", "ionic"} and hostname in {"", "localhost"}:
+        return True
+    try:
+        ip_obj = ipaddress.ip_address(hostname)
+        return bool(ip_obj.is_private or ip_obj.is_loopback)
+    except ValueError:
+        return False
+
+
+def _local_lan_ip() -> str:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.connect(("192.0.2.1", 80))
+        ip = str(sock.getsockname()[0])
+        if ip and not ip.startswith("127."):
+            return ip
+    except OSError:
+        pass
+    finally:
+        sock.close()
+    return "127.0.0.1"
 
 
 def build_hand_pair_from_payload(payload: dict[str, Any]) -> tuple[list[_HandCandidate], list[_HandTrack], int | None]:
@@ -166,6 +191,48 @@ class DesktopBridgeState:
             self.last_status = self.controller.update((), (), source_seq=None)
             return {"ok": True, "active": self.controller.active, "status": self.last_status}
 
+    def apply_mobile_pointer(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Move or click the desktop OS cursor from a connected mobile touch/gyro pad."""
+        with self.lock:
+            if not self.controller.active:
+                self.controller.start()
+            try:
+                user32 = ctypes_user32()
+                screen_w = max(1, int(user32.GetSystemMetrics(0)))
+                screen_h = max(1, int(user32.GetSystemMetrics(1)))
+                dx = float(payload.get("dx", 0.0) or 0.0)
+                dy = float(payload.get("dy", 0.0) or 0.0)
+                if dx or dy:
+                    cur = self.controller._cursor
+                    if cur is None:
+                        pt = ctypes.wintypes.POINT() if sys.platform == "win32" else None
+                        if pt is not None:
+                            user32.GetCursorPos(ctypes.byref(pt))
+                            cx, cy = float(pt.x), float(pt.y)
+                        else:
+                            cx, cy = screen_w * 0.5, screen_h * 0.5
+                    else:
+                        cx, cy = cur
+                    nx = max(0.0, min(float(screen_w - 1), cx + dx))
+                    ny = max(0.0, min(float(screen_h - 1), cy + dy))
+                    self.controller._cursor = (nx, ny)
+                    self.controller._target_cursor = (nx, ny)
+                    user32.SetCursorPos(int(round(nx)), int(round(ny)))
+                click_kind = str(payload.get("click", "") or "").lower().strip()
+                if click_kind == "left":
+                    user32.mouse_event(0x0002, 0, 0, 0, 0)
+                    user32.mouse_event(0x0004, 0, 0, 0, 0)
+                elif click_kind == "right":
+                    user32.mouse_event(0x0008, 0, 0, 0, 0)
+                    user32.mouse_event(0x0010, 0, 0, 0, 0)
+                scroll_dy = int(payload.get("scroll", 0) or 0)
+                if scroll_dy:
+                    user32.mouse_event(0x0800, 0, 0, ctypes.c_uint32(scroll_dy).value, 0)
+                self.last_update_at = time.monotonic()
+            except Exception as exc:
+                return {"ok": False, "error": str(exc)}
+            return {"ok": True, "active": bool(self.controller.active)}
+
     def _glide_loop(self) -> None:
         while not self._stop_event.wait(1.0 / 60.0):
             with self.lock:
@@ -224,8 +291,8 @@ def _make_handler(state: DesktopBridgeState):
                 {
                     "ok": True,
                     "app": "GestureFlow AI Desktop Bridge",
-                    "supported_os": os.name == "nt",
-                    "os": os.name,
+                    "supported_os": (os.name == "nt" or sys.platform == "darwin"),
+                    "os": sys.platform,
                     "active": state.controller.active,
                 },
             )
@@ -248,6 +315,8 @@ def _make_handler(state: DesktopBridgeState):
 
             if self.path == "/v1/landmarks":
                 self._write_json(200, state.process_landmarks(payload))
+            elif self.path == "/v1/pointer":
+                self._write_json(200, state.apply_mobile_pointer(payload))
             elif self.path == "/v1/release":
                 self._write_json(200, state.release_hand())
             elif self.path == "/v1/stop":
@@ -267,24 +336,33 @@ def start_bridge_server(
     auto_start: bool = True,
 ) -> tuple[ThreadingHTTPServer, DesktopBridgeState]:
     state = DesktopBridgeState(token=token, controller=controller)
-    if auto_start and os.name == "nt":
+    if auto_start and (os.name == "nt" or sys.platform == "darwin"):
         state.start()
     server = ThreadingHTTPServer((host, port), _make_handler(state))
     return server, state
 
 
-def run_desktop_bridge(port: int = DEFAULT_BRIDGE_PORT, token: str | None = None) -> int:
-    server, state = start_bridge_server(host=DEFAULT_BRIDGE_HOST, port=port, token=token)
+def run_desktop_bridge(
+    port: int = DEFAULT_BRIDGE_PORT,
+    token: str | None = None,
+    *,
+    lan: bool = False,
+) -> int:
+    bind_host = "0.0.0.0" if lan else DEFAULT_BRIDGE_HOST
+    server, state = start_bridge_server(host=bind_host, port=port, token=token)
     actual_port = server.server_address[1]
-    print("=" * 56, flush=True)
-    print("GestureFlow AI - Full Desktop Cursor Bridge", flush=True)
-    print(f"Listening on : http://{DEFAULT_BRIDGE_HOST}:{actual_port}", flush=True)
+    lan_ip = _local_lan_ip()
+    print("=" * 58, flush=True)
+    print("GestureFlow AI - Full Desktop & Mobile Backend Bridge", flush=True)
+    print(f"Local URL    : http://{DEFAULT_BRIDGE_HOST}:{actual_port}", flush=True)
+    if lan:
+        print(f"Mobile LAN   : http://{lan_ip}:{actual_port}", flush=True)
     print(f"Session Token: {state.token}", flush=True)
-    if os.name != "nt":
-        print("Warning: Native Windows OS cursor control requires Windows.", flush=True)
-    print("Paste the Session Token into Desktop Mode on the website.", flush=True)
+    if os.name != "nt" and sys.platform != "darwin":
+        print("Warning: Native OS cursor control requires Windows or macOS.", flush=True)
+    print("Paste URL + Session Token in Desktop/Mobile Settings -> Run in Background.", flush=True)
     print("Press Ctrl+C to stop cleanly.", flush=True)
-    print("=" * 56, flush=True)
+    print("=" * 58, flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -296,11 +374,12 @@ def run_desktop_bridge(port: int = DEFAULT_BRIDGE_PORT, token: str | None = None
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="GestureFlow AI Localhost Desktop Cursor Bridge")
+    parser = argparse.ArgumentParser(description="GestureFlow AI Localhost / LAN Cursor Bridge")
     parser.add_argument("--port", type=int, default=DEFAULT_BRIDGE_PORT)
     parser.add_argument("--token", type=str, default=None)
+    parser.add_argument("--lan", action="store_true", help="Listen on LAN 0.0.0.0 for mobile app backend control")
     args = parser.parse_args()
-    raise SystemExit(run_desktop_bridge(port=args.port, token=args.token))
+    raise SystemExit(run_desktop_bridge(port=args.port, token=args.token, lan=args.lan))
 
 
 if __name__ == "__main__":

@@ -103,14 +103,78 @@ VOICE_EXIT_PHRASES: tuple[str, ...] = (
     "shut down gestureflow",
 )
 
+VOICE_CONTROL_PHRASES: tuple[str, ...] = (
+    "find",
+    "find camera",
+    "find cameras",
+    "search camera",
+    "select camera zero",
+    "select camera one",
+    "select camera two",
+    "select the camera number one",
+    "select the camera number zero",
+    "camera number zero",
+    "camera number one",
+    "camera number two",
+    "camera zero",
+    "camera one",
+    "camera two",
+    "activate camera",
+    "open camera",
+    "close camera",
+    "deactivate camera",
+    "switch on the ai",
+    "switch off the ai",
+    "switch on and off the ai",
+    "switch on the mouse",
+    "switch off the mouse",
+    "switch on and switch off the mouse",
+    "display",
+    "show guide",
+    "open guide",
+    "repository",
+    "repositories",
+    "open repositories",
+    "open repository",
+)
+
 ALL_VOICE_PHRASES: tuple[str, ...] = (
     VOICE_WISPR_OPEN_PHRASES
     + VOICE_WISPR_CLOSE_PHRASES
+    + VOICE_CONTROL_PHRASES
     + VOICE_ARISE_PHRASES
     + VOICE_CLOSE_PHRASES
     + VOICE_MINI_PHRASES
     + VOICE_EXIT_PHRASES
 )
+
+_SPOKEN_CAMERA_DIGITS: dict[str, int] = {
+    "0": 0,
+    "zero": 0,
+    "oh": 0,
+    "1": 1,
+    "one": 1,
+    "won": 1,
+    "2": 2,
+    "two": 2,
+    "too": 2,
+    "to": 2,
+    "3": 3,
+    "three": 3,
+    "4": 4,
+    "four": 4,
+    "for": 4,
+    "5": 5,
+    "five": 5,
+    "6": 6,
+    "six": 6,
+    "7": 7,
+    "seven": 7,
+    "8": 8,
+    "eight": 8,
+    "9": 9,
+    "nine": 9,
+}
 
 
 def normalize_voice_phrase(phrase: str) -> str:
@@ -118,6 +182,12 @@ def normalize_voice_phrase(phrase: str) -> str:
     cleaned = re.sub(r"[^a-z0-9\s]+", " ", str(phrase or "").lower())
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     cleaned = re.sub(r"\bgesture\s+flow\b", "gestureflow", cleaned)
+    cleaned = re.sub(r"\ba\s+i\b", "ai", cleaned)
+    cleaned = re.sub(
+        r"\b(switch\s+(?:on|off)(?:\s+and\s+(?:switch\s+)?off)?(?:\s+the)?|turn\s+(?:on|off)(?:\s+the)?)\s+eye\b",
+        r"\1 ai",
+        cleaned,
+    )
     return cleaned
 
 
@@ -126,13 +196,14 @@ def parse_voice_phrase(
     confidence: float = 1.0,
     min_confidence: float = 0.48,
 ) -> str | None:
-    """Map an offline recognized phrase + confidence to 'wispr_open', 'wispr_close', 'show', 'hide', 'mini', 'exit', or None."""
+    """Map an offline recognized phrase + confidence to an internal UI/system action or None."""
     if confidence < min_confidence:
         return None
     normalized = normalize_voice_phrase(phrase)
     if not normalized:
         return None
-    # Check Wispr dictation triggers BEFORE generic "open" / "close" window commands
+
+    # 1. Check Wispr dictation triggers BEFORE generic "open" / "close" window commands
     if normalized in {normalize_voice_phrase(p) for p in VOICE_WISPR_OPEN_PHRASES}:
         return "wispr_open"
     if normalized in {normalize_voice_phrase(p) for p in VOICE_WISPR_CLOSE_PHRASES}:
@@ -145,8 +216,59 @@ def parse_voice_phrase(
         if any(w in ("open", "start") for w in words):
             return "wispr_open"
 
-    # Normalize the target sets at match time so raw phrases like "gesture flow mini"
-    # and "mini gesture flow" are matched correctly after the regex substitution.
+    # 2. Camera selection ("select the camera number 1", "camera 0", "camera number one")
+    if "camera" in words:
+        cam_idx_pos = words.index("camera")
+        tail_words = words[cam_idx_pos + 1 :]
+        if tail_words and tail_words[0] in ("number", "no"):
+            tail_words = tail_words[1:]
+        for tok in tail_words[:2]:
+            if tok in _SPOKEN_CAMERA_DIGITS:
+                return f"camera_select:{_SPOKEN_CAMERA_DIGITS[tok]}"
+        if any(w in ("find", "search", "scan") for w in words):
+            return "camera_find"
+        if any(w in ("activate", "open", "start", "on", "enable") for w in words):
+            return "camera_on"
+        if any(w in ("deactivate", "close", "stop", "off", "disable") for w in words):
+            return "camera_off"
+
+    # 3. Camera Find ("find")
+    if "find" in words and len(words) <= 3:
+        return "camera_find"
+    if "search camera" in normalized or "scan camera" in normalized:
+        return "camera_find"
+
+    # 4. AI Switch ("switch on the AI", "switch off the AI", "switch on and off the AI")
+    if "ai" in words:
+        has_on = any(w in ("on", "enable", "start", "activate") for w in words)
+        has_off = any(w in ("off", "disable", "stop", "deactivate") for w in words)
+        if (has_on and has_off) or "toggle" in words:
+            return "ai_toggle"
+        if has_on:
+            return "ai_on"
+        if has_off:
+            return "ai_off"
+
+    # 5. Mouse Switch ("switch on the mouse", "switch off the mouse", "switch on and switch off the mouse")
+    if "mouse" in words:
+        has_on = any(w in ("on", "enable", "start", "activate") for w in words)
+        has_off = any(w in ("off", "disable", "stop", "deactivate") for w in words)
+        if (has_on and has_off) or "toggle" in words:
+            return "mouse_toggle"
+        if has_on:
+            return "mouse_on"
+        if has_off:
+            return "mouse_off"
+
+    # 6. Display / Guide & Repository
+    if "display" in words or "guide" in words:
+        return "guide_open"
+    if any(w in ("repository", "repositories", "repo") for w in words) or (
+        "github" in words and ("open" in words or len(words) <= 2)
+    ):
+        return "repo_open"
+
+    # 7. Exact wake / tray / mini / exit phrases
     if normalized in {normalize_voice_phrase(p) for p in VOICE_ARISE_PHRASES}:
         return "show"
     if normalized in {normalize_voice_phrase(p) for p in VOICE_CLOSE_PHRASES}:

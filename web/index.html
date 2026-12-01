@@ -4,12 +4,18 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
-  <title>GestureFlow AI — Optical Hand Tracking &amp; 3D Studio</title>
+  <meta name="theme-color" content="#070d18">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="GestureFlow">
+  <title>GestureFlow AI — Optical Hand Tracking, Mobile App &amp; Cursor</title>
 
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🌊</text></svg>">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="assets/icon-180.png">
+  <link rel="icon" type="image/png" href="assets/icon-192.png">
 
-  <link rel="stylesheet" href="css/style.css?v=7">
-  <link rel="stylesheet" href="css/brand-additions.css?v=7">
+  <link rel="stylesheet" href="css/style.css?v=8">
+  <link rel="stylesheet" href="css/brand-additions.css?v=8">
 
   <!-- Local Self-Contained Libraries -->
   <script src="js/three.min.js?v=5"></script>
@@ -240,46 +246,62 @@
   </main>
 
   <!-- ======================================================== -->
-  <!-- 6. CONNECT OTHER DEVICES / MOBILE MODAL                  -->
+  <!-- 6. MOBILE APP, BACKGROUND SETTINGS & GITHUB DOWNLOADS    -->
   <!-- ======================================================== -->
   <div class="modal-backdrop hidden" id="devices-modal">
     <div class="modal-card glass-card">
       <div class="modal-header">
         <div class="modal-title">
-          <h3>Use on Other Devices</h3>
+          <h3>Mobile App, Background Settings &amp; Downloads</h3>
         </div>
         <button class="btn-close" id="btn-close-devices" title="Close">×</button>
       </div>
       <div class="modal-body">
         <p class="modal-subtitle">
-          GestureFlow AI runs locally in any browser with a camera attached.
+          Run GestureFlow AI directly as a standalone Android, iOS, macOS, or Windows app with our 20px white AUX-dot cursor and optional background service.
         </p>
 
-        <div class="device-access-box">
-          <div class="access-row">
-            <span class="access-label">Current URL</span>
-            <code class="access-url" id="current-url-display">https://dhruvgautam126-ops.github.io/Gestureflow-ai/</code>
-            <button class="btn btn-sm btn-secondary" id="btn-copy-url">Copy</button>
-          </div>
-          <div class="access-instruction">
-            <strong>Mobile and tablet setup</strong>
-            <ol>
-              <li>Connect your phone or tablet to the internet, or to the same Wi-Fi for localhost.</li>
-              <li>Open Safari (iOS/iPadOS) or Chrome (Android) and visit this URL.</li>
-              <li>Tap <strong>Start Camera</strong> and grant camera permission.</li>
-              <li>Aim with your palm and pinch to orbit the 3D jellyfish.</li>
-            </ol>
+        <div class="bg-settings-card">
+          <label class="bg-setting-toggle-row" for="setting-allow-bg">
+            <span><strong>Settings Permission:</strong> Allow Background Cursor &amp; Service</span>
+            <input type="checkbox" id="setting-allow-bg">
+          </label>
+          <div class="bg-action-row">
+            <button class="btn btn-primary btn-sm" id="btn-run-background" disabled>Run in Background</button>
+            <span class="bg-status-chip" id="bg-service-status">Disabled in Settings</span>
           </div>
         </div>
 
-        <div class="device-tips-grid">
-          <div class="tip-card">
-            <h4>Mobile (iOS / Android)</h4>
-            <p>Runs in Safari or Chrome using either the front selfie camera or rear camera.</p>
+        <div class="device-access-box" style="margin-top:10px;">
+          <div class="access-row">
+            <span class="access-label">GitHub App URL</span>
+            <code class="access-url" id="current-url-display">https://dhruvgautam126-ops.github.io/Gestureflow-ai/</code>
+            <button class="btn btn-sm btn-secondary" id="btn-copy-url">Copy</button>
           </div>
-          <div class="tip-card">
-            <h4>PC and Mac</h4>
-            <p>Works with built-in webcams, external USB cameras, or Apple Continuity Camera.</p>
+          <div class="platform-download-grid">
+            <div class="platform-dl-card">
+              <h4>Android (Mobile App + APK)</h4>
+              <p>Install straight from this GitHub page in Chrome or download the Android APK from GitHub Releases.</p>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;">
+                <button class="btn btn-primary btn-sm" id="btn-install-pwa">Install App</button>
+                <a class="btn btn-secondary btn-sm" href="https://github.com/dhruvgautam126-ops/Gestureflow-ai/releases/latest" target="_blank" rel="noopener">GitHub APK</a>
+              </div>
+            </div>
+            <div class="platform-dl-card">
+              <h4>iOS (iPhone &amp; iPad Direct)</h4>
+              <p>Open this GitHub link in Safari → tap Share → <strong>Add to Home Screen</strong> for a direct standalone iOS app.</p>
+              <a class="btn btn-secondary btn-sm" href="https://github.com/dhruvgautam126-ops/Gestureflow-ai" target="_blank" rel="noopener">GitHub Page</a>
+            </div>
+            <div class="platform-dl-card">
+              <h4>macOS (Apple Mac)</h4>
+              <p>Download the macOS app bundle or run <code>Install_GestureFlow_AI_macOS.command</code> from GitHub.</p>
+              <a class="btn btn-secondary btn-sm" href="https://github.com/dhruvgautam126-ops/Gestureflow-ai/releases/latest" target="_blank" rel="noopener">Download Mac</a>
+            </div>
+            <div class="platform-dl-card">
+              <h4>Windows Desktop</h4>
+              <p>Download the standalone offline Windows build with Vosk voice commands &amp; OpenWhispr pill HUD.</p>
+              <a class="btn btn-secondary btn-sm" href="https://github.com/dhruvgautam126-ops/Gestureflow-ai/releases/latest" target="_blank" rel="noopener">Download Windows</a>
+            </div>
           </div>
         </div>
       </div>
@@ -368,17 +390,22 @@
             <span class="access-label">Bridge status</span>
             <span class="bridge-status-pill" id="bridge-status-text">Disconnected</span>
           </div>
-          <div class="bridge-connect-row">
-            <input type="text" id="bridge-token-input" class="bridge-token-input" placeholder="Paste 8-char Token from Run_Desktop_Bridge.bat" maxlength="24" autocomplete="off">
-            <button class="btn btn-primary btn-sm" id="btn-bridge-connect">Connect Desktop</button>
+          <div class="bridge-connect-row" style="flex-wrap:wrap;">
+            <input type="text" id="bridge-url-input" class="bridge-token-input" value="http://127.0.0.1:8765" placeholder="Backend URL (e.g. http://192.168.1.5:8765)" autocomplete="off">
+            <input type="text" id="bridge-token-input" class="bridge-token-input" placeholder="Paste Session Token" maxlength="24" autocomplete="off">
+            <button class="btn btn-primary btn-sm" id="btn-bridge-connect">Connect Backend</button>
             <button class="btn btn-danger btn-sm hidden" id="btn-bridge-disconnect">Disconnect</button>
           </div>
+          <div class="mobile-touchpad" id="mobile-touchpad">
+            <strong>Mobile / Remote Cursor Pad (22px White AUX Dot)</strong>
+            <span>Drag finger to move OS cursor · Tap = Left Click</span>
+          </div>
           <div class="access-instruction">
-            <strong>Option A — Control desktop from this browser</strong>
+            <strong>Connect Windows, Mac, or Mobile Backend</strong>
             <ol>
-              <li>Open the GestureFlow AI folder on Windows.</li>
-              <li>Run <code>Run_Desktop_Bridge.bat</code> (or <code>python -m gestureflow_ai --bridge</code>).</li>
-              <li>Paste the session token shown in the terminal above and click <strong>Connect Desktop</strong>.</li>
+              <li>Run <code>python -m gestureflow_ai --bridge --lan</code> (or <code>Run_Desktop_Bridge.bat</code>) on your Windows PC or Mac.</li>
+              <li>On mobile (Android/iOS), enter the shown <code>http://&lt;PC-IP&gt;:8765</code> and Session Token above, then tap <strong>Connect Backend</strong>.</li>
+              <li>Move your hand in front of your phone camera OR drag on the pad above to steer the white AUX-dot cursor.</li>
             </ol>
           </div>
         </div>
@@ -438,14 +465,14 @@
   </div>
 
   <!-- Scripts -->
-  <script src="js/brand-script.js?v=7"></script>
-  <script src="js/audio-engine.js?v=7"></script>
-  <script src="js/jellyfish3d.js?v=7"></script>
-  <script src="js/pet-dog.js?v=7"></script>
-  <script src="js/gesture-engine.js?v=7"></script>
-  <script src="js/hand-tracker.js?v=7"></script>
-  <script src="js/virtual-cursor.js?v=7"></script>
-  <script src="js/desktop-bridge.js?v=7"></script>
-  <script src="js/app.js?v=7"></script>
+  <script src="js/brand-script.js?v=8"></script>
+  <script src="js/audio-engine.js?v=8"></script>
+  <script src="js/jellyfish3d.js?v=8"></script>
+  <script src="js/pet-dog.js?v=8"></script>
+  <script src="js/gesture-engine.js?v=8"></script>
+  <script src="js/hand-tracker.js?v=8"></script>
+  <script src="js/virtual-cursor.js?v=8"></script>
+  <script src="js/desktop-bridge.js?v=8"></script>
+  <script src="js/app.js?v=8"></script>
 </body>
 </html>

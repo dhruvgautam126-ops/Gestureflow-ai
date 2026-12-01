@@ -116,3 +116,53 @@ class TestDesktopBridgeSecurityAndMapping:
             state.stop()
             server.shutdown()
             server.server_close()
+
+    def test_lan_origins_and_mobile_pointer_endpoint(self):
+        import json
+        import threading
+        import urllib.request
+        from unittest.mock import MagicMock, patch
+
+        from gestureflow_ai.desktop_bridge import is_allowed_origin, start_bridge_server
+        from gestureflow_ai.gesture_mouse_control import GestureMouseController
+
+        assert is_allowed_origin("http://192.168.1.42:8000") is True
+        assert is_allowed_origin("http://10.0.0.15:3000") is True
+        assert is_allowed_origin("capacitor://localhost") is True
+        assert is_allowed_origin("https://evil.example.com") is False
+
+        dummy_user32 = MagicMock()
+        dummy_user32.GetSystemMetrics.side_effect = [1920, 1080]
+        with patch("gestureflow_ai.gesture_mouse_control.ctypes_user32", return_value=dummy_user32):
+            gm = GestureMouseController(window=None)
+            gm._cursor = (500.0, 400.0)
+            server, state = start_bridge_server(
+                host="127.0.0.1",
+                port=0,
+                token="mobile-secret",
+                controller=gm,
+                auto_start=False,
+            )
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                port = server.server_address[1]
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/v1/pointer",
+                    data=json.dumps({"dx": 24, "dy": -12, "click": "left"}).encode("utf-8"),
+                    method="POST",
+                    headers={
+                        "Content-Type": "application/json",
+                        "X-GestureFlow-Token": "mobile-secret",
+                        "Origin": "http://192.168.1.42:8000",
+                    },
+                )
+                with urllib.request.urlopen(req, timeout=3) as resp:
+                    assert resp.status == 200
+                    body = json.loads(resp.read().decode("utf-8"))
+                    assert body["ok"] is True
+                    assert body["active"] is True
+            finally:
+                state.stop()
+                server.shutdown()
+                server.server_close()

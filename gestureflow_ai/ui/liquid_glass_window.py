@@ -9,11 +9,13 @@ multi-color hand skeletons, a floating on-video HUD pill, and Expo mode.
 from __future__ import annotations
 
 import ctypes
+import os
 import queue
 import sys
 import threading
 import time
 import tkinter as tk
+import webbrowser
 from tkinter import ttk
 
 import cv2
@@ -63,6 +65,7 @@ VIOLET = "#a78bfa"
 AMBER = "#fbbf24"
 CORAL = "#fb7185"
 VIDEO_BG = "#081220"
+GITHUB_REPO_URL = "https://github.com/dhruvgautam126-ops/Gestureflow-ai"
 
 GESTURE_ACTIONS = {
     "POINTING": ("Aim (palm anchor)", SKY),
@@ -500,6 +503,8 @@ class LiquidGlassWindow(DetectionWindow):
 
         self._camera_scan_results = queue.SimpleQueue()
         self._camera_scan_running = False
+        self._initial_camera_scan_done = False
+        self._open_camera_menu_after_scan = False
         self._camera_notice_override = ""
         apply_window_clear_glass(self.parent, alpha=0.94)
         self.configure(style="App.TFrame")
@@ -718,6 +723,8 @@ class LiquidGlassWindow(DetectionWindow):
             pass
         self.after(100, self._poll_camera_scan)
         self.after(140, self._poll_tray_voice)
+        if not os.environ.get("PYTEST_CURRENT_TEST"):
+            self.after(240, self._maybe_start_initial_camera_scan)
 
     def _build_sidebar_card(self, parent: WaterBackdrop) -> GlassCard:
         card = GlassCard(
@@ -1254,6 +1261,80 @@ class LiquidGlassWindow(DetectionWindow):
             self._enter_mini_mode()
         else:
             self._exit_mini_mode()
+            if not os.environ.get("PYTEST_CURRENT_TEST"):
+                self.after(200, self._maybe_start_initial_camera_scan)
+
+    def _maybe_start_initial_camera_scan(self) -> None:
+        if self._initial_camera_scan_done or self._closing or self._hidden_to_tray:
+            return
+        if self.camera.snapshot().state in ("off", "error") and not self._camera_scan_running:
+            self._initial_camera_scan_done = True
+            self._scan_camera_inputs()
+
+    def _open_camera_finder(self) -> None:
+        """Open camera finder list / scan cameras via 'find' voice command."""
+        if self._hidden_to_tray or self._mini_mode:
+            self._restore_from_tray(to_mini=False)
+        if self.camera.snapshot().state == "on":
+            self._set_camera_enabled(False)
+            self._open_camera_menu_after_scan = True
+            self.after(220, self._scan_camera_inputs)
+            return
+        self._open_camera_menu_after_scan = True
+        if not self._camera_scan_running:
+            self._scan_camera_inputs()
+
+    def _select_camera_by_index(self, index: int) -> None:
+        """Select a specific camera input index (e.g., 0 or 1) via voice."""
+        idx = max(0, int(index))
+        if self.camera.snapshot().state == "on" and self.camera.camera_index != idx:
+            self._set_camera_enabled(False)
+            self.after(180, lambda: self._select_camera_by_index(idx))
+            return
+        label = f"Camera {idx}"
+        existing = tuple(getattr(self.camera_source_box, "_values", ()) or ())
+        if label not in existing:
+            self.camera_source_box.configure(values=tuple((*existing, label)))
+        self.camera_source_var.set(label)
+        self._select_camera_input()
+
+    def _set_camera_enabled(self, enabled: bool) -> None:
+        is_on = self.camera.snapshot().state == "on"
+        if bool(enabled) != is_on:
+            self._toggle_camera()
+            self._set_camera_notice(
+                "Camera activated." if enabled else "Camera turned off."
+            )
+
+    def _set_ai_enabled(self, enabled: bool | None) -> None:
+        kind = self._hand_kind()
+        is_on = self.coordinator.is_enabled(kind)
+        target = (not is_on) if enabled is None else bool(enabled)
+        if target != is_on:
+            self._set_detector(kind, target)
+        self._set_camera_notice(
+            f"Hand AI detection {'ON' if target else 'OFF'}."
+        )
+
+    def _set_mouse_enabled(self, enabled: bool | None) -> None:
+        is_on = self.gesture_mouse.active
+        target = (not is_on) if enabled is None else bool(enabled)
+        if target == is_on:
+            self._set_camera_notice(
+                f"Desktop mouse already {'ON' if is_on else 'OFF'}."
+            )
+            return
+        if target and self.camera.snapshot().state != "on":
+            self._set_camera_notice("Turn camera ON first (say 'activate camera').")
+            return
+        self._toggle_gesture_control()
+
+    def _open_repository_page(self) -> None:
+        try:
+            webbrowser.open(GITHUB_REPO_URL)
+            self._set_camera_notice(f"Opened GitHub repository: {GITHUB_REPO_URL}")
+        except Exception as exc:
+            self._set_camera_notice(f"Could not open repository URL: {exc}")
 
     def _toggle_voice_wake(self) -> None:
         """Enable or pause offline 'GestureFlow arise / close' voice commands."""
@@ -1353,6 +1434,34 @@ class LiquidGlassWindow(DetectionWindow):
                     self.tray_voice.stop_dictation()
                 elif ev.action == "wispr_toggle":
                     self._toggle_wispr_dictation()
+                elif ev.action == "camera_find":
+                    self._open_camera_finder()
+                elif ev.action and ev.action.startswith("camera_select:"):
+                    try:
+                        cam_num = int(ev.action.split(":", 1)[1])
+                        self._select_camera_by_index(cam_num)
+                    except ValueError:
+                        pass
+                elif ev.action == "camera_on":
+                    self._set_camera_enabled(True)
+                elif ev.action == "camera_off":
+                    self._set_camera_enabled(False)
+                elif ev.action == "ai_on":
+                    self._set_ai_enabled(True)
+                elif ev.action == "ai_off":
+                    self._set_ai_enabled(False)
+                elif ev.action == "ai_toggle":
+                    self._set_ai_enabled(None)
+                elif ev.action == "mouse_on":
+                    self._set_mouse_enabled(True)
+                elif ev.action == "mouse_off":
+                    self._set_mouse_enabled(False)
+                elif ev.action == "mouse_toggle":
+                    self._set_mouse_enabled(None)
+                elif ev.action == "guide_open":
+                    self._open_expo_guide()
+                elif ev.action == "repo_open":
+                    self._open_repository_page()
                 elif ev.action == "show":
                     self._restore_from_tray(to_mini=False)
                     if ev.kind == "voice":
@@ -1653,7 +1762,20 @@ class LiquidGlassWindow(DetectionWindow):
                     "No camera returned video. Check Windows camera privacy settings and try Find again."
                 )
 
+            self._initial_camera_scan_done = True
+            should_open_menu = bool(getattr(self, "_open_camera_menu_after_scan", False))
+            self._open_camera_menu_after_scan = False
             self._refresh()
+            if (
+                should_open_menu
+                and indices
+                and not os.environ.get("PYTEST_CURRENT_TEST")
+                and not self._hidden_to_tray
+            ):
+                try:
+                    self.after(40, self.camera_source_box._open_menu)
+                except Exception:
+                    pass
 
         if not self._closing:
             self.after(100, self._poll_camera_scan)

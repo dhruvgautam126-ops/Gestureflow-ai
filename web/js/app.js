@@ -449,13 +449,133 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  // Desktop Bridge Modal Wiring
+  // Mobile PWA Service Worker, Install Prompt, Background Mode & Touchpad Backend Wiring
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("./sw.js").catch(() => {});
+  }
+
+  let deferredInstallPrompt = null;
+  const btnInstallPwa = document.getElementById("btn-install-pwa");
+  window.addEventListener("beforeinstallprompt", (ev) => {
+    ev.preventDefault();
+    deferredInstallPrompt = ev;
+    if (btnInstallPwa) btnInstallPwa.textContent = "Install App Now";
+  });
+  if (btnInstallPwa) {
+    btnInstallPwa.addEventListener("click", async () => {
+      if (deferredInstallPrompt) {
+        deferredInstallPrompt.prompt();
+        await deferredInstallPrompt.userChoice.catch(() => {});
+        deferredInstallPrompt = null;
+      } else {
+        btnInstallPwa.textContent = "Use Browser Menu → Install / Add Home";
+        setTimeout(() => (btnInstallPwa.textContent = "Install App"), 2800);
+      }
+    });
+  }
+
+  const chkAllowBg = document.getElementById("setting-allow-bg");
+  const btnRunBg = document.getElementById("btn-run-background");
+  const bgStatusEl = document.getElementById("bg-service-status");
+  let bgRunning = false;
+  let bgWakeLock = null;
+  let bgHeartbeatTimer = null;
+
+  function syncBackgroundUI() {
+    const allowed = Boolean(chkAllowBg && chkAllowBg.checked);
+    try {
+      localStorage.setItem("gestureflow_bg_allowed", allowed ? "1" : "0");
+    } catch (_) {}
+    if (!allowed && bgRunning) {
+      stopBackgroundService();
+    }
+    if (btnRunBg) {
+      btnRunBg.disabled = !allowed;
+      btnRunBg.textContent = bgRunning ? "Stop Background" : "Run in Background";
+    }
+    if (bgStatusEl) {
+      bgStatusEl.classList.toggle("active", bgRunning);
+      if (bgRunning) {
+        bgStatusEl.textContent = "Background Service: ACTIVE";
+      } else if (allowed) {
+        bgStatusEl.textContent = "Permitted in Settings · Ready";
+      } else {
+        bgStatusEl.textContent = "Disabled — enable in Settings above";
+      }
+    }
+  }
+
+  async function startBackgroundService() {
+    if (!chkAllowBg || !chkAllowBg.checked) return;
+    bgRunning = true;
+    try {
+      if ("wakeLock" in navigator && navigator.wakeLock) {
+        bgWakeLock = await navigator.wakeLock.request("screen");
+      }
+    } catch (_) {}
+    try {
+      if (window.GestureFlowAndroid && typeof window.GestureFlowAndroid.setBackgroundEnabled === "function") {
+        window.GestureFlowAndroid.setBackgroundEnabled(true);
+      }
+    } catch (_) {}
+    if (!bgHeartbeatTimer) {
+      bgHeartbeatTimer = setInterval(() => {
+        if (bridge && bridge.connected && cursor) {
+          bridge.sendPointer(0, 0, "", 0);
+        }
+      }, 4000);
+    }
+    syncBackgroundUI();
+  }
+
+  function stopBackgroundService() {
+    bgRunning = false;
+    if (bgWakeLock) {
+      try { bgWakeLock.release(); } catch (_) {}
+      bgWakeLock = null;
+    }
+    if (bgHeartbeatTimer) {
+      clearInterval(bgHeartbeatTimer);
+      bgHeartbeatTimer = null;
+    }
+    try {
+      if (window.GestureFlowAndroid && typeof window.GestureFlowAndroid.setBackgroundEnabled === "function") {
+        window.GestureFlowAndroid.setBackgroundEnabled(false);
+      }
+    } catch (_) {}
+    syncBackgroundUI();
+  }
+
+  if (chkAllowBg) {
+    try {
+      chkAllowBg.checked = localStorage.getItem("gestureflow_bg_allowed") === "1";
+    } catch (_) {}
+    chkAllowBg.addEventListener("change", syncBackgroundUI);
+  }
+  if (btnRunBg) {
+    btnRunBg.addEventListener("click", () => {
+      if (bgRunning) stopBackgroundService();
+      else startBackgroundService();
+    });
+  }
+  syncBackgroundUI();
+
+  // Desktop & Mobile Backend Bridge Modal Wiring
   if (bridge && desktopModalCtrl) {
     const btnDeskTrigger = desktopModalCtrl.trigger;
     const statusBadge = document.getElementById("bridge-status-text");
+    const urlInput = document.getElementById("bridge-url-input");
     const tokenInput = document.getElementById("bridge-token-input");
     const btnConnect = document.getElementById("btn-bridge-connect");
     const btnDisconnect = document.getElementById("btn-bridge-disconnect");
+    const touchpad = document.getElementById("mobile-touchpad");
+
+    if (urlInput) {
+      try {
+        const savedUrl = localStorage.getItem("gestureflow_backend_url");
+        if (savedUrl) urlInput.value = savedUrl;
+      } catch (_) {}
+    }
 
     bridge.onStatusChange = (text, isConnected) => {
       if (statusBadge) {
@@ -467,7 +587,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const label = document.getElementById("btn-desktop-label");
         if (label) {
           label.innerHTML = isConnected
-            ? '🖥️ <span class="hide-xs">Desktop Live</span>'
+            ? '🖥️ <span class="hide-xs">Backend Live</span>'
             : '🖥️ <span class="hide-xs">Desktop</span>';
         }
       }
@@ -477,14 +597,50 @@ document.addEventListener("DOMContentLoaded", () => {
 
     if (btnConnect) {
       btnConnect.addEventListener("click", async () => {
-        const ok = await bridge.connect(tokenInput ? tokenInput.value : "");
-        if (ok && !tracker.isActive) {
+        const rawUrl = urlInput ? urlInput.value.trim() : "http://127.0.0.1:8765";
+        try { localStorage.setItem("gestureflow_backend_url", rawUrl); } catch (_) {}
+        const ok = await bridge.connect(tokenInput ? tokenInput.value : "", rawUrl);
+        if (ok && !tracker.isActive && !/Mobile|Android|iPhone/i.test(navigator.userAgent)) {
           await handleCamToggle();
         }
       });
     }
     if (btnDisconnect) {
       btnDisconnect.addEventListener("click", () => bridge.disconnect());
+    }
+
+    if (touchpad) {
+      let lastX = null;
+      let lastY = null;
+      let movedDist = 0;
+      const onMove = (cx, cy) => {
+        if (lastX !== null && lastY !== null) {
+          const dx = (cx - lastX) * 2.1;
+          const dy = (cy - lastY) * 2.1;
+          movedDist += Math.hypot(dx, dy);
+          if (Math.abs(dx) >= 0.4 || Math.abs(dy) >= 0.4) {
+            bridge.sendPointer(dx, dy, "", 0);
+          }
+        }
+        lastX = cx;
+        lastY = cy;
+      };
+      touchpad.addEventListener("pointerdown", (ev) => {
+        lastX = ev.clientX;
+        lastY = ev.clientY;
+        movedDist = 0;
+      });
+      touchpad.addEventListener("pointermove", (ev) => {
+        if (lastX === null) return;
+        onMove(ev.clientX, ev.clientY);
+      });
+      touchpad.addEventListener("pointerup", () => {
+        if (movedDist < 6) {
+          bridge.sendPointer(0, 0, "left", 0);
+        }
+        lastX = null;
+        lastY = null;
+      });
     }
   }
 

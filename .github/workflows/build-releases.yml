@@ -1,0 +1,93 @@
+name: Build GestureFlow AI Releases
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+      - name: Build Windows executable
+        shell: pwsh
+        run: |
+          python -m PyInstaller --noconfirm --distpath dist --workpath build scripts/GestureFlowAI.spec
+          Compress-Archive -Path "dist/GestureFlowAI/*" -DestinationPath "GestureFlowAI-Windows.zip" -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GestureFlowAI-Windows
+          path: GestureFlowAI-Windows.zip
+
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+      - name: Build macOS app bundle
+        run: |
+          chmod +x scripts/build_macos_app.sh
+          bash scripts/build_macos_app.sh
+          mkdir -p release_pkg
+          cp -R dist/GestureFlowAI* release_pkg/
+          ditto -c -k --keepParent release_pkg GestureFlowAI-macOS.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GestureFlowAI-macOS
+          path: GestureFlowAI-macOS.zip
+
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Build Android debug APK
+        working-directory: mobile/android
+        run: gradle :app:assembleDebug --no-daemon
+      - name: Rename Android APK
+        run: cp mobile/android/app/build/outputs/apk/debug/app-debug.apk GestureFlowAI-Android-debug.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GestureFlowAI-Android
+          path: GestureFlowAI-Android-debug.apk
+
+  publish-release:
+    needs: [build-windows, build-macos, build-android]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*
+          generate_release_notes: true

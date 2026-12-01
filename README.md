@@ -51,32 +51,41 @@
 1. **Tune Tab (Desktop App):** Adjust **Open-Palm Scroll Mode** (`1-Slide / Page` vs `Smooth Scroll`), **Cursor Speed**, **Response**, **Scroll Step**, **AI Stability**, **Middle Click Action** (`3 Fingers` / `OK` / `Rock On`), and toggle **Offline Voice Wake (`ON`/`OFF`)** or click **Tray Hide**.
 2. **Offline Voice Commands & OpenWhispr Voice Keyboard (Millisecond Vosk Streaming + Global Keybinds):**
    - **OpenWhispr Voice Keyboard:** Say **`"open wispr"`** or **`"wispr open"`** (or press **`Ctrl + Alt + W`** / click **Open Wispr**) → opens the monochrome black stadium-pill waveform HUD directly above bottom captions and dictates straight to your cursor without a keyboard. Say **`"close wispr"`** / **`"wispr close"`** (automatically strips the command words) or pause **6 seconds** (keeps your final words intact) to finish and type cleanly.
-   - **Arise / Open:** Say **`"arise"`**, **`"GestureFlow arise"`**, **`"GestureFlow rise"`**, **`"open GestureFlow"`**, or **`"open"`** — or press **`Ctrl + Alt + A`** anywhere on Windows → pops the full GestureFlow AI window onto your screen.
+   - **Arise / Open:** Say **`"arise"`**, **`"GestureFlow arise"`**, **`"GestureFlow rise"`**, **`"open GestureFlow"`**, or **`"open"`** — or press **`Ctrl + Alt + A`** anywhere on Windows → pops the full GestureFlow AI window onto your screen and triggers an automatic **Find** camera scan.
+   - **Camera, AI & Navigation Voice Controls:**
+     - **`"find"`** → scans connected webcams and opens the camera selector menu.
+     - **`"select the camera number 1"`** / **`"camera 0"`** → selects that detected camera index cleanly.
+     - **`"activate camera"`** / **`"open camera"`** / **`"close camera"`** → turns the camera feed ON or OFF.
+     - **`"switch on the ai"`** / **`"switch off the ai"`** (or **`"switch on and switch off the ai"`**) → enables, disables, or toggles AI hand tracking.
+     - **`"switch on the mouse"`** / **`"switch off the mouse"`** (or **`"switch on and switch off the mouse"`**) → enables, disables, or toggles OS pointer/mouse control with the **`22px` pure white AUX-port dot cursor**.
+     - **`"display"`** / **`"show guide"`** → opens the interactive Exhibition & Gesture Guide.
+     - **`"repository"`** / **`"open repositories"`** → opens the GestureFlow AI GitHub repository page.
    - **Shadow Sleep (Hide to Tray):** Say **`"shadow sleep"`**, **`"close"`**, or **`"GestureFlow close"`** — or press **`Ctrl + Alt + S`** anywhere on Windows → closes the window back into the taskbar tray icon (`^` near clock/battery).
    - **Mini View:** Say **`"mini"`**, **`"minimize"`**, or **`"GestureFlow mini"`** — or press **`Ctrl + Alt + M`** → switches to floating Mini PiP video view.
    - **Exit App:** Say **`"exit"`** or right-click tray icon → **Exit GestureFlow AI** → completely exits the application.
    - Click the tray icon anytime (or right-click → **Arise / Open** / **OpenWhispr Voice Keyboard** / **Mini Floating View** / **Shadow Sleep to Tray** / **Exit**).
-3. **Always-On-Top Bottom Captions:** Shows `LIVE` and `PICKED` gesture + action natively on top of all windows (even fullscreen slides or minimized/Mini View) at the bottom-center of your display.
+3. **Always-On-Top Bottom Captions & AUX-Port White Dot Cursor:** Shows `LIVE` and `PICKED` gesture + action natively on top of all windows at the bottom-center of your display, paired with a high-contrast **`22px` pure white circular dot** cursor (AUX-port sized).
 
 ---
 
-## 🚀 Quick Start
+## 🚀 Quick Start & Multi-Platform Downloads
 
-### 1. Windows Desktop App (100% Offline)
+### 1. Windows & macOS Desktop App (100% Offline)
 
-Double-click **`Run_GestureFlow_AI.bat`** (or pass `--console`) or run:
+Double-click **`Run_GestureFlow_AI.bat`** on Windows (or pass `--console`) or run:
 
 ```powershell
 python -m gestureflow_ai
 ```
 
-Install dependencies from [`requirements.txt`](requirements.txt) (`pip install -r requirements.txt`). For macOS Apple Silicon, see [`requirements-macos.txt`](requirements-macos.txt).
+Install dependencies from [`requirements.txt`](requirements.txt) (`pip install -r requirements.txt`). For macOS Apple Silicon, see [`requirements-macos.txt`](requirements-macos.txt) and [`scripts/build_macos_app.sh`](scripts/build_macos_app.sh). Prebuilt desktop/Android CI packages (`.exe` ZIP, macOS `.app` ZIP, Android `.apk`) are configured in [`.github/workflows/build-releases.yml`](.github/workflows/build-releases.yml).
 
-### 2. Website & External Camera Switcher (`web/`)
+### 2. Mobile App (Android & iOS), PWA & LAN Desktop Bridge (`web/` + `mobile/android/`)
 
-- **Live GitHub Pages:** <https://dhruvgautam126-ops.github.io/Gestureflow-ai/> (deployed from `web/` via [`.github/workflows/deploy-pages.yml`](.github/workflows/deploy-pages.yml)).
-- **Switch External Webcams on the Website:** Click the header **`📷 Default Camera ▾`** pill (or the dropdown in the floating Webcam window) to pick any integrated or external USB camera plugged into your PC.
-- **Control Full Windows Desktop from the Website (Optional Localhost Bridge):** Launch `Run_Desktop_Bridge.bat` (`python -m gestureflow_ai --bridge`), click **🖥️ Desktop**, and paste the Session Token.
+- **Live Mobile / Web App (iOS Safari Add to Home Screen & Android PWA):** <https://dhruvgautam126-ops.github.io/Gestureflow-ai/> (deployed from `web/` via [`.github/workflows/deploy-pages.yml`](.github/workflows/deploy-pages.yml)).
+- **Android Native WebView App (`mobile/android/`):** Built via Gradle into `GestureFlowAI-Android-debug.apk` with foreground **Background Cursor Service** support.
+- **Background Mode in Settings:** Open **⚙️ Settings**, enable **Allow Background Cursor & Service**, and tap **Run in Background** to keep the white-dot mobile cursor, WakeLock, and touch trackpad active.
+- **Control Windows / macOS Cursor from Mobile Over Wi-Fi:** Launch `Run_Desktop_Bridge.bat` (`python -m gestureflow_ai --bridge --lan`), open **⚙️ Settings** on your phone/tablet, enter your desktop LAN URL (`http://<PC-IP>:8765`) + Session Token, and use hand gestures or the mobile Touch Trackpad (`#mobile-touchpad`).
 
 ---
 
