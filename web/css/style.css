@@ -1446,3 +1446,50 @@ html, body {
     grid-template-columns: 1fr;
   }
 }
+
+.mobile-wispr-pill {
+  position: fixed;
+  left: 50%;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 74px);
+  transform: translateX(-50%);
+  z-index: 950;
+  min-width: 240px;
+  max-width: min(520px, calc(100vw - 24px));
+  padding: 9px 18px;
+  border-radius: 999px;
+  background: rgba(6, 7, 10, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(12px);
+}
+
+.mobile-wispr-pill.hidden {
+  display: none;
+}
+
+.wispr-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 0 10px rgba(255, 255, 255, 0.9);
+  flex-shrink: 0;
+}
+
+.wispr-text {
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.btn.btn-voice-active {
+  border-color: rgba(255, 255, 255, 0.75);
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}

@@ -1,0 +1,19 @@
+name: GestureFlowAI
+options:
+  bundleIdPrefix: com.gestureflow
+  deploymentTarget:
+    iOS: "15.0"
+targets:
+  GestureFlowAI:
+    type: application
+    platform: iOS
+    sources:
+      - GestureFlowAI
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.gestureflow.ai
+        INFOPLIST_FILE: GestureFlowAI/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGNING_ALLOWED: "NO"

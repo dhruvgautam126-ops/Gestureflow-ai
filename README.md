@@ -1,9 +1,10 @@
-# 🌊 GestureFlow AI
+# 🌊 GestureFlow AI (Windows, macOS, Android & iOS)
 
-**GestureFlow AI** is a **100% offline-capable**, hybrid 3D computer-vision desktop controller, voice-activated Windows tray utility, Wi-Fi cross-device Air-Grab file handoff system, and interactive 3D Web companion powered by on-device **MediaPipe** hand tracking.
+**We have built GestureFlow AI across Windows, macOS, Android, and iOS** — a **100% offline-capable** hybrid 3D computer-vision desktop controller, voice-activated tray & OpenWhispr dictation suite, Wi-Fi Air-Grab file handoff system, and synchronized **Android & iOS mobile apps** powered by **MediaPipe** hand tracking with the **exact same hand, cursor, and voice controls** across every platform.
 
-- **Desktop App (`python -m gestureflow_ai`) — 100% Offline (No Internet Required):** Ultra-Clear Crystal **Aurora Liquid Glass UI** with translucent Windows DWM glass cards, a 2-stage vision pipeline (MediaPipe 21-point landmarks + calibrated 26-feature 3D pose MLP classifier), **Palm-Anchored Optical Cursor**, **Native Always-On-Top Bottom-Center Display Captions**, **Mini Floating PiP Video Window**, **Offline Windows System Tray + Voice Wake** (`"GestureFlow arise"` / `"GestureFlow close"`), **Dual Scroll Engine**, and **Wi-Fi Air-Grab Handoff**.
-- **Web App (`web/` · [Live GitHub Pages Demo](https://dhruvgautam126-ops.github.io/Gestureflow-ai/)):** Self-hosted **Three.js *Particulate Medusae* 3D Jellyfish** shader canvas, in-browser MediaPipe Hands with **Header External/Integrated Camera Switcher (`📷 Camera ▾`)**, bottom-center live gesture captions, stabilized optical browser cursor with **Tick / Dwell auto-click**, and **Desktop Access Bridge** (`Run_Desktop_Bridge.bat`).
+- **Android & iOS Mobile Apps (`mobile/android/`, `mobile/ios/`, & PWA [Live GitHub Pages App](https://dhruvgautam126-ops.github.io/Gestureflow-ai/)):** Native Android WebView + `BackgroundCursorService` app (`GestureFlowAI-Android-debug.apk`), native iOS Swift + `WKWebView` project (`mobile/ios/` + direct iOS Safari **Add to Home Screen** standalone install), **20px–22px pure white AUX-port dot cursor**, **Settings Background Mode** (`Allow Background Cursor & Service` → `Run in Background`), mobile **Touch Trackpad**, and matching hand + voice commands over local Wi-Fi (`--bridge --lan`).
+- **Desktop App (`python -m gestureflow_ai`) — 100% Offline (No Internet Required):** Ultra-Clear Crystal **Aurora Liquid Glass UI** with translucent Windows DWM glass cards, a 2-stage vision pipeline (MediaPipe 21-point landmarks + calibrated 26-feature 3D pose MLP classifier), **Palm-Anchored 22px White AUX-Port Dot Cursor**, **Native Always-On-Top Bottom-Center Display Captions**, **Mini Floating PiP Video Window**, **OpenWhispr Voice Keyboard**, **Offline Windows System Tray + Voice Wake**, **Dual Scroll Engine**, and **Wi-Fi Air-Grab Handoff**.
+- **Web 3D Companion (`web/`):** Self-hosted **Three.js *Particulate Medusae* 3D Jellyfish** shader canvas, in-browser MediaPipe Hands with **Header External/Integrated Camera Switcher (`📷 Camera ▾`)**, bottom-center live gesture captions, stabilized optical white-dot cursor with **Tick / Dwell auto-click**, voice command listener, and **Desktop Access Bridge** (`Run_Desktop_Bridge.bat`).
 
 ---
 
@@ -27,9 +28,11 @@
 
 ---
 
-## 🖐️ Full Hand Controls (Desktop App + Web Match)
+## 🖐️ Full Hand Controls (Desktop App + Android + iOS + Web — Same Controls Everywhere)
 
-| Gesture | Control Action | How It Works |
+All 12 core hand controls, the **white AUX-port circular dot cursor** (`22px` Desktop / `20px` Mobile), and voice hardware commands behave identically across **Windows, macOS, Android, and iOS**:
+
+| Gesture | Control Action | How It Works (Desktop & Mobile Match) |
 | --- | --- | --- |
 | **Palm Center** | **Anchor & Stabilize Aim** | Cursor motion tracks the palm center average `(0, 5, 9, 13, 17)` while a crisp optical mark stays on the fingertip endpoint, so extending or tapping fingers never jerks the cursor. |
 | **Point (`POINTING`)** | **Aim Cursor** | Index finger up aims the cursor smoothly across displays (plus **1.1s Tick / Dwell Auto-Click** ring on the Web app). |
@@ -80,12 +83,17 @@ python -m gestureflow_ai
 
 Install dependencies from [`requirements.txt`](requirements.txt) (`pip install -r requirements.txt`). For macOS Apple Silicon, see [`requirements-macos.txt`](requirements-macos.txt) and [`scripts/build_macos_app.sh`](scripts/build_macos_app.sh). Prebuilt desktop/Android CI packages (`.exe` ZIP, macOS `.app` ZIP, Android `.apk`) are configured in [`.github/workflows/build-releases.yml`](.github/workflows/build-releases.yml).
 
-### 2. Mobile App (Android & iOS), PWA & LAN Desktop Bridge (`web/` + `mobile/android/`)
+### 2. Android & iOS Mobile Apps (Same Controls + Background Cursor Mode)
 
-- **Live Mobile / Web App (iOS Safari Add to Home Screen & Android PWA):** <https://dhruvgautam126-ops.github.io/Gestureflow-ai/> (deployed from `web/` via [`.github/workflows/deploy-pages.yml`](.github/workflows/deploy-pages.yml)).
-- **Android Native WebView App (`mobile/android/`):** Built via Gradle into `GestureFlowAI-Android-debug.apk` with foreground **Background Cursor Service** support.
-- **Background Mode in Settings:** Open **⚙️ Settings**, enable **Allow Background Cursor & Service**, and tap **Run in Background** to keep the white-dot mobile cursor, WakeLock, and touch trackpad active.
-- **Control Windows / macOS Cursor from Mobile Over Wi-Fi:** Launch `Run_Desktop_Bridge.bat` (`python -m gestureflow_ai --bridge --lan`), open **⚙️ Settings** on your phone/tablet, enter your desktop LAN URL (`http://<PC-IP>:8765`) + Session Token, and use hand gestures or the mobile Touch Trackpad (`#mobile-touchpad`).
+- **Direct Install on iOS (iPhone & iPad) & Android PWA:** Open <https://dhruvgautam126-ops.github.io/Gestureflow-ai/> in Safari (iOS → **Share → Add to Home Screen**) or Chrome (Android → **Install App**).
+- **Android Native App (`mobile/android/`):** Built via Gradle into `GestureFlowAI-Android-debug.apk` with `BackgroundCursorService` (foreground notification + partial WakeLock) downloadable from GitHub Releases.
+- **iOS Native Project (`mobile/ios/`):** Native Swift + `WKWebView` project (`GestureFlowAI` with camera, mic, speech, local-network permissions & background audio keep-alive) ready for Xcode/XcodeGen and unsigned `.ipa` packaging in GitHub Actions.
+- **Identical Mobile Controls:**
+  - **Cursor:** High-contrast **`20px–22px` pure white circular AUX-port dot** controlled via front camera hand gestures, direct screen touch, or **Mobile Touch Trackpad**.
+  - **Hand Gestures:** `POINTING` (Aim), `THUMB TAP` (Left Click), `PINCH` (Grab/Drag/Tap Click), `PEACE` (Right Click), `THREE FINGERS` (Middle Click), `ROCK ON` (Double Click), `OPEN HAND` (Scroll/Glide), `APP SWITCH` (Vertical Blade Swipe), `SHAKA` (Pause/Resume), `OK SIGN` (Mute/Unmute), and `CLOSED FIST` (Lock Cursor / Air-Grab).
+  - **Voice Commands (Mobile + Desktop Sync):** Say **`"find"`**, **`"select the camera number 1"`** / **`"camera 0"`**, **`"activate camera"`** / **`"open camera"`**, **`"switch on the ai"`** / **`"switch off the ai"`**, **`"switch on the mouse"`** / **`"switch off the mouse"`**, **`"display"`** (Guide), **`"repository"`** / **`"open repositories"`**, **`"open wispr"`** / **`"close wispr"`**, **`"mini"`**, **`"arise"`**, or **`"shadow sleep"`** / **`"close"`**.
+  - **Background Permission in Settings:** Open **⚙️ Settings & Apps**, toggle **Allow Background Cursor & Service**, and tap **Run in Background** to keep the mobile cursor and desktop backend active.
+- **Control Windows / macOS Cursor from Mobile Over Wi-Fi:** Launch `Run_Desktop_Bridge.bat` (`python -m gestureflow_ai --bridge --lan`), open **🖥️ Desktop** on your Android or iPhone, enter your PC/Mac LAN URL (`http://<PC-IP>:8765`) + Session Token, and control your computer via hand gestures or the **Touch Trackpad**.
 
 ---
 
@@ -114,7 +122,9 @@ GestureFlow AI/
 ├── models/gesture/          # Offline MediaPipe gesture_recognizer.task & 3D MLP pose_classifier.npz
 ├── scripts/                 # Portable/EXE builder (build_dist.ps1) & MLP trainer
 ├── tests/                   # Pytest suites (UI, captions, tray/voice, pipeline, Air-Grab, hand IDs)
-├── web/                     # Self-hosted 3D Jellyfish WebGL + Camera Switcher + Desktop Bridge UI
+├── mobile/                  # Native Android (Gradle/Kotlin) & iOS (XcodeGen/Swift) app wrappers
+├── web/                     # Self-hosted 3D Jellyfish WebGL + PWA + Camera Switcher + Mobile UI
+├── .github/workflows/       # Pages deploy + Windows/macOS/Android/iOS Release builds
 ├── EXHIBITION_PROJECT.md    # Complete HomeGuardAI -> GestureFlow AI exhibition dossier & script
 ├── GestureFlow_AI_Complete_Exhibition_Project.pdf # Complete merged Part 1 (HomeGuardAI) + Part 2 (GestureFlow AI) PDF
 ├── GUIDE.md                 # Feature & Air-Grab workflow quick guide

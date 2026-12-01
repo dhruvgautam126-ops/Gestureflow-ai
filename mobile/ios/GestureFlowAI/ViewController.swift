@@ -1,0 +1,206 @@
+import AVFoundation
+import Speech
+import UIKit
+import WebKit
+
+/// Fullscreen iOS WKWebView host for GestureFlow AI with:
+/// - Matching 20px white AUX-dot cursor & 12 hand gestures
+/// - Camera & microphone WebView capture permissions (iOS 15+)
+/// - Native Speech framework voice commands ("Find", "Camera", "AI", "Mouse", "Open Wispr", etc.)
+/// - Background keep-awake & audio session support when permitted in Settings
+final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+
+    private var webView: WKWebView!
+    private let appURL = URL(string: "https://dhruvgautam126-ops.github.io/Gestureflow-ai/")!
+
+    private let speechRecognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
+    private let audioEngine = AVAudioEngine()
+    private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
+    private var recognitionTask: SFSpeechRecognitionTask?
+    private var voiceLoopActive = false
+
+    override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = UIColor(red: 7 / 255, green: 13 / 255, blue: 24 / 255, alpha: 1)
+
+        let userContent = WKUserContentController()
+        userContent.add(self, name: "gestureFlowiOS")
+
+        let config = WKWebViewConfiguration()
+        config.userContentController = userContent
+        config.allowsInlineMediaPlayback = true
+        config.mediaTypesRequiringUserActionForPlayback = []
+
+        webView = WKWebView(frame: view.bounds, configuration: config)
+        webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        webView.isOpaque = false
+        webView.backgroundColor = view.backgroundColor
+        webView.scrollView.contentInsetAdjustmentBehavior = .never
+        webView.navigationDelegate = self
+        webView.uiDelegate = self
+        view.addSubview(webView)
+
+        webView.load(URLRequest(url: appURL))
+    }
+
+    deinit {
+        stopNativeVoice()
+        webView?.configuration.userContentController.removeScriptMessageHandler(forName: "gestureFlowiOS")
+    }
+
+    // MARK: - WKScriptMessageHandler
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.name == "gestureFlowiOS",
+              let body = message.body as? [String: Any],
+              let action = body["action"] as? String else { return }
+
+        switch action {
+        case "setBackgroundEnabled":
+            let enabled = (body["enabled"] as? Bool) ?? false
+            setBackgroundMode(enabled)
+        case "openExternalUrl":
+            if let raw = body["url"] as? String, let target = URL(string: raw) {
+                UIApplication.shared.open(target)
+            }
+        case "startVoice":
+            startNativeVoice()
+        case "stopVoice":
+            stopNativeVoice()
+        default:
+            break
+        }
+    }
+
+    // MARK: - WKNavigationDelegate & WKUIDelegate
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction,
+        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+    ) {
+        if let url = navigationAction.request.url {
+            let host = url.host ?? ""
+            if host == "dhruvgautam126-ops.github.io" || host == "localhost" || host == "127.0.0.1" {
+                decisionHandler(.allow)
+                return
+            }
+            if navigationAction.navigationType == .linkActivated {
+                UIApplication.shared.open(url)
+                decisionHandler(.cancel)
+                return
+            }
+        }
+        decisionHandler(.allow)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+        initiatedByFrame frame: WKFrameInfo,
+        type: WKMediaCaptureType,
+        decisionHandler: @escaping (WKPermissionDecision) -> Void
+    ) {
+        decisionHandler(.grant)
+    }
+
+    // MARK: - Background Mode & Speech
+    private func setBackgroundMode(_ enabled: Bool) {
+        DispatchQueue.main.async {
+            UIApplication.shared.isIdleTimerDisabled = enabled
+            let session = AVAudioSession.sharedInstance()
+            if enabled {
+                try? session.setCategory(.playAndRecord, mode: .default, options: [.mixWithOthers, .defaultToSpeaker, .allowBluetooth])
+                try? session.setActive(true)
+            } else if !self.voiceLoopActive {
+                try? session.setActive(false, options: .notifyOthersOnDeactivation)
+            }
+        }
+    }
+
+    private func startNativeVoice() {
+        SFSpeechRecognizer.requestAuthorization { [weak self] authStatus in
+            guard authStatus == .authorized else { return }
+            AVAudioSession.sharedInstance().requestRecordPermission { [weak self] allowed in
+                guard allowed else { return }
+                DispatchQueue.main.async {
+                    self?.voiceLoopActive = true
+                    self?.beginRecognitionPass()
+                }
+            }
+        }
+    }
+
+    private func beginRecognitionPass() {
+        guard voiceLoopActive, let recognizer = speechRecognizer, recognizer.isAvailable else { return }
+        recognitionTask?.cancel()
+        recognitionTask = nil
+
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playAndRecord, mode: .measurement, options: [.mixWithOthers, .defaultToSpeaker, .duckOthers])
+        try? session.setActive(true, options: .notifyOthersOnDeactivation)
+
+        let req = SFSpeechAudioBufferRecognitionRequest()
+        req.shouldReportPartialResults = true
+        recognitionRequest = req
+
+        let inputNode = audioEngine.inputNode
+        let format = inputNode.outputFormat(forBus: 0)
+        guard format.sampleRate > 0 else { return }
+
+        inputNode.removeTap(onBus: 0)
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+            req.append(buffer)
+        }
+
+        audioEngine.prepare()
+        try? audioEngine.start()
+
+        recognitionTask = recognizer.recognitionTask(with: req) { [weak self] result, error in
+            guard let self else { return }
+            if let result {
+                let spoken = result.bestTranscription.formattedString
+                let isFinal = result.isFinal
+                self.forwardTranscript(spoken, isFinal: isFinal)
+                if isFinal && self.voiceLoopActive {
+                    self.restartVoicePass()
+                }
+            }
+            if error != nil && self.voiceLoopActive {
+                self.restartVoicePass()
+            }
+        }
+    }
+
+    private func restartVoicePass() {
+        audioEngine.stop()
+        audioEngine.inputNode.removeTap(onBus: 0)
+        recognitionRequest?.endAudio()
+        recognitionRequest = nil
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            guard let self, self.voiceLoopActive else { return }
+            self.beginRecognitionPass()
+        }
+    }
+
+    private func stopNativeVoice() {
+        voiceLoopActive = false
+        if audioEngine.isRunning {
+            audioEngine.stop()
+        }
+        audioEngine.inputNode.removeTap(onBus: 0)
+        recognitionRequest?.endAudio()
+        recognitionRequest = nil
+        recognitionTask?.cancel()
+        recognitionTask = nil
+    }
+
+    private func forwardTranscript(_ text: String, isFinal: Bool) {
+        guard let data = try? JSONSerialization.data(withJSONObject: ["text": text]),
+              let json = String(data: data, encoding: .utf8) else { return }
+        let script = "window.gestureFlowVoice && window.gestureFlowVoice.handleTranscript((\(json)).text, \(isFinal ? "true" : "false"));"
+        DispatchQueue.main.async { [weak self] in
+            self?.webView?.evaluateJavaScript(script, completionHandler: nil)
+        }
+    }
+}

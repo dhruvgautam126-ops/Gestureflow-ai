@@ -20,6 +20,8 @@ document.addEventListener("DOMContentLoaded", () => {
   window.desktopBridge = bridge;
 
   let isTrackingPaused = false;
+  let isAiEnabled = true;
+  let isMouseEnabled = true;
   let dwellBadgeUntil = 0;
   let lastHudKey = "";
   let lastPinchDisplayed = "";
@@ -94,6 +96,21 @@ document.addEventListener("DOMContentLoaded", () => {
         ? results.multiHandedness[0].label
         : "Right";
 
+    if (!isAiEnabled) {
+      cursor.hide();
+      gestures.resetDwell();
+      if (bridge && bridge.connected) bridge.notifyNoHand();
+      updateGestureHUD(
+        "AI OFF",
+        "Say 'switch on the ai' to resume detection",
+        "🛑",
+        1.0,
+        "UNKNOWN"
+      );
+      updateBottomCaption("AI OFF", "Say 'switch on the ai' to resume", true);
+      return;
+    }
+
     const evalResult = gestures.evaluate(landmarks, worldLandmarks, tracker.isMirror, handedness);
     const now = performance.now();
 
@@ -112,14 +129,18 @@ document.addEventListener("DOMContentLoaded", () => {
       return;
     }
 
-    cursor.updateFromHand(landmarks, evalResult, tracker.isMirror, now);
+    if (isMouseEnabled) {
+      cursor.updateFromHand(landmarks, evalResult, tracker.isMirror, now);
+    } else {
+      cursor.hide();
+    }
 
     // Forward landmarks to local Desktop Bridge if user connected it
-    if (bridge && bridge.connected) {
+    if (bridge && bridge.connected && isMouseEnabled) {
       bridge.sendLandmarks(landmarks, worldLandmarks, evalResult.gesture, handedness, tracker.isMirror);
     }
 
-    const canDwell = evalResult.gesture === "POINTING" && !evalResult.isPinching;
+    const canDwell = isMouseEnabled && evalResult.gesture === "POINTING" && !evalResult.isPinching;
     gestures.updateDwell(cursor.x, cursor.y, now * 0.001, canDwell);
 
     const gestureInfo = getGestureDisplayInfo(evalResult.gesture);
@@ -225,7 +246,7 @@ document.addEventListener("DOMContentLoaded", () => {
   };
 
   gestures.onClickAction = (type) => {
-    if (isTrackingPaused || (bridge && bridge.connected)) return;
+    if (!isAiEnabled || !isMouseEnabled || isTrackingPaused || (bridge && bridge.connected)) return;
     if (type === "dwell") {
       dwellBadgeUntil = performance.now() + 900;
       cursor.dispatchClick("left");
@@ -356,9 +377,14 @@ document.addEventListener("DOMContentLoaded", () => {
     return { show, hide, modal, trigger };
   }
 
-  wireModal("btn-devices-modal", "devices-modal", ["btn-close-devices", "btn-devices-done"]);
-  wireModal("btn-features-modal", "features-modal", ["btn-close-features", "btn-features-done"]);
+  const devicesModalCtrl = wireModal("btn-devices-modal", "devices-modal", ["btn-close-devices", "btn-devices-done"]);
+  const featuresModalCtrl = wireModal("btn-features-modal", "features-modal", ["btn-close-features", "btn-features-done"]);
   const desktopModalCtrl = wireModal("btn-desktop-modal", "desktop-modal", ["btn-close-desktop", "btn-desktop-done"]);
+
+  // Auto-run non-intrusive Find scan on launch (matches Desktop startup Find scan)
+  setTimeout(() => {
+    tracker.populateCameraDevices(false).catch(() => {});
+  }, 260);
 
   // Header Camera Switcher Pill + Menu (supports external / USB webcams)
   const btnSwitchCam = document.getElementById("btn-switch-camera");
@@ -518,6 +544,12 @@ document.addEventListener("DOMContentLoaded", () => {
         window.GestureFlowAndroid.setBackgroundEnabled(true);
       }
     } catch (_) {}
+    const isIosWebKit = Boolean(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.gestureFlowiOS);
+    if (isIosWebKit) {
+      try {
+        window.webkit.messageHandlers.gestureFlowiOS.postMessage({ action: "setBackgroundEnabled", enabled: true });
+      } catch (_) {}
+    }
     if (!bgHeartbeatTimer) {
       bgHeartbeatTimer = setInterval(() => {
         if (bridge && bridge.connected && cursor) {
@@ -543,7 +575,116 @@ document.addEventListener("DOMContentLoaded", () => {
         window.GestureFlowAndroid.setBackgroundEnabled(false);
       }
     } catch (_) {}
+    try {
+      if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.gestureFlowiOS) {
+        window.webkit.messageHandlers.gestureFlowiOS.postMessage({ action: "setBackgroundEnabled", enabled: false });
+      }
+    } catch (_) {}
     syncBackgroundUI();
+  }
+
+  // Mobile & Web Voice Command + OpenWhispr Controller (Parity with Desktop)
+  const btnToggleVoice = document.getElementById("btn-toggle-voice");
+  const btnVoiceLabel = document.getElementById("btn-voice-label");
+  const wisprPillEl = document.getElementById("mobile-wispr-pill");
+  const wisprTextEl = document.getElementById("mobile-wispr-text");
+
+  function openExternalDestination(url) {
+    if (window.GestureFlowAndroid && typeof window.GestureFlowAndroid.openExternalUrl === "function") {
+      window.GestureFlowAndroid.openExternalUrl(url);
+      return;
+    }
+    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.gestureFlowiOS) {
+      try {
+        window.webkit.messageHandlers.gestureFlowiOS.postMessage({ action: "openExternalUrl", url });
+        return;
+      } catch (_) {}
+    }
+    window.open(url, "_blank", "noopener");
+  }
+
+  const mobileVoice = window.GestureFlowVoice
+    ? new window.GestureFlowVoice.MobileVoiceController({
+        onStatus: (text, isActive) => {
+          if (btnToggleVoice) btnToggleVoice.classList.toggle("btn-voice-active", Boolean(isActive));
+          if (btnVoiceLabel) btnVoiceLabel.textContent = isActive ? "Listening" : "Voice";
+          updateBottomCaption("VOICE", text, true);
+        },
+        onWisprState: (open, text) => {
+          if (!wisprPillEl) return;
+          wisprPillEl.classList.toggle("hidden", !open);
+          if (wisprTextEl) wisprTextEl.textContent = text || "OpenWhispr listening…";
+        },
+        onWisprCommit: (spokenText) => {
+          const active = document.activeElement;
+          if (active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA")) {
+            const cur = active.value || "";
+            active.value = cur ? `${cur} ${spokenText}` : spokenText;
+            active.dispatchEvent(new Event("input", { bubbles: true }));
+          } else if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(spokenText).catch(() => {});
+          }
+          updateBottomCaption("WISPR", `Typed: ${spokenText}`, true);
+        },
+        onCommand: async (action) => {
+          if (action === "camera_find") {
+            await tracker.populateCameraDevices(true);
+            if (camMenu && btnSwitchCam) {
+              camMenu.classList.remove("hidden");
+              btnSwitchCam.setAttribute("aria-expanded", "true");
+            }
+            updateBottomCaption("FIND", "Camera scan complete", true);
+          } else if (action.startsWith("camera_select:")) {
+            const idx = Number.parseInt(action.split(":")[1], 10);
+            const list = await tracker.populateCameraDevices(false);
+            if (list && list.length > 0) {
+              const chosen = list[Math.max(0, Math.min(list.length - 1, idx))];
+              await tracker.selectCamera(chosen.deviceId, true);
+              updateBottomCaption("CAMERA", `Selected: ${chosen.label}`, true);
+            }
+          } else if (action === "camera_on") {
+            if (!tracker.isActive) await handleCamToggle();
+          } else if (action === "camera_off") {
+            if (tracker.isActive) await handleCamToggle();
+          } else if (action === "ai_on" || action === "ai_off" || action === "ai_toggle") {
+            isAiEnabled = action === "ai_toggle" ? !isAiEnabled : action === "ai_on";
+            updateBottomCaption("AI", isAiEnabled ? "AI detection ON" : "AI detection OFF", true);
+          } else if (action === "mouse_on" || action === "mouse_off" || action === "mouse_toggle") {
+            isMouseEnabled = action === "mouse_toggle" ? !isMouseEnabled : action === "mouse_on";
+            cursor.setEnabled(isMouseEnabled);
+            updateBottomCaption("MOUSE", isMouseEnabled ? "White dot cursor ON" : "White dot cursor OFF", true);
+          } else if (action === "guide_open") {
+            if (featuresModalCtrl) featuresModalCtrl.show();
+          } else if (action === "repo_open") {
+            openExternalDestination("https://github.com/dhruvgautam126-ops/Gestureflow-ai");
+          } else if (action === "mini") {
+            if (camWin) camWin.classList.toggle("minimized");
+          } else if (action === "hide") {
+            isTrackingPaused = true;
+            if (devicesModalCtrl) devicesModalCtrl.hide();
+            if (featuresModalCtrl) featuresModalCtrl.hide();
+            if (desktopModalCtrl) desktopModalCtrl.hide();
+            if (chkAllowBg && chkAllowBg.checked) {
+              startBackgroundService();
+            }
+            updateBottomCaption("SLEEP", "Shadow sleep active", true);
+          } else if (action === "show") {
+            isTrackingPaused = false;
+            isAiEnabled = true;
+            if (camWin) camWin.classList.remove("minimized");
+            updateBottomCaption("ARISE", "GestureFlow AI active", true);
+          }
+        },
+      })
+    : null;
+
+  if (mobileVoice) {
+    window.gestureFlowVoice = mobileVoice;
+  }
+  if (btnToggleVoice && mobileVoice) {
+    btnToggleVoice.addEventListener("click", () => {
+      mobileVoice.toggleListening();
+    });
   }
 
   if (chkAllowBg) {

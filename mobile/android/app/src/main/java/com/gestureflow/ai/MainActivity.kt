@@ -8,6 +8,9 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.view.View
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
@@ -18,16 +21,20 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
+import org.json.JSONObject
 
 /**
  * Fullscreen Android container for the GestureFlow AI web/mobile experience.
  * Exposes a JavaScript bridge so toggling "Allow Background Cursor & Service"
- * in Settings starts/stops [BackgroundCursorService].
+ * in Settings starts/stops [BackgroundCursorService], plus native Android
+ * SpeechRecognizer voice command & OpenWhispr dictation forwarding.
  */
 class MainActivity : Activity() {
 
     private lateinit var webView: WebView
     private var pendingWebPermission: PermissionRequest? = null
+    private var speechRecognizer: SpeechRecognizer? = null
+    private var voiceLoopActive: Boolean = false
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -98,12 +105,88 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        stopNativeVoice()
         pendingWebPermission?.deny()
         pendingWebPermission = null
         if (this::webView.isInitialized) {
             webView.destroy()
         }
         super.onDestroy()
+    }
+
+    private fun startNativeVoice() {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestRuntimePermissions()
+            return
+        }
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            Toast.makeText(this, "Speech recognition service unavailable", Toast.LENGTH_SHORT).show()
+            return
+        }
+        voiceLoopActive = true
+        if (speechRecognizer == null) {
+            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
+                setRecognitionListener(object : RecognitionListener {
+                    override fun onReadyForSpeech(params: Bundle?) {}
+                    override fun onBeginningOfSpeech() {}
+                    override fun onRmsChanged(rmsdB: Float) {}
+                    override fun onBufferReceived(buffer: ByteArray?) {}
+                    override fun onEndOfSpeech() {}
+                    override fun onError(error: Int) {
+                        if (voiceLoopActive && error != SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                            webView.postDelayed({ if (voiceLoopActive) beginListeningPass() }, 350L)
+                        }
+                    }
+                    override fun onResults(results: Bundle?) {
+                        val list = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        val text = list?.firstOrNull().orEmpty()
+                        if (text.isNotBlank()) forwardTranscript(text, true)
+                        if (voiceLoopActive) webView.postDelayed({ if (voiceLoopActive) beginListeningPass() }, 180L)
+                    }
+                    override fun onPartialResults(partialResults: Bundle?) {
+                        val list = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        val text = list?.firstOrNull().orEmpty()
+                        if (text.isNotBlank()) forwardTranscript(text, false)
+                    }
+                    override fun onEvent(eventType: Int, params: Bundle?) {}
+                })
+            }
+        }
+        beginListeningPass()
+    }
+
+    private fun beginListeningPass() {
+        if (!voiceLoopActive) return
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-US")
+        }
+        try {
+            speechRecognizer?.startListening(intent)
+        } catch (_: Throwable) {}
+    }
+
+    private fun stopNativeVoice() {
+        voiceLoopActive = false
+        try {
+            speechRecognizer?.stopListening()
+            speechRecognizer?.destroy()
+        } catch (_: Throwable) {
+        } finally {
+            speechRecognizer = null
+        }
+    }
+
+    private fun forwardTranscript(text: String, isFinal: Boolean) {
+        if (!this::webView.isInitialized) return
+        val quoted = JSONObject.quote(text)
+        webView.post {
+            webView.evaluateJavascript(
+                "window.gestureFlowVoice && window.gestureFlowVoice.handleTranscript($quoted, $isFinal);",
+                null,
+            )
+        }
     }
 
     private fun hasMediaPermissions(): Boolean {
@@ -174,6 +257,16 @@ class MainActivity : Activity() {
             runOnUiThread {
                 startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
             }
+        }
+
+        @JavascriptInterface
+        fun startVoice() {
+            runOnUiThread { startNativeVoice() }
+        }
+
+        @JavascriptInterface
+        fun stopVoice() {
+            runOnUiThread { stopNativeVoice() }
         }
     }
 

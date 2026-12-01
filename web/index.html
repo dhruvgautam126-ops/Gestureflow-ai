@@ -14,8 +14,8 @@
   <link rel="apple-touch-icon" href="assets/icon-180.png">
   <link rel="icon" type="image/png" href="assets/icon-192.png">
 
-  <link rel="stylesheet" href="css/style.css?v=8">
-  <link rel="stylesheet" href="css/brand-additions.css?v=8">
+  <link rel="stylesheet" href="css/style.css?v=9">
+  <link rel="stylesheet" href="css/brand-additions.css?v=9">
 
   <!-- Local Self-Contained Libraries -->
   <script src="js/three.min.js?v=5"></script>
@@ -127,14 +127,19 @@
         <span class="hide-xs">Guide</span>
       </button>
 
+      <!-- Voice Commands & OpenWhispr -->
+      <button id="btn-toggle-voice" class="btn btn-secondary glass-btn-text" title="Toggle Voice Commands (Find, Camera, AI, Mouse, Open Wispr)">
+        🎙️ <span class="hide-xs" id="btn-voice-label">Voice</span>
+      </button>
+
       <!-- Full Desktop Cursor Bridge -->
-      <button id="btn-desktop-modal" class="btn btn-secondary glass-btn-text" title="Control Full Windows Desktop Cursor">
+      <button id="btn-desktop-modal" class="btn btn-secondary glass-btn-text" title="Control Full Windows &amp; Mac Desktop Cursor">
         <span id="btn-desktop-label"><span class="hide-xs">Desktop</span></span>
       </button>
 
-      <!-- Connect Other Devices / Share -->
-      <button id="btn-devices-modal" class="btn btn-secondary glass-btn-text" title="Use on Mobile, Tablet &amp; Other Devices">
-        <span class="hide-xs">Devices</span>
+      <!-- Settings, Background Service & Mobile Apps -->
+      <button id="btn-devices-modal" class="btn btn-secondary glass-btn-text" title="Settings: Background Cursor &amp; Android / iOS Apps">
+        ⚙️ <span class="hide-xs">Settings</span>
       </button>
 
       <!-- Sound Mute/Unmute -->
@@ -281,16 +286,19 @@
           <div class="platform-download-grid">
             <div class="platform-dl-card">
               <h4>Android (Mobile App + APK)</h4>
-              <p>Install straight from this GitHub page in Chrome or download the Android APK from GitHub Releases.</p>
+              <p>Install directly from GitHub in Chrome or download the Android APK (<code>GestureFlowAI-Android-debug.apk</code>) with foreground Background Cursor support.</p>
               <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;">
                 <button class="btn btn-primary btn-sm" id="btn-install-pwa">Install App</button>
                 <a class="btn btn-secondary btn-sm" href="https://github.com/dhruvgautam126-ops/Gestureflow-ai/releases/latest" target="_blank" rel="noopener">GitHub APK</a>
               </div>
             </div>
             <div class="platform-dl-card">
-              <h4>iOS (iPhone &amp; iPad Direct)</h4>
-              <p>Open this GitHub link in Safari → tap Share → <strong>Add to Home Screen</strong> for a direct standalone iOS app.</p>
-              <a class="btn btn-secondary btn-sm" href="https://github.com/dhruvgautam126-ops/Gestureflow-ai" target="_blank" rel="noopener">GitHub Page</a>
+              <h4>iOS (iPhone &amp; iPad Native + Direct App)</h4>
+              <p>Install straight in Safari → Share → <strong>Add to Home Screen</strong>, or get the Swift iOS bundle (<code>mobile/ios/</code>) from GitHub Releases.</p>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;">
+                <a class="btn btn-primary btn-sm" href="https://github.com/dhruvgautam126-ops/Gestureflow-ai/releases/latest" target="_blank" rel="noopener">GitHub iOS</a>
+                <a class="btn btn-secondary btn-sm" href="https://github.com/dhruvgautam126-ops/Gestureflow-ai" target="_blank" rel="noopener">Repository</a>
+              </div>
             </div>
             <div class="platform-dl-card">
               <h4>macOS (Apple Mac)</h4>
@@ -309,6 +317,12 @@
         <button class="btn btn-primary" id="btn-devices-done">Done</button>
       </div>
     </div>
+  </div>
+
+  <!-- Monochrome OpenWhispr Mobile Dictation Pill -->
+  <div id="mobile-wispr-pill" class="mobile-wispr-pill hidden" role="status" aria-live="polite">
+    <span class="wispr-dot" aria-hidden="true"></span>
+    <span id="mobile-wispr-text" class="wispr-text">OpenWhispr listening… say "close wispr" to finish</span>
   </div>
 
   <!-- Bottom-Center Live & Picked Gesture Caption -->
@@ -445,12 +459,12 @@
             <p>Hybrid 3D landmark geometry, calibrated 26-feature MLP classifier, and MediaPipe Hands. Desktop app, native bottom-center captions, and Air-Grab work offline without internet.</p>
           </div>
           <div class="tip-card">
-            <h4>Desktop app, tray &amp; voice wake</h4>
-            <p>Translucent glass UI with Mini PiP mode and 24/7 taskbar tray residency. Say <strong>"arise"</strong> or <strong>"GestureFlow arise"</strong> to open, and <strong>"close"</strong> or <strong>"GestureFlow close"</strong> to hide to tray.</p>
+            <h4>Voice hardware &amp; OpenWhispr controls</h4>
+            <p>Say <strong>"find"</strong>, <strong>"select the camera number 1"</strong>, <strong>"activate camera"</strong>, <strong>"switch on the ai"</strong>, <strong>"switch on the mouse"</strong>, <strong>"display"</strong>, <strong>"repository"</strong>, <strong>"open wispr"</strong>, <strong>"mini"</strong>, or <strong>"shadow sleep"</strong> — exact same commands across Windows, macOS, Android, and iOS.</p>
           </div>
           <div class="tip-card">
-            <h4>Palm anchor, thumb tap &amp; left click</h4>
-            <p>Cursor aims from the <strong>center of your palm</strong> so tapping fingers never jerks the pointer. <strong>Thumb Tap</strong> triggers Left Click; <strong>Pinch</strong> drags or tip-clicks; holding 1.1s triggers Dwell Click.</p>
+            <h4>20px–22px White AUX-port dot cursor</h4>
+            <p>High-contrast pure white circular dot cursor (<strong>22px desktop / 20px mobile</strong>), paired with palm-centered aim, <strong>Thumb Tap</strong> Left Click, <strong>Pinch</strong> Drag, and 1.1s Dwell Auto-Click.</p>
           </div>
           <div class="tip-card">
             <h4>Right, middle, double click &amp; app switch</h4>
@@ -465,14 +479,15 @@
   </div>
 
   <!-- Scripts -->
-  <script src="js/brand-script.js?v=8"></script>
-  <script src="js/audio-engine.js?v=8"></script>
-  <script src="js/jellyfish3d.js?v=8"></script>
-  <script src="js/pet-dog.js?v=8"></script>
-  <script src="js/gesture-engine.js?v=8"></script>
-  <script src="js/hand-tracker.js?v=8"></script>
-  <script src="js/virtual-cursor.js?v=8"></script>
-  <script src="js/desktop-bridge.js?v=8"></script>
-  <script src="js/app.js?v=8"></script>
+  <script src="js/brand-script.js?v=9"></script>
+  <script src="js/audio-engine.js?v=9"></script>
+  <script src="js/jellyfish3d.js?v=9"></script>
+  <script src="js/pet-dog.js?v=9"></script>
+  <script src="js/gesture-engine.js?v=9"></script>
+  <script src="js/hand-tracker.js?v=9"></script>
+  <script src="js/virtual-cursor.js?v=9"></script>
+  <script src="js/desktop-bridge.js?v=9"></script>
+  <script src="js/voice-commands.js?v=9"></script>
+  <script src="js/app.js?v=9"></script>
 </body>
 </html>

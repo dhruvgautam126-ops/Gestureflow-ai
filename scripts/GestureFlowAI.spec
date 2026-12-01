@@ -9,16 +9,19 @@ mp_datas, mp_binaries, mp_hiddenimports = collect_all("mediapipe")
 cv2_datas, cv2_binaries, cv2_hiddenimports = collect_all("cv2")
 vosk_datas, vosk_binaries, vosk_hiddenimports = collect_all("vosk")
 
+vosk_model_dir = project_root / "models" / "vosk" / "model"
+
 datas = [
     (str(project_root / "models" / "gesture" / "gesture_recognizer.task"), "models/gesture"),
     (str(project_root / "models" / "gesture" / "pose_classifier.npz"), "models/gesture"),
     (str(project_root / "models" / "gesture" / "README.md"), "models/gesture"),
-    (str(project_root / "models" / "vosk" / "model"), "models/vosk/model"),
     (str(project_root / "gestureflow_ai" / "assets"), "gestureflow_ai/assets"),
     (str(project_root / "LICENSES"), "LICENSES"),
     (str(project_root / "README.md"), "."),
     (str(project_root / "GUIDE.md"), "."),
 ] + mp_datas + cv2_datas + vosk_datas
+if vosk_model_dir.is_dir():
+    datas.append((str(vosk_model_dir), "models/vosk/model"))
 
 a = Analysis(
     [str(project_root / "gestureflow_ai" / "__main__.py")],

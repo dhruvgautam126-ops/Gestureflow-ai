@@ -26,6 +26,7 @@ class VirtualCursor {
     this.targetX = this.x;
     this.targetY = this.y;
     this.visible = false;
+    this.enabled = true;
     this.isTouchPointer = false;
     this.touchHideTimer = null;
 
@@ -90,8 +91,8 @@ class VirtualCursor {
         radius: 8,
         maxRadius: 72,
         speed: 3.1,
-        color: "#00e5ff",
-        alpha: 0.55,
+        color: "#ffffff",
+        alpha: 0.45,
       });
     });
   }
@@ -139,7 +140,7 @@ class VirtualCursor {
             radius: 6,
             maxRadius: 52,
             speed: 3.2,
-            color: "#00e5ff",
+            color: "#ffffff",
             alpha: 0.5,
           });
         }
@@ -221,8 +222,15 @@ class VirtualCursor {
     this.targetY = Math.max(4, Math.min(window.innerHeight - 4, scaledY * window.innerHeight));
   }
 
+  setEnabled(flag) {
+    this.enabled = Boolean(flag);
+    if (!this.enabled) {
+      this.hide();
+    }
+  }
+
   updateFromHand(landmarks, evalResult, isMirrored = true, now = performance.now()) {
-    if (!landmarks || landmarks.length < 21) return;
+    if (!this.enabled || !landmarks || landmarks.length < 21) return;
 
     // Aim exclusively from the middle point of the palm (landmarks 0, 5, 9, 13, 17)
     // so opening fingers to form V or tapping thumb never pulls the cursor off target.
@@ -393,6 +401,7 @@ class VirtualCursor {
   }
 
   dispatchClick(type = "left", x = null, y = null) {
+    if (!this.enabled) return;
     const cx = x ?? this.x;
     const cy = y ?? this.y;
 
@@ -400,7 +409,7 @@ class VirtualCursor {
     this.flashClickRing();
 
     if (type === "left" || type === "double") {
-      const rippleColor = type === "left" ? "#00f0ff" : "#b84dff";
+      const rippleColor = type === "left" ? "#ffffff" : "#e2e8f0";
       this.createRipple(cx, cy, { radius: 10, maxRadius: 100, speed: 4.0, color: rippleColor, alpha: 0.85 });
 
       if (target) {
@@ -458,7 +467,7 @@ class VirtualCursor {
       radius: options.radius || 8,
       maxRadius: options.maxRadius || 78,
       speed: options.speed || 3.0,
-      color: options.color || "#00f0ff",
+      color: options.color || "#ffffff",
       alpha: options.alpha || 0.75,
       lineWidth: options.lineWidth || 2.0,
     });
