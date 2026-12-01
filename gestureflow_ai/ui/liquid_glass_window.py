@@ -1418,8 +1418,20 @@ class LiquidGlassWindow(DetectionWindow):
         except Exception:
             pass
         self._device_share_window = DeviceShareWindow(
-            self.parent, on_arm=self._arm_device_share_gesture
+            self.parent,
+            on_arm=self._arm_device_share_gesture,
+            on_caption=self._show_share_caption,
         )
+
+    def _show_share_caption(self, primary: str, secondary: str, picked: bool) -> None:
+        try:
+            self.gesture_caption_overlay.update_caption(
+                primary=primary,
+                secondary=secondary,
+                picked=bool(picked),
+            )
+        except Exception:
+            pass
 
     def _arm_device_share_gesture(self) -> bool:
         if self.camera.snapshot().state != "on":

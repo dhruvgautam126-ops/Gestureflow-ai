@@ -143,12 +143,14 @@ class DeviceShareReceiver:
         receive_directory: str | Path | None = None,
         port: int = SHARE_PORT,
         enable_discovery: bool = True,
+        allow_auto_grab_discovery: bool = False,
     ):
         self.code = ""
         self.address = ""
         self.port = 0
         self._requested_port = int(port)
         self._enable_discovery = bool(enable_discovery)
+        self._allow_auto_grab_discovery = bool(allow_auto_grab_discovery)
         self.receive_directory = Path(receive_directory or DEFAULT_RECEIVED_DIR).expanduser()
         self._server = None
         self._thread = None
@@ -412,11 +414,14 @@ class DeviceShareReceiver:
                         "port": self.port,
                     }
                     if grab is not None:
-                        payload["grab"] = {
+                        grab_payload = {
                             "filename": grab["filename"],
                             "size": grab["size"],
                             "title": grab.get("title", grab["filename"]),
                         }
+                        if self._allow_auto_grab_discovery and grab.get("code"):
+                            grab_payload["auto_code"] = grab["code"]
+                        payload["grab"] = grab_payload
                     reply = json.dumps(payload).encode("utf-8")
                     try:
                         sock.sendto(reply, addr)

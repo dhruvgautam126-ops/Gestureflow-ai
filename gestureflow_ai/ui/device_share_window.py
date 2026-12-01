@@ -43,26 +43,28 @@ RED = "#fb7185"
 class DeviceShareWindow(tk.Toplevel):
     """UI for same-network Wi-Fi push transfer & MateBook-style Air-Grab handoff."""
 
-    def __init__(self, parent, *, on_arm=None):
+    def __init__(self, parent, *, on_arm=None, on_caption=None):
         super().__init__(parent)
         self.parent = parent
         self._on_arm = on_arm
+        self._on_caption = on_caption
         self.title("GestureFlow AI · Wi-Fi File Handoff")
         self.geometry("650x790")
         self.minsize(580, 710)
         self.configure(bg=BG)
         self.transient(parent)
-        self.receiver = DeviceShareReceiver()
+        self.receiver = DeviceShareReceiver(allow_auto_grab_discovery=True)
         self.selected_file = tk.StringVar(value="No file selected")
         self.host = tk.StringVar()
         self.port = tk.StringVar(value="8765")
         self.code = tk.StringVar()
         self.status = tk.StringVar(
-            value="Choose Air-Grab to pick up any open file/page with your fist, or pair on Wi-Fi."
+            value="Connect IPs via Scan Wi-Fi, then use Open Hand / Closed Fist to Grab & Import."
         )
         self._show_code = tk.BooleanVar(value=True)
-        self._auto_close_grabbed = tk.BooleanVar(value=True)
+        self._auto_close_grabbed = tk.BooleanVar(value=False)
         self._auto_open_received = tk.BooleanVar(value=True)
+        self._auto_gesture_handoff = tk.BooleanVar(value=True)
         self._poll_id = None
         self._closed = False
         self._sending = False
@@ -80,6 +82,8 @@ class DeviceShareWindow(tk.Toplevel):
         self._direct_fist_hits = 0
         self._gesture_missing_since = None
         self._gesture_last_source_seq = None
+        self._passive_last_gesture = "UNKNOWN"
+        self._passive_last_action_at = 0.0
         self._pending_approval = None
         self._gesture_worker = threading.Thread(
             target=self._gesture_sender,
@@ -541,12 +545,25 @@ class DeviceShareWindow(tk.Toplevel):
             self.port.set(str(dev["port"]))
             grab = dev.get("grab")
             if grab:
-                self.status.set(
-                    f"Selected {dev['name']} holding '{grab['filename']}'. Enter Pickup Code, then click Paste & Open or Arm Fist→Open Paste."
-                )
+                auto_code = str(grab.get("auto_code", "")).strip()
+                if auto_code:
+                    self.code.set(auto_code)
+                    self.status.set(
+                        f"Connected to {dev['name']} holding '{grab['filename']}' (code auto-synced). "
+                        "Show Closed Fist -> Open Hand (or click Paste & Open) to import!"
+                    )
+                    self._emit_caption(
+                        f"READY TO IMPORT · {grab['filename']}",
+                        f"Open hand to import from {dev['name']}",
+                        False,
+                    )
+                else:
+                    self.status.set(
+                        f"Selected {dev['name']} holding '{grab['filename']}'. Enter Pickup Code, then click Paste & Open or Arm Fist→Open Paste."
+                    )
             else:
                 self.status.set(
-                    f"Selected {dev['name']} ({dev['host']}:{dev['port']}). Enter its pairing code to send."
+                    f"Connected to {dev['name']} ({dev['host']}:{dev['port']}). Open/Close hand to Air-Grab & Import."
                 )
 
     def _test_connection(self) -> None:
@@ -610,6 +627,8 @@ class DeviceShareWindow(tk.Toplevel):
         self._direct_fist_hits = 0
         self._gesture_missing_since = None
         self._gesture_last_source_seq = None
+        self._passive_last_gesture = "UNKNOWN"
+        self._passive_last_action_at = 0.0
         self.air_grab_arm_btn.configure(text="Cancel Air-Grab")
         self.status.set(
             "Air-Grab armed! Switch to any open file/page and show OPEN HAND → CLOSED FIST (or hold CLOSED FIST)."
@@ -670,7 +689,12 @@ class DeviceShareWindow(tk.Toplevel):
         self.receiver_button.configure(text="Stop receiving")
         self.copy_details_button.configure(state="normal")
         self.status.set(
-            f"Grabbed '{fname}'! Code: {code} (IP {addr}:{port}). Open fist on Laptop B to paste."
+            f"Grabbed '{fname}'! Code: {code} (IP {addr}:{port}). Open fist on Laptop B to import."
+        )
+        self._emit_caption(
+            f"AIR-GRABBED · {fname}",
+            f"Ready on {addr}:{port} · Open hand on Laptop B to import",
+            True,
         )
         try:
             if self.winfo_exists() and self.winfo_viewable():
@@ -718,6 +742,8 @@ class DeviceShareWindow(tk.Toplevel):
         self._direct_fist_hits = 0
         self._gesture_missing_since = None
         self._gesture_last_source_seq = None
+        self._passive_last_gesture = "UNKNOWN"
+        self._passive_last_action_at = 0.0
         self.paste_gesture_button.configure(text="Cancel Paste")
         self.status.set(
             "Paste armed! Show CLOSED FIST and open into OPEN HAND to download & open the file."
@@ -745,13 +771,21 @@ class DeviceShareWindow(tk.Toplevel):
             return
         self._start_pull_transfer(host, port, code)
 
+    def _emit_caption(self, primary: str, secondary: str, picked: bool = False) -> None:
+        if self._on_caption is not None:
+            try:
+                self._on_caption(primary, secondary, picked)
+            except Exception:
+                pass
+
     def _start_pull_transfer(self, host: str, port: int, code: str) -> None:
         if self._sending:
             return
         self._sending = True
         self.send_button.configure(state="disabled")
         self.paste_button.configure(state="disabled")
-        self.status.set(f"Pasting grabbed file from {host}:{port}…")
+        self.status.set(f"Importing file from {host}:{port}…")
+        self._emit_caption("IMPORTING FILE…", f"Receiving from {host}:{port}", True)
 
         def work():
             try:
@@ -829,9 +863,47 @@ class DeviceShareWindow(tk.Toplevel):
         self._direct_fist_hits = 0
         self._gesture_missing_since = None
         self._gesture_last_source_seq = None
+        self._passive_last_gesture = "UNKNOWN"
+        self._passive_last_action_at = 0.0
         self.gesture_button.configure(text="Cancel hand push")
         self.status.set("Show OPEN HAND → close into CLOSED FIST to hold the file.")
         self._preflight_check_target(target[0], target[1])
+
+    def _process_passive_auto_handoff(self, candidates, tracks) -> None:
+        """Zero-button Open/Close hand automation when IPs are connected."""
+        if not self._auto_gesture_handoff.get() or self._sending:
+            return
+        pairs = list(zip(candidates or (), tracks or ()))
+        if not pairs:
+            return
+        best = max(pairs, key=lambda pair: float(getattr(pair[0], "quality", 0.0)))
+        gesture = self._normalized_pair_gesture(best)
+        if gesture not in ("OPEN HAND", "CLOSED FIST"):
+            return
+
+        now = time.monotonic()
+        prev = self._passive_last_gesture
+        self._passive_last_gesture = gesture
+        if (now - self._passive_last_action_at) < 2.5:
+            return
+
+        host = self.host.get().strip()
+        code = self.code.get().strip()
+        try:
+            port = int(self.port.get().strip() or "8765")
+        except ValueError:
+            port = 8765
+
+        # Laptop B (Connected to Laptop A holding a file): Closed Fist -> Open Hand imports automatically
+        if host and code and prev == "CLOSED FIST" and gesture == "OPEN HAND":
+            self._passive_last_action_at = now
+            self._start_pull_transfer(host, port, code)
+            return
+
+        # Laptop A (Source): Open Hand -> Closed Fist grabs active/selected file without closing app
+        if prev == "OPEN HAND" and gesture == "CLOSED FIST":
+            self._passive_last_action_at = now
+            self._perform_air_grab(prefer_selected=True)
 
     @staticmethod
     def _normalized_pair_gesture(pair) -> str:
@@ -843,12 +915,14 @@ class DeviceShareWindow(tk.Toplevel):
 
     def process_hand_gestures(self, candidates, tracks, source_seq=None) -> None:
         """Consume gestures from one sticky hand track across push / grab / paste modes."""
-        if not self._gesture_armed or self._armed_target is None:
-            return
         if source_seq is not None:
             if source_seq == self._gesture_last_source_seq:
                 return
             self._gesture_last_source_seq = source_seq
+
+        if not self._gesture_armed or self._armed_target is None:
+            self._process_passive_auto_handoff(candidates, tracks)
+            return
 
         host, port, code, path = self._armed_target
         pairs = list(zip(candidates or (), tracks or ()))
@@ -1024,6 +1098,8 @@ class DeviceShareWindow(tk.Toplevel):
         self._direct_fist_hits = 0
         self._gesture_missing_since = None
         self._gesture_last_source_seq = None
+        self._passive_last_gesture = "UNKNOWN"
+        self._passive_last_action_at = 0.0
         if self.winfo_exists():
             self.gesture_button.configure(text="Arm hand push")
             self.air_grab_arm_btn.configure(text="Arm Air-Grab (Fist)")
@@ -1150,14 +1226,16 @@ class DeviceShareWindow(tk.Toplevel):
         if kind == "pull":
             if success:
                 saved_path = Path(message)
-                self.status.set(f"Pasted & saved: {saved_path}")
+                self.status.set(f"File imported & saved: {saved_path}")
+                self._emit_caption(f"FILE IMPORTED · {saved_path.name}", "Saved to Received folder", True)
                 if self._auto_open_received.get() and hasattr(os, "startfile"):
                     try:
                         os.startfile(str(saved_path))
                     except OSError:
                         pass
             else:
-                self.status.set(f"Paste failed: {message}")
+                self.status.set(f"Import failed: {message}")
+                self._emit_caption("IMPORT FAILED", message, False)
             return
         self.status.set(message if success else f"Transfer failed: {message}")
 
