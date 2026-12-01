@@ -1634,6 +1634,10 @@ class LiquidGlassWindow(DetectionWindow):
                     style="InnerActive.TLabel" if is_active else "InnerBody.TLabel",
                 )
 
+        # Feed live hand detections to the Wi-Fi Air-Grab / Push / Paste window even when
+        # the main window is minimized or in the background over another app.
+        self._process_device_share_gestures(hand_result)
+
         now = time.monotonic()
         if self.gesture_mouse.active:
             live_g, live_a, picked_g, picked_a, picked_fresh = (

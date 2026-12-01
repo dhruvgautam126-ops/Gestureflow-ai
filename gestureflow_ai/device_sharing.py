@@ -26,7 +26,7 @@ from urllib.parse import quote, unquote
 from gestureflow_ai.paths import get_app_root
 
 
-MAX_FILE_BYTES = 100 * 1024 * 1024
+MAX_FILE_BYTES = 500 * 1024 * 1024
 SHARE_PORT = 8765
 DISCOVERY_PORT = 8766
 DISCOVERY_MAGIC = b"GESTUREFLOW_DISCOVER_V1"
@@ -192,11 +192,8 @@ class DeviceShareReceiver:
                     self.end_headers()
                     self.wfile.write(payload)
                     self.wfile.flush()
+                    self.close_connection = True
                     if drain_body:
-                        try:
-                            self.connection.shutdown(socket.SHUT_WR)
-                        except OSError:
-                            pass
                         self._drain_small_body(limit=512 * 1024)
                 except OSError:
                     pass
@@ -239,6 +236,9 @@ class DeviceShareReceiver:
                         return
                     try:
                         size = src_path.stat().st_size
+                        if size <= 0 or size > MAX_FILE_BYTES:
+                            self._reply(413, f"Grabbed file exceeds {MAX_FILE_BYTES // (1024 * 1024)} MB limit")
+                            return
                         self.send_response(200)
                         self.send_header("Content-Type", "application/octet-stream")
                         self.send_header("Content-Length", str(size))
@@ -246,9 +246,10 @@ class DeviceShareReceiver:
                         self.send_header("Connection", "close")
                         self.end_headers()
                         with src_path.open("rb") as src:
-                            while chunk := src.read(1024 * 1024):
+                            while chunk := src.read(256 * 1024):
                                 self.wfile.write(chunk)
                         self.wfile.flush()
+                        self.close_connection = True
                     except OSError:
                         pass
                     return
@@ -750,14 +751,14 @@ def pull_grabbed_file(
         except ValueError:
             expected_size = 0
         if expected_size > MAX_FILE_BYTES:
-            raise RuntimeError("Grabbed file exceeds 100 MB limit")
+            raise RuntimeError(f"Grabbed file exceeds {MAX_FILE_BYTES // (1024 * 1024)} MB limit")
 
         written = 0
         with staged.open("xb") as out:
-            while chunk := response.read(1024 * 1024):
+            while chunk := response.read(256 * 1024):
                 written += len(chunk)
                 if written > MAX_FILE_BYTES:
-                    raise RuntimeError("Grabbed file exceeds 100 MB limit")
+                    raise RuntimeError(f"Grabbed file exceeds {MAX_FILE_BYTES // (1024 * 1024)} MB limit")
                 out.write(chunk)
         if written <= 0 or (expected_size > 0 and written != expected_size):
             raise RuntimeError("Incomplete file download during Air-Grab transfer")
