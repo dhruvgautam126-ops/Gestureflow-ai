@@ -1,6 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
 """PyInstaller specification for standalone GestureFlow AI Windows distribution."""
 
+import sys
 from pathlib import Path
 from PyInstaller.utils.hooks import collect_all
 
@@ -63,6 +64,7 @@ exe = EXE(
     upx=True,
     console=False,
 )
+icns_file = project_root / "gestureflow_ai" / "assets" / "GestureFlowAI.icns"
 coll = COLLECT(
     exe,
     a.binaries,
@@ -72,3 +74,17 @@ coll = COLLECT(
     upx_exclude=[],
     name="GestureFlowAI",
 )
+if sys.platform == "darwin":
+    app = BUNDLE(
+        coll,
+        name="GestureFlow AI.app",
+        icon=str(icns_file) if icns_file.is_file() else None,
+        bundle_identifier="com.gestureflow.ai",
+        info_plist={
+            "CFBundleDisplayName": "GestureFlow AI",
+            "CFBundleShortVersionString": "2.0.1",
+            "NSHighResolutionCapable": True,
+            "NSCameraUsageDescription": "GestureFlow AI uses your Mac camera for hand-gesture control and Air-Grab.",
+            "NSMicrophoneUsageDescription": "GestureFlow AI uses microphone audio for voice commands and OpenWhispr.",
+        },
+    )

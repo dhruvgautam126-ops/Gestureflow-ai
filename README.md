@@ -81,7 +81,7 @@ Double-click **`Run_GestureFlow_AI.bat`** on Windows (or pass `--console`) or ru
 python -m gestureflow_ai
 ```
 
-Install dependencies from [`requirements.txt`](requirements.txt) (`pip install -r requirements.txt`). For macOS Apple Silicon, see [`requirements-macos.txt`](requirements-macos.txt) and [`scripts/build_macos_app.sh`](scripts/build_macos_app.sh). Prebuilt desktop/Android CI packages (`.exe` ZIP, macOS `.app` ZIP, Android `.apk`) are configured in [`.github/workflows/build-releases.yml`](.github/workflows/build-releases.yml).
+Install dependencies from [`requirements.txt`](requirements.txt) (`pip install -r requirements.txt`). For macOS Apple Silicon, see [`requirements-macos.txt`](requirements-macos.txt) and [`scripts/build_macos_app.sh`](scripts/build_macos_app.sh). Prebuilt packages (**Windows, macOS, Android Mobile/Tablet APK, iOS Mobile/iPad IPA, and Complete Archive**) are published in [GitHub Releases](https://github.com/dhruvgautam126-ops/Gestureflow-ai/releases/latest) and indexed in [`releases/README.md`](releases/README.md).
 
 ### 2. Android & iOS Mobile Apps (Same Controls + Background Cursor Mode)
 
