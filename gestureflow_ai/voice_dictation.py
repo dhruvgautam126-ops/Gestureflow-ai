@@ -26,6 +26,12 @@ VOICE_WISPR_OPEN_PHRASES: tuple[str, ...] = (
     "open open whisper",
     "open whispr",
     "whispr open",
+    "open vesper",
+    "vesper open",
+    "open with spear",
+    "open with severe",
+    "open this per",
+    "open whisp",
     "start wispr",
     "start whisper",
 )
@@ -37,6 +43,14 @@ VOICE_WISPR_CLOSE_PHRASES: tuple[str, ...] = (
     "whisper close",
     "close whispr",
     "whispr close",
+    "close vesper",
+    "vesper close",
+    "close with spear",
+    "close with severe",
+    "close this per",
+    "close with her",
+    "clothes whisper",
+    "closed whisper",
     "stop wispr",
     "stop whisper",
 )
@@ -49,8 +63,20 @@ _LEADING_OPEN_PAIR_WORDS: frozenset[tuple[str, str]] = frozenset(
         ("whisper", "open"),
         ("open", "whispr"),
         ("whispr", "open"),
+        ("open", "vesper"),
+        ("vesper", "open"),
+        ("open", "whisp"),
         ("start", "wispr"),
         ("start", "whisper"),
+    }
+)
+
+_LEADING_OPEN_TRIPLE_WORDS: frozenset[tuple[str, str, str]] = frozenset(
+    {
+        ("open", "with", "spear"),
+        ("open", "with", "severe"),
+        ("open", "this", "per"),
+        ("open", "with", "her"),
     }
 )
 
@@ -62,8 +88,80 @@ _TRAILING_CLOSE_PAIR_WORDS: frozenset[tuple[str, str]] = frozenset(
         ("whisper", "close"),
         ("close", "whispr"),
         ("whispr", "close"),
+        ("close", "vesper"),
+        ("vesper", "close"),
+        ("close", "whisp"),
+        ("close", "crisper"),
+        ("close", "prosper"),
+        ("clothes", "whisper"),
+        ("closed", "whisper"),
         ("stop", "wispr"),
         ("stop", "whisper"),
+        ("stop", "vesper"),
+    }
+)
+
+_TRAILING_CLOSE_TRIPLE_WORDS: frozenset[tuple[str, str, str]] = frozenset(
+    {
+        ("close", "with", "spear"),
+        ("close", "with", "severe"),
+        ("close", "this", "per"),
+        ("close", "is", "per"),
+        ("close", "with", "her"),
+        ("close", "we", "spur"),
+        ("clothes", "with", "spear"),
+        ("clothes", "with", "severe"),
+        ("closed", "with", "spear"),
+        ("stop", "with", "spear"),
+    }
+)
+
+_CONTRACTION_MAP: dict[str, str] = {
+    "im": "I'm",
+    "ive": "I've",
+    "ill": "I'll",
+    "id": "I'd",
+    "dont": "don't",
+    "cant": "can't",
+    "wont": "won't",
+    "didnt": "didn't",
+    "doesnt": "doesn't",
+    "isnt": "isn't",
+    "wasnt": "wasn't",
+    "werent": "weren't",
+    "hasnt": "hasn't",
+    "havent": "haven't",
+    "hadnt": "hadn't",
+    "couldnt": "couldn't",
+    "wouldnt": "wouldn't",
+    "shouldnt": "shouldn't",
+    "youre": "you're",
+    "youve": "you've",
+    "youll": "you'll",
+    "theyre": "they're",
+    "theyve": "they've",
+    "theyll": "they'll",
+    "weve": "we've",
+    "thats": "that's",
+    "whats": "what's",
+    "heres": "here's",
+    "theres": "there's",
+    "wheres": "where's",
+    "lets": "let's",
+}
+
+
+_FORCE_CLOSE_TRAILING_PAIRS: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("close", "with"),
+        ("close", "this"),
+        ("close", "is"),
+        ("clothes", "with"),
+        ("closed", "with"),
+        ("stop", "with"),
+        ("with", "spear"),
+        ("with", "severe"),
+        ("this", "per"),
     }
 )
 
@@ -118,21 +216,74 @@ def compute_rms_level(pcm_int16: bytes) -> float:
 
 
 def has_close_wispr_suffix(text: str) -> bool:
-    """Return True if the last two spoken words are 'close wispr' / 'wispr close' (or whisper)."""
+    """Return True if trailing tokens are 'close wispr' / 'wispr close' (or common Vosk phonetics)."""
     tokens = [_norm_token(w) for w in str(text or "").split()]
     tokens = [t for t in tokens if t]
-    if len(tokens) < 2:
-        return False
-    return (tokens[-2], tokens[-1]) in _TRAILING_CLOSE_PAIR_WORDS
+    if len(tokens) >= 3 and (tokens[-3], tokens[-2], tokens[-1]) in _TRAILING_CLOSE_TRIPLE_WORDS:
+        return True
+    if len(tokens) >= 2 and (tokens[-2], tokens[-1]) in _TRAILING_CLOSE_PAIR_WORDS:
+        return True
+    return False
 
 
-def clean_dictation_transcript(text: str) -> tuple[str, bool]:
+def polish_dictation_grammar(text: str) -> str:
+    """Clean ASR casing, English contractions, pronoun 'I', and common tech terms."""
+    cleaned = re.sub(r"\s+", " ", str(text or "")).strip()
+    if not cleaned:
+        return ""
+
+    # Strip hesitant noise fillers at utterance start/end when isolated
+    tokens = cleaned.split(" ")
+    while tokens and _norm_token(tokens[0]) in ("uh", "um", "erm"):
+        tokens.pop(0)
+    while tokens and _norm_token(tokens[-1]) in ("uh", "um", "erm"):
+        tokens.pop()
+    if not tokens:
+        return ""
+
+    cleaned = " ".join(tokens)
+    cleaned = re.sub(r"\b(?:gesture\s*flow)\b", "GestureFlow", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\b(?:open\s+wispr|open\s+whisper)\b", "OpenWhispr", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\b(?:wispr)\b", "Wispr", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\b(open|on|in|from|to|check)\s+get\s+up\b", r"\1 GitHub", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\bi\s+(am|have|will|would|had)\b", lambda m: f"I {m.group(1)}", cleaned)
+    cleaned = re.sub(r"\bi\s+(m|ve|ll|d)\b", lambda m: f"I'{m.group(1)}", cleaned)
+
+    out_words: list[str] = []
+    for raw_w in cleaned.split(" "):
+        m = re.match(r"^([^A-Za-z0-9']*)([A-Za-z0-9']+)([^A-Za-z0-9']*)$", raw_w)
+        if not m:
+            out_words.append(raw_w)
+            continue
+        pre, core, post = m.groups()
+        low = core.lower()
+        if low == "i":
+            fixed = "I"
+        elif low in _CONTRACTION_MAP:
+            fixed = _CONTRACTION_MAP[low]
+        elif low == "ok":
+            fixed = "OK"
+        else:
+            fixed = core
+        out_words.append(f"{pre}{fixed}{post}")
+
+    result = " ".join(out_words).strip()
+    if result and result[0].isalpha():
+        result = result[0].upper() + result[1:]
+    return result
+
+
+def clean_dictation_transcript(
+    text: str,
+    *,
+    force_close_strip: bool = False,
+    apply_grammar: bool = False,
+) -> tuple[str, bool]:
     """Remove leading 'open wispr' and trailing 'close wispr' / 'wispr close' commands.
 
     Crucially, if a recording ends via the 5-7s silence timeout without the stop command
-    at the end, normal trailing words are preserved untouched. Only a matching trailing
-    stop phrase ('close wispr' / 'wispr close' / 'close whisper' / 'whisper close')
-    is removed.
+    at the end, normal trailing words are preserved untouched unless ``force_close_strip``
+    indicates the separate close-command grammar recognizer matched.
 
     Returns ``(cleaned_text, stopped_by_command)``.
     """
@@ -140,34 +291,69 @@ def clean_dictation_transcript(text: str) -> tuple[str, bool]:
     if not raw_words:
         return "", False
 
-    # Build filtered list of non-empty normalized tokens paired with raw words
     words = [w for w in raw_words if w]
 
-    # Strip repeated/leading 'open wispr' / 'wispr open' commands captured at utterance start
-    while len(words) >= 2:
-        t0, t1 = _norm_token(words[0]), _norm_token(words[1])
-        if (t0, t1) in _LEADING_OPEN_PAIR_WORDS:
-            words = words[2:]
-            continue
-        if len(words) >= 3 and t0 == "open" and (t1, _norm_token(words[2])) in _LEADING_OPEN_PAIR_WORDS:
-            words = words[3:]
+    # Strip repeated/leading 'open wispr' / 'open with spear' commands captured at start
+    while words:
+        if len(words) >= 3:
+            t0, t1, t2 = _norm_token(words[0]), _norm_token(words[1]), _norm_token(words[2])
+            if (t0, t1, t2) in _LEADING_OPEN_TRIPLE_WORDS:
+                words = words[3:]
+                continue
+            if t0 == "open" and (t1, t2) in _LEADING_OPEN_PAIR_WORDS:
+                words = words[3:]
+                continue
+        if len(words) >= 2:
+            t0, t1 = _norm_token(words[0]), _norm_token(words[1])
+            if (t0, t1) in _LEADING_OPEN_PAIR_WORDS:
+                words = words[2:]
+                continue
+        if len(words) >= 1 and _norm_token(words[0]) in ("wispr", "whisper", "whispr", "vesper"):
+            words = words[1:]
             continue
         break
 
     # Check if the utterance ends with a close-wispr command before doing any stripping
     stopped_by_command = False
-    while len(words) >= 2:
-        n1, n2 = _norm_token(words[-2]), _norm_token(words[-1])
-        if (n1, n2) in _TRAILING_CLOSE_PAIR_WORDS:
-            words = words[:-2]
-            stopped_by_command = True
-            # Also trim stray trailing punctuation on the newly exposed final word if only a comma
-            if words and words[-1].endswith(","):
-                words[-1] = words[-1].rstrip(",")
-            continue
+    while words:
+        if len(words) >= 3:
+            n1, n2, n3 = _norm_token(words[-3]), _norm_token(words[-2]), _norm_token(words[-1])
+            if (n1, n2, n3) in _TRAILING_CLOSE_TRIPLE_WORDS:
+                words = words[:-3]
+                stopped_by_command = True
+                continue
+        if len(words) >= 2:
+            n1, n2 = _norm_token(words[-2]), _norm_token(words[-1])
+            if (n1, n2) in _TRAILING_CLOSE_PAIR_WORDS:
+                words = words[:-2]
+                stopped_by_command = True
+                if words and words[-1].endswith(","):
+                    words[-1] = words[-1].rstrip(",")
+                continue
+        if force_close_strip and not stopped_by_command:
+            if len(words) >= 2 and (_norm_token(words[-2]), _norm_token(words[-1])) in _FORCE_CLOSE_TRAILING_PAIRS:
+                words = words[:-2]
+                stopped_by_command = True
+                continue
+            if _norm_token(words[-1]) in (
+                "close",
+                "stop",
+                "wispr",
+                "whisper",
+                "vesper",
+                "spear",
+                "severe",
+            ):
+                words.pop()
+                continue
         break
 
+    if force_close_strip:
+        stopped_by_command = True
+
     cleaned = re.sub(r"\s+", " ", " ".join(words)).strip()
+    if apply_grammar and cleaned:
+        cleaned = polish_dictation_grammar(cleaned)
     return cleaned, stopped_by_command
 
 

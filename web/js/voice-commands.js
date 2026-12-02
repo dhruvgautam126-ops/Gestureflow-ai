@@ -30,7 +30,7 @@
     text = text.replace(/[^a-z0-9\s]/g, " ");
     text = text.replace(/\s+/g, " ").trim();
     text = text
-      .replace(/\b(?:whisper|wispar|vesper|vissper|visper|whisp)\b/g, "wispr")
+      .replace(/\b(?:whisper|wispar|vesper|vissper|visper|whisp|with\s+spear|with\s+severe|this\s+per|with\s+her)\b/g, "wispr")
       .replace(/\b(?:gesture\s*flow|just\s*a\s*flow)\b/g, "gestureflow")
       .replace(/\b(?:a\s+i|eye)\b/g, "ai");
     return text;
@@ -117,14 +117,22 @@
 
   function cleanDictationText(raw) {
     let text = String(raw || "").trim();
-    text = text.replace(/^(?:open\s+(?:wispr|whisper)|(?:wispr|whisper)\s+open)\b[\s,.:;-]*/i, "");
-    const closeMatch = text.match(/[\s,.:;-]*(?:close\s+(?:wispr|whisper)|(?:wispr|whisper)\s+close)[.!?]*$/i);
+    text = text.replace(/^(?:open\s+(?:wispr|whisper|vesper|with\s+spear|with\s+severe|this\s+per)|(?:wispr|whisper|vesper)\s+open)\b[\s,.:;-]*/i, "");
+    const closeMatch = text.match(/[\s,.:;-]*(?:(?:close|stop|clothes|closed)\s+(?:wispr|whisper|vesper|with\s+spear|with\s+severe|this\s+per|with\s+her)|(?:wispr|whisper)\s+close)[.!?]*$/i);
     let closedByCommand = false;
     if (closeMatch) {
       closedByCommand = true;
       text = text.slice(0, closeMatch.index).trim();
     }
-    return { text: text.trim(), closedByCommand };
+    text = text
+      .replace(/\bi\b/g, "I")
+      .replace(/\b(im)\b/gi, "I'm")
+      .replace(/\b(dont)\b/gi, "don't")
+      .replace(/\b(cant)\b/gi, "can't")
+      .replace(/\b(wont)\b/gi, "won't")
+      .replace(/\s+/g, " ")
+      .trim();
+    return { text, closedByCommand };
   }
 
   class MobileVoiceController {

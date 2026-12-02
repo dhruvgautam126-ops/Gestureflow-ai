@@ -1043,6 +1043,7 @@ class TestOfflineVoiceAndTray(unittest.TestCase):
             clean_dictation_transcript,
             compute_rms_level,
             has_close_wispr_suffix,
+            polish_dictation_grammar,
         )
 
         # Leading open command + trailing close command both removed cleanly
@@ -1058,6 +1059,20 @@ class TestOfflineVoiceAndTray(unittest.TestCase):
         cleaned3, by_cmd3 = clean_dictation_transcript("open wispr meet me at five thirty")
         self.assertEqual(cleaned3, "meet me at five thirty")
         self.assertFalse(by_cmd3)
+
+        # Common Vosk phonetic variants for "open wispr" and "close wispr" match on 1st attempt
+        self.assertEqual(parse_voice_phrase("open with spear", 0.90), "wispr_open")
+        self.assertEqual(parse_voice_phrase("close with severe", 0.90), "wispr_close")
+        self.assertTrue(has_close_wispr_suffix("send report close with spear"))
+        self.assertTrue(has_close_wispr_suffix("all done close with severe"))
+
+        cleaned4, by_cmd4 = clean_dictation_transcript(
+            "open with spear i need to check open get up and dont stop close with severe",
+            apply_grammar=True,
+        )
+        self.assertTrue(by_cmd4)
+        self.assertEqual(cleaned4, "I need to check open GitHub and don't stop")
+        self.assertEqual(polish_dictation_grammar("im testing dont skip"), "I'm testing don't skip")
 
         self.assertTrue(has_close_wispr_suffix("finished typing close wispr"))
         self.assertTrue(has_close_wispr_suffix("whisper close."))

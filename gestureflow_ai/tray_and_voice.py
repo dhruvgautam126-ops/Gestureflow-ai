@@ -181,9 +181,14 @@ def build_vosk_command_grammar() -> list[str]:
     grammar: list[str] = []
     for raw in (
         "open whisper",
+        "open with spear",
+        "open with severe",
         "whisper open",
         "close whisper",
+        "close with spear",
+        "close with severe",
         "whisper close",
+        "stop whisper",
         "gesture flow arise",
         "gesture flow close",
         "gesture flow mini",
@@ -275,11 +280,15 @@ def parse_voice_phrase(
         return "wispr_close"
 
     words = normalized.split()
-    if any(w in ("wispr", "whisper", "whispr") for w in words):
-        if any(w in ("close", "stop") for w in words):
+    if any(w in ("wispr", "whisper", "whispr", "vesper", "whisp") for w in words):
+        if any(w in ("close", "clothes", "closed", "stop") for w in words):
             return "wispr_close"
         if any(w in ("open", "start") for w in words):
             return "wispr_open"
+    if any(p in normalized for p in ("open with spear", "open with severe", "open this per", "open with her")):
+        return "wispr_open"
+    if any(p in normalized for p in ("close with spear", "close with severe", "close this per", "close with her")):
+        return "wispr_close"
 
     # 2. Camera selection ("select the camera number 1", "camera 0", "camera number one")
     if "camera" in words:
@@ -853,7 +862,8 @@ class TrayVoiceController:
             return None, 16000
 
         def _usable_sr(dev_idx: int | None, info: dict) -> int | None:
-            for rate in (16000, int(round(float(info.get("default_samplerate", 44100) or 44100))), 44100, 48000):
+            native_rate = int(round(float(info.get("default_samplerate", 44100) or 44100)))
+            for rate in (native_rate, 48000, 44100, 16000):
                 try:
                     sd.check_input_settings(device=dev_idx, samplerate=rate, channels=1, dtype="int16")
                     return rate
@@ -904,6 +914,22 @@ class TrayVoiceController:
             model = vosk.Model(model_dir)
             grammar_json = json.dumps(build_vosk_command_grammar())
             cmd_rec = vosk.KaldiRecognizer(model, 16000, grammar_json)
+            wispr_close_grammar = json.dumps(
+                [
+                    "close whisper",
+                    "whisper close",
+                    "close with spear",
+                    "close with severe",
+                    "close this per",
+                    "close with her",
+                    "clothes whisper",
+                    "closed whisper",
+                    "stop whisper",
+                    "stop listening",
+                    "[unk]",
+                ]
+            )
+            wispr_close_rec = vosk.KaldiRecognizer(model, 16000, wispr_close_grammar)
             rec = vosk.KaldiRecognizer(model, 16000)
         except Exception as exc:
             self.voice_available = False
@@ -939,19 +965,34 @@ class TrayVoiceController:
         dictation_chunks: list[str] = []
         last_partial = ""
         dictation_last_activity = 0.0
+        dictation_bleed_guard_until = 0.0
+        dictation_speech_hold_until = 0.0
 
-        def _commit_dictation(trailing: str = "", *, reason: str = "timeout") -> None:
-            nonlocal last_partial, dictation_last_activity
+        def _commit_dictation(
+            trailing: str = "",
+            *,
+            reason: str = "timeout",
+            force_close_strip: bool = False,
+        ) -> None:
+            nonlocal last_partial, dictation_last_activity, dictation_bleed_guard_until, dictation_speech_hold_until
             combined = " ".join(part for part in (*dictation_chunks, trailing) if part).strip()
-            cleaned, stopped_by_cmd = clean_dictation_transcript(combined)
+            cleaned, stopped_by_cmd = clean_dictation_transcript(
+                combined,
+                force_close_strip=force_close_strip,
+                apply_grammar=True,
+            )
             dictation_chunks.clear()
             last_partial = ""
             dictation_last_activity = 0.0
+            dictation_bleed_guard_until = 0.0
+            dictation_speech_hold_until = 0.0
             self.dictation_active = False
             self._dictation_start_requested = False
             self._dictation_stop_requested = False
             self._current_rms_level = 0.0
             self._last_voice_action_time = time.monotonic()
+            wispr_close_rec.Reset()
+            cmd_rec.Reset()
             rec.Reset()
             self._events.put(
                 TrayVoiceEvent(
@@ -981,10 +1022,13 @@ class TrayVoiceController:
                         dictation_chunks.clear()
                         last_partial = ""
                         dictation_last_activity = now
+                        dictation_bleed_guard_until = now + 0.14
+                        dictation_speech_hold_until = now + 0.40
                         self.dictation_active = True
                         self._dictation_stop_requested = False
                         self._current_rms_level = 0.0
                         cmd_rec.Reset()
+                        wispr_close_rec.Reset()
                         rec.Reset()
                         if emit_open:
                             self._events.put(TrayVoiceEvent(kind="wispr", action="open"))
@@ -1016,19 +1060,26 @@ class TrayVoiceController:
 
                     now = time.monotonic()
                     if self.dictation_active:
+                        if now < dictation_bleed_guard_until:
+                            continue
                         rms = compute_rms_level(chunk)
                         self._current_rms_level = rms
-                        if rms >= 0.025:
+                        if rms >= 0.020:
                             dictation_last_activity = now
+                            dictation_speech_hold_until = now + 0.55
 
-                        if rec.AcceptWaveform(chunk):
+                        # Noise gate: feed true zero silence during quiet fan/room hum gaps
+                        # so Kaldi doesn't hallucinate words the user never spoke.
+                        dict_chunk = chunk if (rms >= 0.012 or now <= dictation_speech_hold_until) else (b"\x00" * len(chunk))
+
+                        if rec.AcceptWaveform(dict_chunk):
                             res = json.loads(rec.Result() or "{}")
                             seg = str(res.get("text", "")).strip()
                             if seg:
                                 dictation_last_activity = now
                                 last_partial = ""
                                 if has_close_wispr_suffix(seg):
-                                    _commit_dictation(seg, reason="command")
+                                    _commit_dictation(seg, reason="command", force_close_strip=True)
                                     continue
                                 dictation_chunks.append(seg)
                         else:
@@ -1039,8 +1090,22 @@ class TrayVoiceController:
                                     last_partial = ptxt
                                     dictation_last_activity = now
                                 if has_close_wispr_suffix(ptxt):
-                                    _commit_dictation(ptxt, reason="command")
+                                    tail = str(json.loads(rec.FinalResult() or "{}").get("text", "")).strip()
+                                    _commit_dictation(tail or ptxt, reason="command", force_close_strip=True)
                                     continue
+
+                        # Parallel fast grammar check so "close wispr" works cleanly on first attempt
+                        close_final = bool(wispr_close_rec.AcceptWaveform(chunk))
+                        close_res = (
+                            json.loads(wispr_close_rec.Result() or "{}")
+                            if close_final
+                            else json.loads(wispr_close_rec.PartialResult() or "{}")
+                        )
+                        close_txt = str(close_res.get("text" if close_final else "partial", "")).replace("[unk]", " ").strip()
+                        if close_txt and parse_voice_phrase(close_txt, confidence=0.95, min_confidence=0.22) == "wispr_close":
+                            tail = str(json.loads(rec.FinalResult() or "{}").get("text", "")).strip()
+                            _commit_dictation(tail or last_partial, reason="command", force_close_strip=True)
+                            continue
 
                         if (now - dictation_last_activity) >= self.dictation_silence_timeout:
                             tail = str(json.loads(rec.FinalResult() or "{}").get("text", "")).strip()
@@ -1076,17 +1141,20 @@ class TrayVoiceController:
                     if action is None:
                         continue
                     if action == "wispr_open":
-                        if (now - self._last_voice_action_time) < 0.7:
+                        if (now - self._last_voice_action_time) < 0.45:
                             cmd_rec.Reset()
                             continue
                         self._last_voice_action_time = now
                         dictation_chunks.clear()
                         last_partial = ""
                         dictation_last_activity = now
+                        dictation_bleed_guard_until = now + 0.10
+                        dictation_speech_hold_until = now + 0.45
                         self.dictation_active = True
                         self._dictation_stop_requested = False
                         self._current_rms_level = 0.0
                         cmd_rec.Reset()
+                        wispr_close_rec.Reset()
                         rec.Reset()
                         self._events.put(
                             TrayVoiceEvent(
