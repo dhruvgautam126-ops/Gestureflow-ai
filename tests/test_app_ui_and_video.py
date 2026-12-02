@@ -935,6 +935,10 @@ class TestOfflineVoiceAndTray(unittest.TestCase):
         for wake in ("arise", "a rise", "arrive", "arrived", "uh rise", "her eyes", "a rice"):
             self.assertEqual(parse_voice_phrase(wake, 0.80), "show")
         self.assertEqual(parse_voice_phrase("display", 0.88), "guide_open")
+        self.assertEqual(parse_voice_phrase("open gestures", 0.88), "tab_gestures")
+        self.assertEqual(parse_voice_phrase("open specs", 0.88), "tab_specs")
+        self.assertEqual(parse_voice_phrase("open tune", 0.88), "tab_tune")
+        self.assertEqual(parse_voice_phrase("open share drop", 0.88), "share_open")
         self.assertEqual(parse_voice_phrase("open repositories", 0.88), "repo_open")
         self.assertIsNone(parse_voice_phrase("GestureFlow arise", 0.45))
         self.assertIsNone(parse_voice_phrase("random background speech", 0.99))

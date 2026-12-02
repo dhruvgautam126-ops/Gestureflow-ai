@@ -1497,6 +1497,18 @@ class LiquidGlassWindow(DetectionWindow):
                     self._expand_window()
                 elif ev.action == "guide_open":
                     self._open_expo_guide()
+                elif ev.action == "tab_gestures":
+                    self._restore_from_tray(to_mini=False)
+                    self._select_info_tab("gestures")
+                elif ev.action == "tab_specs":
+                    self._restore_from_tray(to_mini=False)
+                    self._select_info_tab("specs")
+                elif ev.action == "tab_tune":
+                    self._restore_from_tray(to_mini=False)
+                    self._select_info_tab("tune")
+                elif ev.action == "share_open":
+                    self._restore_from_tray(to_mini=False)
+                    self._open_device_share()
                 elif ev.action == "repo_open":
                     self._open_repository_page()
                 elif ev.action == "show":

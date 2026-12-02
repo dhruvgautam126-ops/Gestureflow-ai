@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_service_desc">Enables the GestureFlow AI floating white cursor dot, hand-gesture click/scroll gestures, and OpenWhispr voice dictation across Android apps.</string>
+</resources>

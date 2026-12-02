@@ -177,6 +177,12 @@ VOICE_CONTROL_PHRASES: tuple[str, ...] = (
     "display",
     "show guide",
     "open guide",
+    "open gestures",
+    "open specs",
+    "open settings",
+    "open tune",
+    "open share",
+    "open share drop",
     "repository",
     "repositories",
     "open repositories",
@@ -184,8 +190,33 @@ VOICE_CONTROL_PHRASES: tuple[str, ...] = (
 )
 
 
+_VOSK_NOISE_FILTER_PHRASES: frozenset[str] = frozenset(
+    {
+        "gesture arise gestureflow",
+        "a rise",
+        "a rice",
+        "her eyes",
+        "are eyes",
+        "uh rise",
+        "high rise",
+        "in the mic arise",
+        "clothes",
+        "clothes whisper",
+        "ex it",
+        "shut down gestureflow",
+        "open with spear",
+        "open with severe",
+        "open this per",
+        "close with spear",
+        "close with severe",
+        "close this per",
+        "close with her",
+    }
+)
+
+
 def build_vosk_command_grammar() -> list[str]:
-    """Return in-vocabulary command phrases + [unk] for Vosk KaldiRecognizer."""
+    """Return crisp, in-vocabulary command phrases + [unk] for Vosk KaldiRecognizer."""
     tokens_to_replace = {
         "gestureflow": "gesture flow",
         "wispr": "whisper",
@@ -201,24 +232,27 @@ def build_vosk_command_grammar() -> list[str]:
     grammar: list[str] = []
     for raw in (
         "open whisper",
-        "open with spear",
-        "open with severe",
         "whisper open",
+        "start whisper",
         "close whisper",
-        "close with spear",
-        "close with severe",
         "whisper close",
         "stop whisper",
         "gesture flow arise",
         "gesture flow close",
         "gesture flow mini",
         "gesture flow open",
+        "open guide",
+        "show guide",
+        "display guide",
+        "open display",
         *VOICE_CONTROL_PHRASES,
         *VOICE_ARISE_PHRASES,
         *VOICE_CLOSE_PHRASES,
         *VOICE_MINI_PHRASES,
         *VOICE_EXIT_PHRASES,
     ):
+        if raw.lower().strip() in _VOSK_NOISE_FILTER_PHRASES:
+            continue
         words = [tokens_to_replace.get(w, w) for w in raw.lower().split()]
         phrase = " ".join(words).strip()
         if phrase and phrase not in seen:
@@ -362,9 +396,17 @@ def parse_voice_phrase(
     if any(w in ("expand", "expanded", "maximize", "maximise") for w in words):
         return "expand"
 
-    # 7. Display / Guide & Repository
+    # 7. Display / Guide, Tabs, Share Drop & Repository
     if "display" in words or "guide" in words:
         return "guide_open"
+    if "gestures" in words and ("open" in words or "show" in words):
+        return "tab_gestures"
+    if any(w in ("specs", "settings") for w in words) and ("open" in words or "show" in words):
+        return "tab_specs"
+    if "tune" in words and ("open" in words or "show" in words):
+        return "tab_tune"
+    if "share" in words and ("open" in words or "drop" in words):
+        return "share_open"
     if any(w in ("repository", "repositories", "repo") for w in words) or (
         "github" in words and ("open" in words or len(words) <= 2)
     ):
@@ -959,6 +1001,32 @@ class TrayVoiceController:
                 return default_in, rate
         return None, 16000
 
+    @staticmethod
+    def _winmm_default_input_name() -> str:
+        """Query Windows WinMM default microphone name cleanly without touching PortAudio."""
+        if sys.platform != "win32":
+            return ""
+        try:
+            import ctypes
+
+            class _WaveInCapsW(ctypes.Structure):
+                _fields_ = [
+                    ("wMid", ctypes.c_ushort),
+                    ("wPid", ctypes.c_ushort),
+                    ("vDriverVersion", ctypes.c_uint),
+                    ("szPname", ctypes.c_wchar * 32),
+                    ("dwFormats", ctypes.c_uint),
+                    ("wChannels", ctypes.c_ushort),
+                    ("wReserved1", ctypes.c_ushort),
+                ]
+
+            caps = _WaveInCapsW()
+            if ctypes.windll.winmm.waveInGetDevCapsW(0, ctypes.byref(caps), ctypes.sizeof(caps)) == 0:
+                return str(caps.szPname or "").strip()
+        except Exception:
+            pass
+        return ""
+
     def _run_vosk_listener(self, model_dir: str) -> None:
         """Millisecond-latency offline streaming STT via Vosk + sounddevice."""
         try:
@@ -970,22 +1038,18 @@ class TrayVoiceController:
             model = vosk.Model(model_dir)
             grammar_json = json.dumps(build_vosk_command_grammar())
             cmd_rec = vosk.KaldiRecognizer(model, 16000, grammar_json)
+            cmd_rec.SetWords(True)
             wispr_close_grammar = json.dumps(
                 [
                     "close whisper",
                     "whisper close",
-                    "close with spear",
-                    "close with severe",
-                    "close this per",
-                    "close with her",
-                    "clothes whisper",
-                    "closed whisper",
                     "stop whisper",
                     "stop listening",
                     "[unk]",
                 ]
             )
             wispr_close_rec = vosk.KaldiRecognizer(model, 16000, wispr_close_grammar)
+            wispr_close_rec.SetWords(True)
             rec = vosk.KaldiRecognizer(model, 16000)
         except Exception as exc:
             self.voice_available = False
@@ -993,8 +1057,6 @@ class TrayVoiceController:
             self.last_status_reason = str(exc)
             return
 
-        dev_idx, cap_rate = self._select_vosk_input_device(sd)
-        block_frames = max(640, int(round(cap_rate * 0.08)))
         audio_q: queue.Queue[bytes] = queue.Queue(maxsize=48)
 
         def _callback(indata, _frames, _time_info, status) -> None:
@@ -1007,17 +1069,6 @@ class TrayVoiceController:
             except queue.Full:
                 pass
 
-        self.voice_available = True
-        self.voice_listening = self.voice_enabled
-        self._events.put(
-            TrayVoiceEvent(
-                kind="status",
-                voice_available=True,
-                voice_listening=self.voice_enabled,
-                reason="",
-            )
-        )
-
         dictation_chunks: list[str] = []
         last_partial = ""
         dictation_last_activity = 0.0
@@ -1025,6 +1076,35 @@ class TrayVoiceController:
         dictation_speech_hold_until = 0.0
         cmd_last_partial = ""
         cmd_partial_changed_at = 0.0
+        status_emitted = False
+
+        _grammar_phrases = build_vosk_command_grammar()
+        _all_prefixes: set[str] = set()
+        for _gp in _grammar_phrases:
+            if _gp == "[unk]":
+                continue
+            _gw = _gp.split()
+            for _k in range(1, len(_gw)):
+                _all_prefixes.add(" ".join(_gw[:_k]))
+        _incomplete_prefixes = {
+            _px
+            for _px in _all_prefixes
+            if parse_voice_phrase(_px, confidence=1.0, min_confidence=0.1) is None
+        }
+        _ambiguous_complete_prefixes = _all_prefixes - _incomplete_prefixes
+        _HIGH_CONF_SINGLE_WORDS = {"display", "exit", "quit", "repository", "repositories"}
+
+        def _extract_result_text_and_conf(payload: dict, fallback_text: str = "") -> tuple[str, float]:
+            text_raw = str(payload.get("text", "") or fallback_text).strip()
+            text_clean = re.sub(r"\s+", " ", text_raw.replace("[unk]", " ")).strip()
+            words_info = payload.get("result") or ()
+            confs = [
+                float(w.get("conf", 0.0) or 0.0)
+                for w in words_info
+                if str(w.get("word", "")).strip() not in ("", "[unk]")
+            ]
+            avg_conf = (sum(confs) / len(confs)) if confs else (0.70 if text_clean else 0.0)
+            return text_clean, avg_conf
 
         def _commit_dictation(
             trailing: str = "",
@@ -1062,6 +1142,9 @@ class TrayVoiceController:
                 )
             )
 
+        last_winmm_name = self._winmm_default_input_name()
+        last_mic_check = time.monotonic()
+
         while not self._vosk_stop.is_set():
             dev_idx, cap_rate = self._select_vosk_input_device(sd)
             block_frames = max(640, int(round(cap_rate * 0.08)))
@@ -1077,8 +1160,32 @@ class TrayVoiceController:
                     self.voice_available = True
                     self.voice_listening = self.voice_enabled
                     self.last_status_reason = ""
+                    if not status_emitted:
+                        status_emitted = True
+                        self._events.put(
+                            TrayVoiceEvent(
+                                kind="status",
+                                voice_available=True,
+                                voice_listening=self.voice_enabled,
+                                reason="",
+                            )
+                        )
+                    cmd_last_partial = ""
+                    cmd_partial_changed_at = 0.0
                     while not self._vosk_stop.is_set():
                         now = time.monotonic()
+                        if (now - last_mic_check) >= 3.0 and not self.dictation_active:
+                            last_mic_check = now
+                            cur_winmm = self._winmm_default_input_name()
+                            if cur_winmm and cur_winmm != last_winmm_name:
+                                last_winmm_name = cur_winmm
+                                try:
+                                    sd._terminate()
+                                    sd._initialize()
+                                except Exception:
+                                    pass
+                                break
+
                         if self._dictation_start_requested:
                             self._dictation_start_requested = False
                             emit_open = self._dictation_emit_open_event
@@ -1115,17 +1222,24 @@ class TrayVoiceController:
 
                         if not self.voice_enabled and not self.dictation_active:
                             continue
-                        if cap_rate != 16000 and len(chunk) >= 4:
+                        if len(chunk) >= 4:
                             arr = np.frombuffer(chunk, dtype=np.int16).astype(np.float32)
-                            if cap_rate >= 32000 and len(arr) >= 4:
-                                # Low-pass anti-aliasing filter before downsampling 44.1/48 kHz -> 16 kHz
-                                filtered = arr.copy()
-                                filtered[1:-1] = 0.25 * arr[:-2] + 0.5 * arr[1:-1] + 0.25 * arr[2:]
-                                arr = filtered
-                            out_len = max(1, int(round(len(arr) * 16000.0 / cap_rate)))
-                            xp = np.linspace(0.0, 1.0, len(arr), endpoint=False)
-                            fp = np.linspace(0.0, 1.0, out_len, endpoint=False)
-                            chunk = np.interp(fp, xp, arr).astype(np.int16).tobytes()
+                            # Remove DC bias & gently boost soft laptop microphones
+                            arr = arr - float(np.mean(arr))
+                            rms_raw = float(np.sqrt(np.mean(arr * arr))) if len(arr) else 0.0
+                            if 65.0 < rms_raw < 1400.0:
+                                gain = min(3.5, 1600.0 / rms_raw)
+                                arr = np.clip(arr * gain, -32767.0, 32767.0)
+                            if cap_rate != 16000:
+                                if cap_rate >= 32000 and len(arr) >= 4:
+                                    filtered = arr.copy()
+                                    filtered[1:-1] = 0.25 * arr[:-2] + 0.5 * arr[1:-1] + 0.25 * arr[2:]
+                                    arr = filtered
+                                out_len = max(1, int(round(len(arr) * 16000.0 / cap_rate)))
+                                xp = np.linspace(0.0, 1.0, len(arr), endpoint=False)
+                                fp = np.linspace(0.0, 1.0, out_len, endpoint=False)
+                                arr = np.interp(fp, xp, arr)
+                            chunk = np.clip(arr, -32767.0, 32767.0).astype(np.int16).tobytes()
 
                         now = time.monotonic()
                         if self.dictation_active:
@@ -1182,36 +1296,47 @@ class TrayVoiceController:
                             continue
 
                         is_final = bool(cmd_rec.AcceptWaveform(chunk))
-                        spoken = ""
+                        spoken_clean = ""
+                        avg_conf = 0.0
                         if is_final:
                             res = json.loads(cmd_rec.Result() or "{}")
-                            spoken = str(res.get("text", "")).strip()
+                            spoken_clean, avg_conf = _extract_result_text_and_conf(res)
                             cmd_last_partial = ""
                         else:
                             part = json.loads(cmd_rec.PartialResult() or "{}")
-                            ptxt = str(part.get("partial", "")).strip()
-                            if ptxt:
-                                if ptxt != cmd_last_partial:
-                                    cmd_last_partial = ptxt
+                            raw_p = str(part.get("partial", "")).strip()
+                            ptxt_clean = re.sub(r"\s+", " ", raw_p.replace("[unk]", " ")).strip()
+                            if ptxt_clean:
+                                if ptxt_clean != cmd_last_partial:
+                                    cmd_last_partial = ptxt_clean
                                     cmd_partial_changed_at = now
-                                elif (now - cmd_partial_changed_at) >= 0.48:
-                                    # Endpointer fallback: after ~0.48s of stable partial (pause after speech),
-                                    # finalize Kaldi's lattice so multi-word phrases never misfire mid-word
-                                    # while still responding cleanly even with ambient mic hum.
-                                    fin = str(json.loads(cmd_rec.FinalResult() or "{}").get("text", "")).strip()
-                                    spoken = fin or ptxt
-                                    cmd_last_partial = ""
-                                    is_final = True
+                                elif ptxt_clean not in _incomplete_prefixes:
+                                    hold_sec = 0.42 if ptxt_clean in _ambiguous_complete_prefixes else 0.18
+                                    if (now - cmd_partial_changed_at) >= hold_sec:
+                                        fin_res = json.loads(cmd_rec.FinalResult() or "{}")
+                                        spoken_clean, avg_conf = _extract_result_text_and_conf(fin_res, fallback_text=ptxt_clean)
+                                        cmd_last_partial = ""
+                                        is_final = True
+                            elif cmd_last_partial and (now - cmd_partial_changed_at) >= 1.4:
+                                cmd_rec.Reset()
+                                cmd_last_partial = ""
                         if not is_final:
                             continue
-                        if not spoken or spoken == "[unk]":
-                            cmd_rec.Reset()
-                            continue
-                        spoken_clean = re.sub(r"\s+", " ", spoken.replace("[unk]", " ")).strip()
                         if not spoken_clean:
                             cmd_rec.Reset()
                             continue
-                        action = parse_voice_phrase(spoken_clean, confidence=0.95, min_confidence=0.22)
+
+                        word_cnt = len(spoken_clean.split())
+                        if spoken_clean in _HIGH_CONF_SINGLE_WORDS:
+                            min_conf = 0.78
+                        elif spoken_clean in _ambiguous_complete_prefixes:
+                            min_conf = 0.62
+                        elif word_cnt == 1:
+                            min_conf = 0.52
+                        else:
+                            min_conf = 0.45
+
+                        action = parse_voice_phrase(spoken_clean, confidence=avg_conf, min_confidence=min_conf)
                         if action is None:
                             cmd_rec.Reset()
                             continue
@@ -1236,14 +1361,15 @@ class TrayVoiceController:
                                     kind="wispr",
                                     action="open",
                                     phrase=spoken_clean,
-                                    confidence=0.95,
+                                    confidence=avg_conf,
                                 )
                             )
                             continue
                         if action == "wispr_close":
+                            cmd_rec.Reset()
                             continue
-                        # Allow immediate wake ("show") even shortly after hide/other action
-                        cooldown = 0.55 if action == "show" else self.cooldown_seconds
+                        # Fast responsiveness on clear wake/hide commands; normal cooldown elsewhere
+                        cooldown = 0.50 if action in ("show", "hide") else self.cooldown_seconds
                         if (now - self._last_voice_action_time) < cooldown:
                             cmd_rec.Reset()
                             continue
@@ -1254,7 +1380,7 @@ class TrayVoiceController:
                                 kind="voice",
                                 action=action,
                                 phrase=spoken_clean,
-                                confidence=0.95,
+                                confidence=avg_conf,
                             )
                         )
             except Exception as exc:
@@ -1262,7 +1388,12 @@ class TrayVoiceController:
                 self.voice_listening = False
                 self.dictation_active = False
                 self.last_status_reason = str(exc)
-                if self._vosk_stop.wait(1.5):
+                try:
+                    sd._terminate()
+                    sd._initialize()
+                except Exception:
+                    pass
+                if self._vosk_stop.wait(1.2):
                     break
 
     def _read_stdout_loop(self) -> None:

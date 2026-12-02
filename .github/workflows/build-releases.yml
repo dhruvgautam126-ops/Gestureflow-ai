@@ -69,6 +69,14 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
+      - name: Bundle offline Vosk EN-US speech model into Android APK assets
+        run: |
+          mkdir -p mobile/android/app/src/main/assets
+          rm -rf mobile/android/app/src/main/assets/model-en-us
+          curl -fsSL --max-time 90 "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip" -o vosk-android.zip
+          unzip -q vosk-android.zip -d mobile/android/app/src/main/assets
+          mv mobile/android/app/src/main/assets/vosk-model-small-en-us-0.15 mobile/android/app/src/main/assets/model-en-us
+          rm -f vosk-android.zip
       - name: Build Android APK (Mobile & Tablet)
         working-directory: mobile/android
         run: gradle :app:assembleDebug --no-daemon --stacktrace

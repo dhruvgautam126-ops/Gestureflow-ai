@@ -1,297 +1,1090 @@
 package com.gestureflow.ai
 
 import android.Manifest
-import android.annotation.SuppressLint
-import android.app.Activity
+import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.database.Cursor
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
+import android.os.SystemClock
+import android.provider.OpenableColumns
+import android.provider.Settings
+import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
-import android.webkit.JavascriptInterface
-import android.webkit.PermissionRequest
-import android.webkit.WebChromeClient
-import android.webkit.WebResourceError
-import android.webkit.WebResourceRequest
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
+import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.Spinner
+import android.widget.TextView
 import android.widget.Toast
-import org.json.JSONObject
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.camera.view.PreviewView
+import java.io.File
+import java.util.Locale
 
 /**
- * Fullscreen Android container for the GestureFlow AI web/mobile experience.
- * Exposes a JavaScript bridge so toggling "Allow Background Cursor & Service"
- * in Settings starts/stops [BackgroundCursorService], plus native Android
- * SpeechRecognizer voice command & OpenWhispr dictation forwarding.
+ * Full Native Monochrome Liquid Glass GestureFlow AI Application for Android Phones & Tablets.
+ * Zero dependency on any web page: runs CameraX + on-device MediaPipe gesture_recognizer.task +
+ * offline Vosk voice commands & OpenWhispr + LAN Air-Grab Share Drop + 24/7 Background Service.
  */
-class MainActivity : Activity() {
+class MainActivity : AppCompatActivity(), GestureEngine.Listener, VoiceCommandManager.Listener, LanAirGrabManager.Listener {
 
-    private lateinit var webView: WebView
-    private var pendingWebPermission: PermissionRequest? = null
-    private var speechRecognizer: SpeechRecognizer? = null
-    private var voiceLoopActive: Boolean = false
+    private lateinit var gestureEngine: GestureEngine
+    private lateinit var voiceManager: VoiceCommandManager
+    private lateinit var airGrabManager: LanAirGrabManager
 
-    @SuppressLint("SetJavaScriptEnabled")
+    private lateinit var previewView: PreviewView
+    private lateinit var overlayView: CameraOverlayView
+    private lateinit var cameraSpinner: Spinner
+    private lateinit var noticeText: TextView
+    private lateinit var voiceChip: TextView
+    private lateinit var camBtn: Button
+    private lateinit var aiBtn: Button
+    private lateinit var mouseBtn: Button
+    private lateinit var mirrorBtn: Button
+    private lateinit var voiceToggleBtn: Button
+    private lateinit var bgToggleBtn: Button
+
+    // OpenWhispr HUD widgets
+    private lateinit var wisprCard: LinearLayout
+    private lateinit var wisprLiveText: TextView
+    private lateinit var wisprWaveformBar: View
+    private lateinit var wisprInputBox: EditText
+
+    // Tabs & Detail Panels
+    private val tabPanels = LinkedHashMap<String, View>()
+    private val tabButtons = LinkedHashMap<String, Button>()
+    private var activeTabKey: String = "tune"
+    private var isFullscreenMode: Boolean = false
+    private var rightColumnCard: View? = null
+
+    // Specs labels
+    private var specsStatusLabel: TextView? = null
+    private var accessStatusBtn: Button? = null
+    private var overlayStatusBtn: Button? = null
+
+    // Share Drop UI widgets
+    private var shareStartBtn: Button? = null
+    private var shareInfoLabel: TextView? = null
+    private var sharePeersContainer: LinearLayout? = null
+    private var shareHostEdit: EditText? = null
+    private var sharePortEdit: EditText? = null
+    private var shareCodeEdit: EditText? = null
+    private var shareLogLabel: TextView? = null
+
+    private var cameraChoices: List<GestureEngine.CameraChoice> = emptyList()
+    private var suppressSpinnerEvent: Boolean = false
+    private var latestLatencyMs: Int = 0
+    private var latestFps: Float = 0f
+    private var currentVoiceStatus: String = "Initializing Voice…"
+
+    private val prefs by lazy { getSharedPreferences("gestureflow_prefs", Context.MODE_PRIVATE) }
+
+    private val permissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val camOk = grants[Manifest.permission.CAMERA] == true || hasPerm(Manifest.permission.CAMERA)
+        val micOk = grants[Manifest.permission.RECORD_AUDIO] == true || hasPerm(Manifest.permission.RECORD_AUDIO)
+        if (micOk) {
+            voiceManager.start()
+        }
+        if (camOk && !gestureEngine.isCameraRunning()) {
+            refreshCameraSpinner()
+            gestureEngine.startCamera(this, previewView)
+        }
+    }
+
+    private val filePickerLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            sendPickedFile(uri)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-        webView = WebView(this).apply {
-            setLayerType(View.LAYER_TYPE_HARDWARE, null)
-            settings.apply {
-                javaScriptEnabled = true
-                domStorageEnabled = true
-                databaseEnabled = true
-                mediaPlaybackRequiresUserGesture = false
-                allowFileAccess = false
-                mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-            }
-            addJavascriptInterface(AndroidBridge(), "GestureFlowAndroid")
-            webViewClient = object : WebViewClient() {
-                override fun shouldOverrideUrlLoading(
-                    view: WebView?,
-                    request: WebResourceRequest?,
-                ): Boolean {
-                    val uri = request?.url ?: return false
-                    val host = uri.host.orEmpty()
-                    if (host == "dhruvgautam126-ops.github.io" || host == "localhost" || host == "127.0.0.1") {
-                        return false
-                    }
-                    startActivity(Intent(Intent.ACTION_VIEW, uri))
-                    return true
-                }
-
-                override fun onReceivedError(
-                    view: WebView?,
-                    request: WebResourceRequest?,
-                    error: WebResourceError?,
-                ) {
-                    if (request?.isForMainFrame == true) {
-                        val offlineHtml = """
-                            <!doctype html><html><body style="margin:0;background:#070d18;color:#f8fafc;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;text-align:center;padding:24px;">
-                            <div>
-                              <h2 style="margin:0 0 10px;">GestureFlow AI</h2>
-                              <p style="color:#94a3b8;font-size:14px;">Connect to Wi-Fi / internet on first launch to cache the GestureFlow AI mobile workspace.</p>
-                              <button onclick="location.replace('$APP_URL')" style="margin-top:14px;padding:10px 18px;border-radius:999px;border:0;background:#ffffff;color:#070d18;font-weight:700;">Retry</button>
-                            </div></body></html>
-                        """.trimIndent()
-                        view?.loadDataWithBaseURL(APP_URL, offlineHtml, "text/html", "UTF-8", null)
-                    }
-                }
-            }
-            webChromeClient = object : WebChromeClient() {
-                override fun onPermissionRequest(request: PermissionRequest?) {
-                    if (request == null) return
-                    runOnUiThread {
-                        if (hasMediaPermissions()) {
-                            request.grant(request.resources)
-                        } else {
-                            pendingWebPermission?.deny()
-                            pendingWebPermission = request
-                            requestRuntimePermissions()
-                        }
-                    }
-                }
-            }
+        gestureEngine = GestureEngine(this, this).apply {
+            sensitivity = prefs.getFloat("sensitivity", 1.35f)
+            smoothing = prefs.getFloat("smoothing", 0.55f)
+            clickHoldMs = prefs.getLong("clickHoldMs", 160L)
+            scrollSpeed = prefs.getFloat("scrollSpeed", 1.25f)
         }
+        voiceManager = VoiceCommandManager(this, this)
+        airGrabManager = LanAirGrabManager(this, this)
 
-        setContentView(webView)
-        requestRuntimePermissions()
+        setContentView(buildRootWorkspace())
+        refreshCameraSpinner()
+        selectTab("tune")
+        updateButtonStates()
+        requestNeededPermissions()
+    }
 
-        if (savedInstanceState != null) {
-            webView.restoreState(savedInstanceState)
-        } else {
-            webView.loadUrl(APP_URL)
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra("arise", false)) {
+            BackgroundCursorService.start(this, showMini = false)
+            setNotice("GestureFlow AI Arisen.")
         }
     }
 
-    override fun onSaveInstanceState(outState: Bundle) {
-        super.onSaveInstanceState(outState)
-        webView.saveState(outState)
-    }
-
-    override fun onBackPressed() {
-        if (this::webView.isInitialized && webView.canGoBack()) {
-            webView.goBack()
-        } else {
-            super.onBackPressed()
+    override fun onResume() {
+        super.onResume()
+        updateSpecsAndBadges()
+        if (hasPerm(Manifest.permission.RECORD_AUDIO) && voiceManager.voiceEnabled) {
+            voiceManager.start()
         }
     }
 
     override fun onDestroy() {
-        stopNativeVoice()
-        pendingWebPermission?.deny()
-        pendingWebPermission = null
-        if (this::webView.isInitialized) {
-            webView.destroy()
-        }
+        voiceManager.stop()
+        airGrabManager.stopReceiver()
+        gestureEngine.close()
         super.onDestroy()
     }
 
-    private fun startNativeVoice() {
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            requestRuntimePermissions()
-            return
+    private fun hasPerm(perm: String): Boolean =
+        checkSelfPermission(perm) == PackageManager.PERMISSION_GRANTED
+
+    private fun requestNeededPermissions() {
+        val needed = mutableListOf<String>()
+        if (!hasPerm(Manifest.permission.CAMERA)) needed.add(Manifest.permission.CAMERA)
+        if (!hasPerm(Manifest.permission.RECORD_AUDIO)) needed.add(Manifest.permission.RECORD_AUDIO)
+        if (Build.VERSION.SDK_INT >= 33 && !hasPerm("android.permission.POST_NOTIFICATIONS")) {
+            needed.add("android.permission.POST_NOTIFICATIONS")
         }
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            Toast.makeText(this, "Speech recognition service unavailable", Toast.LENGTH_SHORT).show()
-            return
+        if (needed.isNotEmpty()) {
+            permissionLauncher.launch(needed.toTypedArray())
+        } else {
+            voiceManager.start()
+            gestureEngine.startCamera(this, previewView)
         }
-        voiceLoopActive = true
-        if (speechRecognizer == null) {
-            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
-                setRecognitionListener(object : RecognitionListener {
-                    override fun onReadyForSpeech(params: Bundle?) {}
-                    override fun onBeginningOfSpeech() {}
-                    override fun onRmsChanged(rmsdB: Float) {}
-                    override fun onBufferReceived(buffer: ByteArray?) {}
-                    override fun onEndOfSpeech() {}
-                    override fun onError(error: Int) {
-                        if (voiceLoopActive && error != SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
-                            val delayMs = if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || error == SpeechRecognizer.ERROR_CLIENT) 600L else 350L
-                            webView.postDelayed({ if (voiceLoopActive) beginListeningPass() }, delayMs)
-                        }
+    }
+
+    private fun dp(v: Float): Int = MonochromeTheme.dp(this, v)
+
+    private fun buildRootWorkspace(): View {
+        val outer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(MonochromeTheme.BG_OBSIDIAN)
+            setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
+        }
+
+        outer.addView(buildHeaderBar(), LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(10f) })
+
+        val isTabletWide = resources.configuration.screenWidthDp >= 680
+        if (isTabletWide) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
+            val leftCol = buildVisionAndControlColumn()
+            val rightCol = buildRightWorkspaceCard().also { rightColumnCard = it }
+            row.addView(leftCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.18f).apply {
+                rightMargin = dp(10f)
+            })
+            row.addView(rightCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.92f))
+            outer.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        } else {
+            val scroll = ScrollView(this).apply { isFillViewport = false }
+            val stack = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            stack.addView(buildVisionAndControlColumn(), LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(10f) })
+            val rightCol = buildRightWorkspaceCard().also { rightColumnCard = it }
+            stack.addView(rightCol, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ))
+            scroll.addView(stack)
+            outer.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        }
+
+        noticeText = TextView(this).apply {
+            text = "Ready · GestureFlow AI Offline Mobile & Tablet Edition"
+            setTextColor(MonochromeTheme.INK_SECONDARY)
+            textSize = 12f
+            setPadding(dp(12f), dp(7f), dp(12f), dp(7f))
+            background = MonochromeTheme.glassCardDrawable(this@MainActivity, radiusDp = 12f)
+        }
+        outer.addView(noticeText, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(8f) })
+
+        return outer
+    }
+
+    private fun buildHeaderBar(): View {
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
+            background = MonochromeTheme.glassCardDrawable(this@MainActivity, radiusDp = 18f)
+        }
+
+        val topRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val titleCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        titleCol.addView(TextView(this).apply {
+            text = "GestureFlow AI"
+            setTextColor(MonochromeTheme.INK_PRIMARY)
+            textSize = 18f
+            isFakeBoldText = true
+        })
+        voiceChip = TextView(this).apply {
+            text = "● Initializing Offline Voice AI…"
+            setTextColor(MonochromeTheme.CYAN_ACCENT)
+            textSize = 11.5f
+        }
+        titleCol.addView(voiceChip)
+        topRow.addView(titleCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+
+        voiceToggleBtn = makePillButton("Voice ON") {
+            val next = !voiceManager.voiceEnabled
+            voiceManager.setVoiceWakeEnabled(next)
+            setNotice(if (next) "Offline Voice Wake ON" else "Offline Voice Wake Paused")
+            updateButtonStates()
+        }
+        topRow.addView(voiceToggleBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36f)).apply {
+            rightMargin = dp(6f)
+        })
+
+        topRow.addView(makePillButton("Wispr") {
+            voiceManager.toggleWispr()
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36f)))
+
+        header.addView(topRow)
+
+        val actionScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+        }
+        val actionsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(8f), 0, 0)
+        }
+        fun addHeadBtn(label: String, onClick: () -> Unit) {
+            actionsRow.addView(makePillButton(label, onClick), LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(34f)
+            ).apply { rightMargin = dp(6f) })
+        }
+        addHeadBtn("Shadow Sleep") { enterShadowSleep() }
+        addHeadBtn("Mini View") { enterMiniMode() }
+        addHeadBtn("Fullscreen") { setFullscreen(!isFullscreenMode) }
+        addHeadBtn("Display Guide") { showDisplayGuideDialog() }
+        addHeadBtn("GitHub") { openRepoPage() }
+        addHeadBtn("Exit") { shutdownApp() }
+
+        actionScroll.addView(actionsRow)
+        header.addView(actionScroll)
+        return header
+    }
+
+    private fun buildVisionAndControlColumn(): View {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12f), dp(12f), dp(12f), dp(12f))
+            background = MonochromeTheme.glassCardDrawable(this@MainActivity, radiusDp = 18f)
+        }
+
+        // Row 1: Find + Camera Spinner + Mirror
+        val camRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        camRow.addView(makePillButton("Find") {
+            refreshCameraSpinner()
+            setNotice("Found ${cameraChoices.size} camera inputs.")
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36f)).apply { rightMargin = dp(6f) })
+
+        cameraSpinner = Spinner(this).apply {
+            background = MonochromeTheme.pillDrawable(this@MainActivity)
+            setPadding(dp(10f), 0, dp(10f), 0)
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                    if (suppressSpinnerEvent) return
+                    cameraChoices.getOrNull(pos)?.let { choice ->
+                        gestureEngine.selectCamera(choice, this@MainActivity, previewView)
+                        setNotice("Selected ${choice.label}")
                     }
-                    override fun onResults(results: Bundle?) {
-                        val list = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        val text = list?.firstOrNull().orEmpty()
-                        if (text.isNotBlank()) forwardTranscript(text, true)
-                        if (voiceLoopActive) webView.postDelayed({ if (voiceLoopActive) beginListeningPass() }, 180L)
+                }
+                override fun onNothingSelected(parent: AdapterView<*>?) {}
+            }
+        }
+        camRow.addView(cameraSpinner, LinearLayout.LayoutParams(0, dp(36f), 1f).apply { rightMargin = dp(6f) })
+
+        mirrorBtn = makePillButton("Mirror ON") {
+            gestureEngine.mirrorPreview = !gestureEngine.mirrorPreview
+            updateButtonStates()
+        }
+        camRow.addView(mirrorBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36f)))
+        card.addView(camRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(8f)
+        })
+
+        // Row 2: Camera Toggle + AI Toggle + Mouse Toggle
+        val ctrlRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        camBtn = makePillButton("Camera ON") { toggleCamera(!gestureEngine.isCameraRunning()) }
+        aiBtn = makePillButton("AI ON") { toggleAi(!gestureEngine.aiEnabled) }
+        mouseBtn = makePillButton("Mouse OFF") { toggleMouse(!gestureEngine.mouseEnabled) }
+
+        ctrlRow.addView(camBtn, LinearLayout.LayoutParams(0, dp(38f), 1f).apply { rightMargin = dp(6f) })
+        ctrlRow.addView(aiBtn, LinearLayout.LayoutParams(0, dp(38f), 1f).apply { rightMargin = dp(6f) })
+        ctrlRow.addView(mouseBtn, LinearLayout.LayoutParams(0, dp(38f), 1f))
+        card.addView(ctrlRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(8f)
+        })
+
+        // Camera Preview + Skeleton + Floating Cursor Overlay
+        val frameHeight = if (resources.configuration.screenWidthDp >= 680) dp(420f) else dp(330f)
+        val previewBox = FrameLayout(this).apply {
+            background = MonochromeTheme.glassCardDrawable(
+                this@MainActivity,
+                bgColor = 0xFF04070D.toInt(),
+                radiusDp = 16f,
+            )
+            clipToOutline = true
+        }
+        previewView = PreviewView(this).apply {
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+            scaleType = PreviewView.ScaleType.FILL_CENTER
+        }
+        overlayView = CameraOverlayView(this)
+        previewBox.addView(previewView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        previewBox.addView(overlayView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+
+        card.addView(previewBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, frameHeight).apply {
+            bottomMargin = dp(8f)
+        })
+
+        // OpenWhispr Voice Keyboard HUD
+        wisprCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
+            background = MonochromeTheme.glassCardDrawable(this@MainActivity, bgColor = MonochromeTheme.BG_CARD_ALT, borderColor = MonochromeTheme.CYAN_ACCENT, radiusDp = 14f)
+            visibility = View.GONE
+        }
+        wisprLiveText = TextView(this).apply {
+            text = "OpenWhispr listening… say 'close wispr' when done"
+            setTextColor(MonochromeTheme.INK_PRIMARY)
+            textSize = 13f
+            isFakeBoldText = true
+        }
+        wisprCard.addView(wisprLiveText)
+        wisprWaveformBar = View(this).apply {
+            setBackgroundColor(MonochromeTheme.CYAN_ACCENT)
+        }
+        wisprCard.addView(wisprWaveformBar, LinearLayout.LayoutParams(dp(40f), dp(4f)).apply { topMargin = dp(6f) })
+        card.addView(wisprCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(8f)
+        })
+
+        // Quick Voice Scratchpad (shows & collects OpenWhispr typed output)
+        wisprInputBox = EditText(this).apply {
+            hint = "OpenWhispr dictated text appears here (say 'open wispr'…)"
+            setHintTextColor(MonochromeTheme.INK_MUTED)
+            setTextColor(MonochromeTheme.INK_PRIMARY)
+            textSize = 12.5f
+            background = MonochromeTheme.pillDrawable(this@MainActivity)
+            setPadding(dp(14f), dp(8f), dp(14f), dp(8f))
+            isSingleLine = true
+        }
+        card.addView(wisprInputBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        return card
+    }
+
+    private fun buildRightWorkspaceCard(): View {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12f), dp(12f), dp(12f), dp(12f))
+            background = MonochromeTheme.glassCardDrawable(this@MainActivity, radiusDp = 18f)
+        }
+
+        val tabScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        val tabBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val tabs = listOf(
+            "tune" to "Tune & Live",
+            "gestures" to "Gestures",
+            "share" to "Share Drop",
+            "specs" to "System & Specs",
+            "expo" to "CBSE Expo",
+        )
+        for ((key, title) in tabs) {
+            val btn = makePillButton(title) { selectTab(key) }
+            tabButtons[key] = btn
+            tabBar.addView(btn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34f)).apply {
+                rightMargin = dp(6f)
+            })
+        }
+        tabScroll.addView(tabBar)
+        card.addView(tabScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(10f)
+        })
+
+        val panelHolder = FrameLayout(this)
+        tabPanels["tune"] = buildTuneTab()
+        tabPanels["gestures"] = buildGesturesTab()
+        tabPanels["share"] = buildShareDropTab()
+        tabPanels["specs"] = buildSpecsTab()
+        tabPanels["expo"] = buildExpoTab()
+
+        for (v in tabPanels.values) {
+            panelHolder.addView(v, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        }
+        card.addView(panelHolder, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        return card
+    }
+
+    private fun buildTuneTab(): View {
+        val scroll = ScrollView(this)
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+        fun addSlider(label: String, initialPct: Int, minPct: Int, maxPct: Int, formatter: (Int) -> String, onUpdate: (Int) -> Unit) {
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            val title = TextView(this).apply {
+                text = label
+                setTextColor(MonochromeTheme.INK_PRIMARY)
+                textSize = 13f
+                isFakeBoldText = true
+            }
+            val valLbl = TextView(this).apply {
+                text = formatter(initialPct)
+                setTextColor(MonochromeTheme.CYAN_ACCENT)
+                textSize = 12.5f
+            }
+            row.addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(valLbl)
+            col.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6f) })
+
+            val bar = SeekBar(this).apply {
+                max = maxPct - minPct
+                progress = (initialPct - minPct).coerceIn(0, max)
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                        val actual = minPct + p
+                        valLbl.text = formatter(actual)
+                        onUpdate(actual)
                     }
-                    override fun onPartialResults(partialResults: Bundle?) {
-                        val list = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        val text = list?.firstOrNull().orEmpty()
-                        if (text.isNotBlank()) forwardTranscript(text, false)
-                    }
-                    override fun onEvent(eventType: Int, params: Bundle?) {}
+                    override fun onStartTrackingTouch(sb: SeekBar?) {}
+                    override fun onStopTrackingTouch(sb: SeekBar?) {}
                 })
             }
+            col.addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6f) })
         }
-        beginListeningPass()
-    }
 
-    private fun beginListeningPass() {
-        if (!voiceLoopActive) return
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-US")
+        addSlider("Pointer Sensitivity", (gestureEngine.sensitivity * 100).toInt(), 70, 250, { v -> "${String.format(Locale.US, "%.2f", v / 100f)}x" }) { v ->
+            gestureEngine.sensitivity = v / 100f
+            prefs.edit().putFloat("sensitivity", gestureEngine.sensitivity).apply()
         }
-        try {
-            speechRecognizer?.startListening(intent)
-        } catch (_: Throwable) {}
-    }
-
-    private fun stopNativeVoice() {
-        voiceLoopActive = false
-        try {
-            speechRecognizer?.stopListening()
-            speechRecognizer?.destroy()
-        } catch (_: Throwable) {
-        } finally {
-            speechRecognizer = null
+        addSlider("Landmark Smoothing", (gestureEngine.smoothing * 100).toInt(), 15, 85, { v -> "$v%" }) { v ->
+            gestureEngine.smoothing = v / 100f
+            prefs.edit().putFloat("smoothing", gestureEngine.smoothing).apply()
         }
-    }
-
-    private fun forwardTranscript(text: String, isFinal: Boolean) {
-        if (!this::webView.isInitialized) return
-        val quoted = JSONObject.quote(text)
-        webView.post {
-            webView.evaluateJavascript(
-                "window.gestureFlowVoice && window.gestureFlowVoice.handleTranscript($quoted, $isFinal);",
-                null,
-            )
+        addSlider("Pinch Click Hold", gestureEngine.clickHoldMs.toInt(), 60, 380, { v -> "${v} ms" }) { v ->
+            gestureEngine.clickHoldMs = v.toLong()
+            prefs.edit().putLong("clickHoldMs", gestureEngine.clickHoldMs).apply()
         }
+        addSlider("Palm Scroll Speed", (gestureEngine.scrollSpeed * 100).toInt(), 50, 300, { v -> "${String.format(Locale.US, "%.2f", v / 100f)}x" }) { v ->
+            gestureEngine.scrollSpeed = v / 100f
+            prefs.edit().putFloat("scrollSpeed", gestureEngine.scrollSpeed).apply()
+        }
+
+        accessStatusBtn = makePillButton("Enable System-Wide White Cursor (Accessibility)") {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }
+        col.addView(accessStatusBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40f)).apply { topMargin = dp(8f) })
+
+        overlayStatusBtn = makePillButton("Enable Floating Mini Bubble Overlay") {
+            if (!Settings.canDrawOverlays(this)) {
+                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+            } else {
+                enterMiniMode()
+            }
+        }
+        col.addView(overlayStatusBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40f)).apply { topMargin = dp(8f) })
+
+        bgToggleBtn = makePillButton("Start 24/7 Background Service") {
+            if (BackgroundCursorService.isRunning) {
+                BackgroundCursorService.stop(this)
+            } else {
+                BackgroundCursorService.start(this, showMini = false)
+            }
+            bgToggleBtn?.postDelayed({ updateSpecsAndBadges() }, 200L)
+        }
+        col.addView(bgToggleBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40f)).apply { topMargin = dp(8f) })
+
+        scroll.addView(col)
+        return scroll
     }
 
-    private fun hasMediaPermissions(): Boolean {
-        val cam = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-        val mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        return cam && mic
-    }
-
-    private fun requestRuntimePermissions() {
-        val needed = mutableListOf(
-            Manifest.permission.CAMERA,
-            Manifest.permission.RECORD_AUDIO,
+    private fun buildGesturesTab(): View {
+        val scroll = ScrollView(this)
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val items = listOf(
+            "INDEX_POINT (1 Finger)" to "Move the floating white cursor dot seamlessly",
+            "PINCH (Thumb + Index)" to "Left Click & Hold Drag anywhere on screen",
+            "TWO_FINGER / PEACE (2 Fingers)" to "Right Click / Android System Back navigation",
+            "OK_SIGN (Circle + 3 Fingers)" to "Double-Click / Open item",
+            "OPEN_PALM (5 Fingers)" to "Move palm smoothly Up/Down to Scroll pages",
+            "FIST (Closed Hand)" to "Pause cursor movement immediately",
+            "THUMBS_UP / THUMBS_DOWN" to "Approve / Undo or Next / Previous",
+            "THREE / CALL_ME / ROCK" to "Swipe, Switch App, or Play / Pause Media",
+            "VOICE WAKE ('arise', 'open')" to "Bring GestureFlow AI to front from Shadow Sleep",
+            "VOICE SLEEP ('shadow sleep', 'close')" to "Hide to 24/7 Background Service (voice stays ON)",
+            "VOICE CONTROLS" to "'find', 'camera 0/1', 'activate camera', 'enable the mouse', 'close the mouse', 'switch on/off the ai', 'full screen', 'exit full screen', 'expand', 'open wispr', 'close wispr'",
         )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            needed.add(Manifest.permission.POST_NOTIFICATIONS)
+        for ((title, desc) in items) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(12f), dp(9f), dp(12f), dp(9f))
+                background = MonochromeTheme.glassCardDrawable(this@MainActivity, bgColor = MonochromeTheme.BG_CARD_ALT, radiusDp = 12f)
+            }
+            row.addView(TextView(this).apply {
+                text = title
+                setTextColor(MonochromeTheme.CYAN_ACCENT)
+                textSize = 12.5f
+                isFakeBoldText = true
+            })
+            row.addView(TextView(this).apply {
+                text = desc
+                setTextColor(MonochromeTheme.INK_SECONDARY)
+                textSize = 12f
+            })
+            col.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(6f)
+            })
         }
-        val missing = needed.filter {
-            checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
+        scroll.addView(col)
+        return scroll
+    }
+
+    private fun buildShareDropTab(): View {
+        val scroll = ScrollView(this)
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+        shareStartBtn = makePillButton("Start LAN Receiver (Air-Grab)") {
+            if (airGrabManager.running) airGrabManager.stopReceiver() else airGrabManager.startReceiver()
         }
-        if (missing.isNotEmpty()) {
-            requestPermissions(missing.toTypedArray(), REQUEST_PERMISSIONS_CODE)
+        col.addView(shareStartBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40f)).apply { bottomMargin = dp(8f) })
+
+        shareInfoLabel = TextView(this).apply {
+            text = "Receiver OFF · Local IP: ${airGrabManager.localWifiIp()}"
+            setTextColor(MonochromeTheme.INK_PRIMARY)
+            textSize = 12.5f
+            setPadding(dp(10f), dp(8f), dp(10f), dp(8f))
+            background = MonochromeTheme.glassCardDrawable(this@MainActivity, bgColor = MonochromeTheme.BG_CARD_ALT, radiusDp = 12f)
+        }
+        col.addView(shareInfoLabel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8f) })
+
+        col.addView(makePillButton("Scan Wi-Fi Laptops & Tablets") {
+            airGrabManager.scanLanPeers()
+            shareLogLabel?.text = "Scanning Wi-Fi for GestureFlow AI peers…"
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38f)).apply { bottomMargin = dp(8f) })
+
+        sharePeersContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(sharePeersContainer)
+
+        shareHostEdit = makeInputField("Target Laptop / Tablet IP (e.g. 192.168.1.5)")
+        sharePortEdit = makeInputField("Port (8765)").apply { setText("8765") }
+        shareCodeEdit = makeInputField("8-Digit Pairing Code")
+        col.addView(shareHostEdit, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6f) })
+        col.addView(sharePortEdit, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6f) })
+        col.addView(shareCodeEdit, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8f) })
+
+        col.addView(makePillButton("Pick File & Send via Share Drop") {
+            val host = shareHostEdit?.text?.toString()?.trim().orEmpty()
+            if (host.isBlank()) {
+                setNotice("Enter or tap a discovered peer IP first.")
+            } else {
+                filePickerLauncher.launch(arrayOf("*/*"))
+            }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40f)).apply { bottomMargin = dp(8f) })
+
+        shareLogLabel = TextView(this).apply {
+            text = "Files received on Android are stored safely in Downloads/GestureFlowAI."
+            setTextColor(MonochromeTheme.INK_SECONDARY)
+            textSize = 12f
+        }
+        col.addView(shareLogLabel)
+
+        scroll.addView(col)
+        return scroll
+    }
+
+    private fun buildSpecsTab(): View {
+        val scroll = ScrollView(this)
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        specsStatusLabel = TextView(this).apply {
+            setTextColor(MonochromeTheme.INK_PRIMARY)
+            textSize = 13f
+            setLineSpacing(dp(4f).toFloat(), 1f)
+            setPadding(dp(12f), dp(12f), dp(12f), dp(12f))
+            background = MonochromeTheme.glassCardDrawable(this@MainActivity, bgColor = MonochromeTheme.BG_CARD_ALT, radiusDp = 14f)
+        }
+        col.addView(specsStatusLabel)
+        scroll.addView(col)
+        updateSpecsAndBadges()
+        return scroll
+    }
+
+    private fun buildExpoTab(): View {
+        val scroll = ScrollView(this)
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val card = TextView(this).apply {
+            text = """
+                GESTUREFLOW AI · CBSE EXHIBITION FLAGSHIP
+                Creator: Dhruv Gautam
+                
+                Most Successful Project — Built as a unified, privacy-first touchless Human-Computer Interaction suite running natively across Windows, macOS, Android Phones & Tablets, iOS, and Web.
+                
+                • 100% On-Device Vision: Bundles Google MediaPipe gesture_recognizer.task right inside this APK (no internet required).
+                • Offline Voice + OpenWhispr: Understands full desktop wake, window, camera, AI, mouse, fullscreen, and OpenWhispr dictation commands natively.
+                • Smart Touchless White Cursor Dot: Automatically shown on mobile & tablet screens and hidden if a hardware mouse is attached.
+                • Cross-Device Air-Grab Share Drop: Transfers files between your Android Phone/Tablet and Windows/Mac laptop directly over Wi-Fi.
+            """.trimIndent()
+            setTextColor(MonochromeTheme.INK_PRIMARY)
+            textSize = 13f
+            setLineSpacing(dp(4f).toFloat(), 1f)
+            setPadding(dp(14f), dp(14f), dp(14f), dp(14f))
+            background = MonochromeTheme.glassCardDrawable(this@MainActivity, bgColor = MonochromeTheme.BG_CARD_ALT, radiusDp = 14f)
+        }
+        col.addView(card)
+        scroll.addView(col)
+        return scroll
+    }
+
+    private fun makePillButton(label: String, onClick: () -> Unit): Button =
+        Button(this).apply {
+            text = label
+            isAllCaps = false
+            setTextColor(MonochromeTheme.INK_PRIMARY)
+            textSize = 12f
+            setPadding(dp(12f), dp(4f), dp(12f), dp(4f))
+            background = MonochromeTheme.pillDrawable(this@MainActivity)
+            setOnClickListener { onClick() }
+        }
+
+    private fun makeInputField(hintText: String): EditText =
+        EditText(this).apply {
+            hint = hintText
+            setHintTextColor(MonochromeTheme.INK_MUTED)
+            setTextColor(MonochromeTheme.INK_PRIMARY)
+            textSize = 12.5f
+            background = MonochromeTheme.pillDrawable(this@MainActivity)
+            setPadding(dp(12f), dp(8f), dp(12f), dp(8f))
+            isSingleLine = true
+        }
+
+    private fun selectTab(key: String) {
+        activeTabKey = key
+        for ((k, v) in tabPanels) {
+            v.visibility = if (k == key) View.VISIBLE else View.GONE
+        }
+        for ((k, b) in tabButtons) {
+            val active = (k == key)
+            b.background = MonochromeTheme.pillDrawable(
+                this,
+                fillColor = if (active) MonochromeTheme.CYAN_ACCENT else MonochromeTheme.BG_CARD_ALT,
+                borderColor = if (active) MonochromeTheme.CYAN_ACCENT else MonochromeTheme.BORDER_GLASS,
+            )
+            b.setTextColor(if (active) MonochromeTheme.BG_OBSIDIAN else MonochromeTheme.INK_PRIMARY)
         }
     }
 
-    override fun onRequestPermissionsResult(
-        requestCode: Int,
-        permissions: Array<out String>,
-        grantResults: IntArray,
+    private fun refreshCameraSpinner() {
+        cameraChoices = gestureEngine.discoverCameras()
+        val names = cameraChoices.map { it.label }
+        suppressSpinnerEvent = true
+        cameraSpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, names)
+        suppressSpinnerEvent = false
+    }
+
+    private fun toggleCamera(enable: Boolean) {
+        if (enable) {
+            if (!hasPerm(Manifest.permission.CAMERA)) {
+                requestNeededPermissions()
+                return
+            }
+            gestureEngine.startCamera(this, previewView)
+        } else {
+            gestureEngine.stopCamera()
+        }
+        updateButtonStates()
+    }
+
+    private fun toggleAi(enable: Boolean) {
+        gestureEngine.aiEnabled = enable
+        setNotice(if (enable) "Hand AI detection ON" else "Hand AI detection PAUSED")
+        updateButtonStates()
+    }
+
+    private fun toggleMouse(enable: Boolean) {
+        if (enable && !gestureEngine.isCameraRunning()) {
+            setNotice("Turn Camera ON first (or say 'activate camera').")
+            return
+        }
+        gestureEngine.mouseEnabled = enable
+        setNotice(if (enable) "Touchless Cursor ON" else "Touchless Cursor OFF")
+        updateButtonStates()
+        if (!enable) GestureFlowAccessibilityService.updatePointer(0.5f, 0.5f, false)
+    }
+
+    private fun enterShadowSleep() {
+        BackgroundCursorService.start(this, showMini = false)
+        moveTaskToBack(true)
+        setNotice("GestureFlow AI running 24/7 in background notification.")
+    }
+
+    private fun enterMiniMode() {
+        BackgroundCursorService.start(this, showMini = true)
+        if (Settings.canDrawOverlays(this)) {
+            moveTaskToBack(true)
+            setNotice("Mini Floating Bubble active · tap bubble or say 'arise' to reopen.")
+        } else {
+            Toast.makeText(this, "Grant 'Display over other apps' in Tune & Live for floating Mini Bubble.", Toast.LENGTH_SHORT).show()
+            selectTab("tune")
+        }
+    }
+
+    private fun setFullscreen(enabled: Boolean) {
+        isFullscreenMode = enabled
+        rightColumnCard?.visibility = if (enabled) View.GONE else View.VISIBLE
+        if (enabled) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        }
+        setNotice(if (enabled) "Fullscreen ON (say 'exit full screen' to exit)" else "Exited fullscreen")
+    }
+
+    private fun showDisplayGuideDialog() {
+        AlertDialog.Builder(this)
+            .setTitle("GestureFlow AI · Quick Control Guide")
+            .setMessage(
+                "1. Voice Wake: Say 'arise' / 'open' to show, 'shadow sleep' / 'close' to background, 'mini' for Mini Bubble, 'exit' to close.\n\n" +
+                    "2. Voice Controls: 'find', 'camera 0/1', 'activate camera', 'switch on/off the ai', 'enable/close the mouse', 'full screen', 'exit full screen', 'expand', 'open repositories'.\n\n" +
+                    "3. OpenWhispr Dictation: Say 'open wispr', speak naturally, then say 'close wispr' to auto-type & copy.\n\n" +
+                    "4. Touchless White Cursor Dot: Automatically active on touch devices when no hardware mouse is connected.",
+            )
+            .setPositiveButton("Got it", null)
+            .show()
+    }
+
+    private fun openRepoPage() {
+        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/dhruvgautam126-ops/Gestureflow-ai")))
+    }
+
+    private fun shutdownApp() {
+        BackgroundCursorService.stop(this)
+        finishAffinity()
+    }
+
+    private fun sendPickedFile(uri: Uri) {
+        val host = shareHostEdit?.text?.toString()?.trim().orEmpty()
+        val pPort = sharePortEdit?.text?.toString()?.toIntOrNull() ?: LanAirGrabManager.SHARE_PORT
+        val code = shareCodeEdit?.text?.toString()?.trim().orEmpty()
+        val (name, size) = queryUriMeta(uri)
+        airGrabManager.sendFile(host, pPort, code, name, size) {
+            contentResolver.openInputStream(uri)
+        }
+    }
+
+    private fun queryUriMeta(uri: Uri): Pair<String, Long> {
+        var name = "shared-file"
+        var size = -1L
+        val cursor: Cursor? = contentResolver.query(uri, null, null, null, null)
+        cursor?.use {
+            if (it.moveToFirst()) {
+                val nIdx = it.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                val sIdx = it.getColumnIndex(OpenableColumns.SIZE)
+                if (nIdx >= 0) name = it.getString(nIdx) ?: name
+                if (sIdx >= 0) size = it.getLong(sIdx)
+            }
+        }
+        return name to size
+    }
+
+    private fun updateButtonStates() {
+        val camOn = gestureEngine.isCameraRunning()
+        val aiOn = gestureEngine.aiEnabled
+        val mouseOn = gestureEngine.mouseEnabled
+
+        camBtn.text = if (camOn) "Camera ON" else "Camera OFF"
+        camBtn.background = MonochromeTheme.pillDrawable(
+            this,
+            fillColor = if (camOn) MonochromeTheme.EMERALD else MonochromeTheme.BG_CARD_ALT,
+        )
+        camBtn.setTextColor(if (camOn) MonochromeTheme.BG_OBSIDIAN else MonochromeTheme.INK_PRIMARY)
+
+        aiBtn.text = if (aiOn) "AI ON" else "AI Paused"
+        aiBtn.background = MonochromeTheme.pillDrawable(
+            this,
+            fillColor = if (aiOn) MonochromeTheme.CYAN_ACCENT else MonochromeTheme.BG_CARD_ALT,
+        )
+        aiBtn.setTextColor(if (aiOn) MonochromeTheme.BG_OBSIDIAN else MonochromeTheme.INK_PRIMARY)
+
+        mouseBtn.text = if (mouseOn) "Mouse ON" else "Mouse OFF"
+        mouseBtn.background = MonochromeTheme.pillDrawable(
+            this,
+            fillColor = if (mouseOn) MonochromeTheme.WHITE else MonochromeTheme.BG_CARD_ALT,
+        )
+        mouseBtn.setTextColor(if (mouseOn) MonochromeTheme.BG_OBSIDIAN else MonochromeTheme.INK_PRIMARY)
+
+        mirrorBtn.text = if (gestureEngine.mirrorPreview) "Mirror ON" else "Mirror OFF"
+        voiceToggleBtn.text = if (voiceManager.voiceEnabled) "Voice ON" else "Voice OFF"
+    }
+
+    private fun updateSpecsAndBadges() {
+        val hwMouse = MonochromeTheme.hasHardwareMouse(this)
+        val accessOn = GestureFlowAccessibilityService.isEnabled()
+        val overlayOn = Settings.canDrawOverlays(this)
+        val bgOn = BackgroundCursorService.isRunning
+
+        accessStatusBtn?.text = if (accessOn) "Accessibility System Cursor: ON" else "Enable System-Wide White Cursor (Accessibility)"
+        overlayStatusBtn?.text = if (overlayOn) "Floating Mini Bubble Overlay: ON" else "Enable Floating Mini Bubble Overlay"
+        bgToggleBtn?.text = if (bgOn) "Stop 24/7 Background Service" else "Start 24/7 Background Service"
+
+        specsStatusLabel?.text = """
+            RUNTIME & HARDWARE DIAGNOSTICS
+            • Camera Input: ${gestureEngine.currentCameraLabel()} (${if (gestureEngine.isCameraRunning()) "Streaming" else "Off"})
+            • Camera FPS: ${String.format(Locale.US, "%.1f", latestFps)} FPS  ·  AI Latency: ${latestLatencyMs} ms
+            • Voice AI Engine: $currentVoiceStatus
+            • Hardware Mouse Connected: ${if (hwMouse) "YES (White dot auto-hidden)" else "NO (Touchscreen -> White cursor dot active)"}
+            • System Accessibility Control: ${if (accessOn) "CONNECTED (Whole-phone tap/scroll active)" else "Off (Tap button in Tune & Live to enable)"}
+            • Floating Mini Bubble: ${if (overlayOn) "PERMITTED" else "Off"}
+            • LAN Wi-Fi IP: ${airGrabManager.localWifiIp()}:${LanAirGrabManager.SHARE_PORT}
+            • AI Vision Model: Bundled MediaPipe gesture_recognizer.task (Offline)
+        """.trimIndent()
+    }
+
+    private fun setNotice(msg: String) {
+        runOnUiThread { noticeText.text = msg }
+    }
+
+    private fun dispatchInAppTap(normX: Float, normY: Float) {
+        val decor = window?.decorView ?: return
+        val x = normX.coerceIn(0.02f, 0.98f) * decor.width
+        val y = normY.coerceIn(0.02f, 0.98f) * decor.height
+        val now = SystemClock.uptimeMillis()
+        val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0)
+        val up = MotionEvent.obtain(now, now + 40L, MotionEvent.ACTION_UP, x, y, 0)
+        decor.dispatchTouchEvent(down)
+        decor.dispatchTouchEvent(up)
+        down.recycle()
+        up.recycle()
+    }
+
+    // --- GestureEngine.Listener ---
+    override fun onCameraStateChanged(active: Boolean, label: String, error: String?) {
+        runOnUiThread {
+            updateButtonStates()
+            updateSpecsAndBadges()
+            if (error != null) {
+                setNotice(error)
+            } else {
+                setNotice(if (active) "$label active · Hold hand in frame" else "Camera stopped")
+            }
+        }
+    }
+
+    override fun onGestureFrame(
+        hands: List<CameraOverlayView.HandRenderState>,
+        primaryGesture: String,
+        actionLabel: String,
+        cursorNormX: Float,
+        cursorNormY: Float,
+        isPinching: Boolean,
+        leftClickEvent: Boolean,
+        rightClickEvent: Boolean,
+        doubleClickEvent: Boolean,
+        scrollDeltaY: Float,
+        aiLatencyMs: Int,
+        fps: Float,
     ) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == REQUEST_PERMISSIONS_CODE) {
-            val req = pendingWebPermission
-            pendingWebPermission = null
-            if (req != null) {
-                if (hasMediaPermissions()) {
-                    req.grant(req.resources)
-                } else {
-                    req.deny()
+        latestLatencyMs = aiLatencyMs
+        latestFps = fps
+
+        val showDot = gestureEngine.mouseEnabled && !MonochromeTheme.hasHardwareMouse(this)
+        val badge = if (hands.isEmpty()) actionLabel else "$primaryGesture · $actionLabel"
+        val badgeColor = if (hands.isEmpty()) MonochromeTheme.INK_MUTED else MonochromeTheme.CYAN_ACCENT
+        val mirrorHoriz = gestureEngine.isFrontCamera() && gestureEngine.mirrorPreview
+
+        overlayView.updateFrame(hands, badge, badgeColor, mirrorHoriz)
+        overlayView.updateCursor(cursorNormX, cursorNormY, showDot && hands.isNotEmpty(), isPinching)
+        GestureFlowAccessibilityService.updatePointer(cursorNormX, cursorNormY, showDot && hands.isNotEmpty())
+
+        if (leftClickEvent) {
+            runOnUiThread {
+                if (!GestureFlowAccessibilityService.tapCurrent()) {
+                    dispatchInAppTap(cursorNormX, cursorNormY)
                 }
             }
         }
+        if (doubleClickEvent) {
+            GestureFlowAccessibilityService.doubleTapCurrent()
+        }
+        if (rightClickEvent) {
+            GestureFlowAccessibilityService.performBack()
+        }
+        if (kotlin.math.abs(scrollDeltaY) > 12f) {
+            GestureFlowAccessibilityService.scrollBy(scrollDeltaY)
+        }
+        if (activeTabKey == "specs") {
+            runOnUiThread { updateSpecsAndBadges() }
+        }
     }
 
-    inner class AndroidBridge {
-        @JavascriptInterface
-        fun setBackgroundEnabled(enabled: Boolean) {
-            runOnUiThread {
-                if (enabled) {
-                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                    BackgroundCursorService.start(applicationContext)
-                    Toast.makeText(
-                        this@MainActivity,
-                        "GestureFlow background cursor started",
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                } else {
-                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                    BackgroundCursorService.stop(applicationContext)
+    // --- VoiceCommandManager.Listener ---
+    override fun onVoiceStatus(engineLabel: String, listening: Boolean) {
+        currentVoiceStatus = engineLabel
+        voiceChip.text = if (listening) "● $engineLabel" else "○ $engineLabel"
+        voiceChip.setTextColor(if (listening) MonochromeTheme.EMERALD else MonochromeTheme.INK_MUTED)
+        updateButtonStates()
+        updateSpecsAndBadges()
+    }
+
+    override fun onVoiceCommand(action: String, spokenPhrase: String) {
+        setNotice("Voice '$spokenPhrase' -> $action")
+        when {
+            action == "show" -> {
+                BackgroundCursorService.start(this, showMini = false)
+                val wake = Intent(this, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    putExtra("arise", true)
+                }
+                startActivity(wake)
+            }
+            action == "hide" -> enterShadowSleep()
+            action == "mini" -> enterMiniMode()
+            action == "exit" -> shutdownApp()
+            action == "camera_find" -> {
+                refreshCameraSpinner()
+                cameraSpinner.performClick()
+            }
+            action.startsWith("camera_select:") -> {
+                val idx = action.substringAfter(":").toIntOrNull() ?: 0
+                if (idx in cameraChoices.indices) {
+                    cameraSpinner.setSelection(idx)
+                    gestureEngine.selectCamera(cameraChoices[idx], this, previewView)
+                    if (!gestureEngine.isCameraRunning()) toggleCamera(true)
                 }
             }
-        }
-
-        @JavascriptInterface
-        fun isBackgroundEnabled(): Boolean = BackgroundCursorService.isRunning
-
-        @JavascriptInterface
-        fun openExternalUrl(url: String) {
-            runOnUiThread {
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-            }
-        }
-
-        @JavascriptInterface
-        fun startVoice() {
-            runOnUiThread { startNativeVoice() }
-        }
-
-        @JavascriptInterface
-        fun stopVoice() {
-            runOnUiThread { stopNativeVoice() }
+            action == "camera_on" -> toggleCamera(true)
+            action == "camera_off" -> toggleCamera(false)
+            action == "ai_on" -> toggleAi(true)
+            action == "ai_off" -> toggleAi(false)
+            action == "ai_toggle" -> toggleAi(!gestureEngine.aiEnabled)
+            action == "mouse_on" -> toggleMouse(true)
+            action == "mouse_off" -> toggleMouse(false)
+            action == "mouse_toggle" -> toggleMouse(!gestureEngine.mouseEnabled)
+            action == "fullscreen_on" -> setFullscreen(true)
+            action == "fullscreen_off" -> setFullscreen(false)
+            action == "expand" -> setFullscreen(false)
+            action == "guide_open" -> showDisplayGuideDialog()
+            action == "repo_open" -> openRepoPage()
+            action == "tab_gestures" -> selectTab("gestures")
+            action == "tab_share" -> selectTab("share")
+            action == "tab_tune" -> selectTab("tune")
+            action == "tab_specs" -> selectTab("specs")
+            action == "wispr_open" -> onWisprState(true, "OpenWhispr listening…", 0f)
         }
     }
 
-    companion object {
-        private const val APP_URL = "https://dhruvgautam126-ops.github.io/Gestureflow-ai/"
-        private const val REQUEST_PERMISSIONS_CODE = 2048
+    override fun onWisprState(open: Boolean, partialText: String, rmsLevel: Float) {
+        wisprCard.visibility = if (open) View.VISIBLE else View.GONE
+        if (open) {
+            if (partialText.isNotBlank()) wisprLiveText.text = partialText
+            val lp = wisprWaveformBar.layoutParams
+            lp.width = dp(24f + rmsLevel * 220f)
+            wisprWaveformBar.layoutParams = lp
+        }
+    }
+
+    override fun onWisprCommit(cleanedText: String, stoppedByCommand: Boolean) {
+        wisprCard.visibility = View.GONE
+        if (cleanedText.isNotBlank()) {
+            val prev = wisprInputBox.text?.toString().orEmpty().trim()
+            wisprInputBox.setText(if (prev.isBlank()) cleanedText else "$prev $cleanedText")
+            val clip = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            clip?.setPrimaryClip(ClipData.newPlainText("OpenWhispr", cleanedText))
+            GestureFlowAccessibilityService.typeOrCopyText(cleanedText)
+            setNotice("OpenWhispr typed & copied: \"$cleanedText\"")
+        } else {
+            setNotice(if (stoppedByCommand) "OpenWhispr closed." else "OpenWhispr stopped (silence).")
+        }
+    }
+
+    // --- LanAirGrabManager.Listener ---
+    override fun onReceiverStateChanged(running: Boolean, ip: String, port: Int, code: String, error: String?) {
+        shareStartBtn?.text = if (running) "Stop LAN Receiver" else "Start LAN Receiver (Air-Grab)"
+        shareInfoLabel?.text = if (running) {
+            "Receiver READY · IP $ip:$port · Pairing Code: $code"
+        } else {
+            error ?: "Receiver OFF · Local IP: $ip"
+        }
+        updateSpecsAndBadges()
+    }
+
+    override fun onPeersDiscovered(peers: List<LanAirGrabManager.PeerDevice>) {
+        val box = sharePeersContainer ?: return
+        box.removeAllViews()
+        if (peers.isEmpty()) {
+            shareLogLabel?.text = "No Wi-Fi GestureFlow AI devices answered yet. Ensure same Wi-Fi & Receiver ON."
+            return
+        }
+        shareLogLabel?.text = "Found ${peers.size} device(s) on Wi-Fi — tap one to fill target."
+        for (peer in peers) {
+            val rowBtn = makePillButton("${peer.name} · ${peer.host}:${peer.port}") {
+                shareHostEdit?.setText(peer.host)
+                sharePortEdit?.setText(peer.port.toString())
+                if (peer.pairingCode.isNotBlank()) shareCodeEdit?.setText(peer.pairingCode)
+                setNotice("Selected LAN peer: ${peer.name} (${peer.host})")
+            }
+            box.addView(rowBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38f)).apply {
+                bottomMargin = dp(6f)
+            })
+        }
+    }
+
+    override fun onIncomingTransfer(senderIp: String, filename: String, sizeBytes: Long, savedFile: File) {
+        val kb = (sizeBytes / 1024L).coerceAtLeast(1L)
+        AlertDialog.Builder(this)
+            .setTitle("Incoming Share Drop")
+            .setMessage("Keep '$filename' ($kb KB) from $senderIp?")
+            .setPositiveButton("Keep") { _, _ ->
+                shareLogLabel?.text = "Saved: ${savedFile.absolutePath}"
+                setNotice("Saved incoming file: $filename")
+            }
+            .setNegativeButton("Delete") { _, _ ->
+                savedFile.delete()
+                shareLogLabel?.text = "Declined & deleted '$filename'."
+            }
+            .show()
+    }
+
+    override fun onTransferStatus(message: String) {
+        shareLogLabel?.text = message
+        setNotice(message)
     }
 }
