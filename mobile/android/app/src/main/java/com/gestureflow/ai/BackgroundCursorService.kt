@@ -100,7 +100,7 @@ class BackgroundCursorService : Service() {
             text = "● GestureFlow Mini  ·  Tap to Arise"
             setTextColor(MonochromeTheme.INK_PRIMARY)
             textSize = 12.5f
-            isFakeBoldText = true
+            paint.isFakeBoldText = true
         }
         container.addView(title)
 

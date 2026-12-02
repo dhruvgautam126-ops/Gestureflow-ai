@@ -247,7 +247,7 @@ class MainActivity : AppCompatActivity(), GestureEngine.Listener, VoiceCommandMa
             text = "GestureFlow AI"
             setTextColor(MonochromeTheme.INK_PRIMARY)
             textSize = 18f
-            isFakeBoldText = true
+            paint.isFakeBoldText = true
         })
         voiceChip = TextView(this).apply {
             text = "● Initializing Offline Voice AI…"
@@ -388,7 +388,7 @@ class MainActivity : AppCompatActivity(), GestureEngine.Listener, VoiceCommandMa
             text = "OpenWhispr listening… say 'close wispr' when done"
             setTextColor(MonochromeTheme.INK_PRIMARY)
             textSize = 13f
-            isFakeBoldText = true
+            paint.isFakeBoldText = true
         }
         wisprCard.addView(wisprLiveText)
         wisprWaveformBar = View(this).apply {
@@ -466,7 +466,7 @@ class MainActivity : AppCompatActivity(), GestureEngine.Listener, VoiceCommandMa
                 text = label
                 setTextColor(MonochromeTheme.INK_PRIMARY)
                 textSize = 13f
-                isFakeBoldText = true
+                paint.isFakeBoldText = true
             }
             val valLbl = TextView(this).apply {
                 text = formatter(initialPct)
@@ -564,7 +564,7 @@ class MainActivity : AppCompatActivity(), GestureEngine.Listener, VoiceCommandMa
                 text = title
                 setTextColor(MonochromeTheme.CYAN_ACCENT)
                 textSize = 12.5f
-                isFakeBoldText = true
+                paint.isFakeBoldText = true
             })
             row.addView(TextView(this).apply {
                 text = desc
