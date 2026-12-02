@@ -24,6 +24,8 @@ class CameraOverlayView(context: Context) : View(context) {
     private var badgeText: String = "Standby · Turn camera on"
     private var badgeColor: Int = MonochromeTheme.INK_MUTED
     private var mirrorX: Boolean = true
+    private var srcWidth: Float = 480f
+    private var srcHeight: Float = 640f
     private var cursorNormX: Float = 0.5f
     private var cursorNormY: Float = 0.5f
     private var cursorVisible: Boolean = false
@@ -93,11 +95,17 @@ class CameraOverlayView(context: Context) : View(context) {
         badge: String,
         badgeAccent: Int,
         mirrorHorizontally: Boolean,
+        frameWidth: Int = 480,
+        frameHeight: Int = 640,
     ) {
         this.hands = hands
         this.badgeText = badge
         this.badgeColor = badgeAccent
         this.mirrorX = mirrorHorizontally
+        if (frameWidth > 0 && frameHeight > 0) {
+            this.srcWidth = frameWidth.toFloat()
+            this.srcHeight = frameHeight.toFloat()
+        }
         postInvalidateOnAnimation()
     }
 
@@ -114,20 +122,27 @@ class CameraOverlayView(context: Context) : View(context) {
         val w = width.toFloat().coerceAtLeast(1f)
         val h = height.toFloat().coerceAtLeast(1f)
 
+        // Match PreviewView.ScaleType.FILL_CENTER geometry precisely so landmarks lock onto fingers
+        val scale = maxOf(w / srcWidth.coerceAtLeast(1f), h / srcHeight.coerceAtLeast(1f))
+        val dispW = srcWidth.coerceAtLeast(1f) * scale
+        val dispH = srcHeight.coerceAtLeast(1f) * scale
+        val offX = (w - dispW) * 0.5f
+        val offY = (h - dispH) * 0.5f
+
         for (hand in hands) {
             val pts = hand.points
             if (pts.size < 21) continue
             for ((a, b) in connections) {
-                val ax = (if (mirrorX) 1f - pts[a].first else pts[a].first) * w
-                val ay = pts[a].second * h
-                val bx = (if (mirrorX) 1f - pts[b].first else pts[b].first) * w
-                val by = pts[b].second * h
+                val ax = offX + (if (mirrorX) 1f - pts[a].first else pts[a].first) * dispW
+                val ay = offY + pts[a].second * dispH
+                val bx = offX + (if (mirrorX) 1f - pts[b].first else pts[b].first) * dispW
+                val by = offY + pts[b].second * dispH
                 canvas.drawLine(ax, ay, bx, by, bonePaint)
             }
             val tipIndices = setOf(4, 8, 12, 16, 20)
             for (i in 0 until 21) {
-                val px = (if (mirrorX) 1f - pts[i].first else pts[i].first) * w
-                val py = pts[i].second * h
+                val px = offX + (if (mirrorX) 1f - pts[i].first else pts[i].first) * dispW
+                val py = offY + pts[i].second * dispH
                 val r = if (i in tipIndices) MonochromeTheme.dpF(context, 4.4f) else MonochromeTheme.dpF(context, 3.0f)
                 canvas.drawCircle(px, py, r, jointFillPaint)
                 canvas.drawCircle(px, py, r + 1f, jointRingPaint)

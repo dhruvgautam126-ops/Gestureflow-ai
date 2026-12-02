@@ -48,6 +48,7 @@ class HandTracker {
 
     if (this.video) {
       this.video.addEventListener("loadedmetadata", () => this.updateResolutionLabel());
+      this.video.addEventListener("resize", () => this.updateResolutionLabel());
     }
 
     this.initMediaPipe();
@@ -238,22 +239,6 @@ class HandTracker {
 
     if (typeof this.video.requestVideoFrameCallback === "function") {
       this.vfcHandle = this.video.requestVideoFrameCallback(processFrame);
-    } else if (window.Camera) {
-      this.cameraUtils = new window.Camera(this.video, {
-        onFrame: async () => {
-          if (!this.hands || !this.isActive || this.sendingFrame || this.video.readyState < 2) return;
-          this.sendingFrame = true;
-          try {
-            await this.hands.send({ image: this.video });
-          } catch (_) {
-          } finally {
-            this.sendingFrame = false;
-          }
-        },
-        width: this.isMobileDevice ? 480 : 640,
-        height: this.isMobileDevice ? 360 : 480,
-      });
-      this.cameraUtils.start();
     } else {
       requestAnimationFrame(processFrame);
     }
@@ -316,6 +301,9 @@ class HandTracker {
     if (this.resolutionEl) {
       this.resolutionEl.textContent = `📐 ${w}×${h}`;
     }
+    if (this.cameraWindow && w > 0 && h > 0) {
+      this.cameraWindow.style.aspectRatio = `${w} / ${h}`;
+    }
     if (this.canvas) {
       this.canvas.width = w;
       this.canvas.height = h;
@@ -324,6 +312,11 @@ class HandTracker {
 
   renderLandmarks(results) {
     if (!this.ctx || !this.canvas) return;
+    if (this.video && this.video.videoWidth > 0 && this.video.videoHeight > 0) {
+      if (this.canvas.width !== this.video.videoWidth || this.canvas.height !== this.video.videoHeight) {
+        this.updateResolutionLabel();
+      }
+    }
     const ctx = this.ctx;
     const w = this.canvas.width;
     const h = this.canvas.height;

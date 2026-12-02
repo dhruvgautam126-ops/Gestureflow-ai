@@ -972,6 +972,8 @@ class MainActivity : AppCompatActivity(), GestureEngine.Listener, VoiceCommandMa
         scrollDeltaY: Float,
         aiLatencyMs: Int,
         fps: Float,
+        frameWidth: Int,
+        frameHeight: Int,
     ) {
         latestLatencyMs = aiLatencyMs
         latestFps = fps
@@ -980,8 +982,12 @@ class MainActivity : AppCompatActivity(), GestureEngine.Listener, VoiceCommandMa
         val badge = if (hands.isEmpty()) actionLabel else "$primaryGesture · $actionLabel"
         val badgeColor = if (hands.isEmpty()) MonochromeTheme.INK_MUTED else MonochromeTheme.CYAN_ACCENT
         val mirrorHoriz = gestureEngine.isFrontCamera() && gestureEngine.mirrorPreview
+        val wantScaleX = if (gestureEngine.isFrontCamera() && !gestureEngine.mirrorPreview) -1f else 1f
+        if (previewView.scaleX != wantScaleX) {
+            runOnUiThread { previewView.scaleX = wantScaleX }
+        }
 
-        overlayView.updateFrame(hands, badge, badgeColor, mirrorHoriz)
+        overlayView.updateFrame(hands, badge, badgeColor, mirrorHoriz, frameWidth, frameHeight)
         overlayView.updateCursor(cursorNormX, cursorNormY, showDot && hands.isNotEmpty(), isPinching)
         GestureFlowAccessibilityService.updatePointer(cursorNormX, cursorNormY, showDot && hands.isNotEmpty())
 

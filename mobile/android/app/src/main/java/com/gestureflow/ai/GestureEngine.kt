@@ -2,9 +2,13 @@ package com.gestureflow.ai
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Matrix
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.os.SystemClock
+import android.view.Surface
+import androidx.camera.core.AspectRatio
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
@@ -52,6 +56,8 @@ class GestureEngine(
             scrollDeltaY: Float,
             aiLatencyMs: Int,
             fps: Float,
+            frameWidth: Int,
+            frameHeight: Int,
         )
     }
 
@@ -74,7 +80,11 @@ class GestureEngine(
     private var recognizer: GestureRecognizer? = null
     private val analysisExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private var reusableBitmap: Bitmap? = null
+    private var rotatedScratchBitmap: Bitmap? = null
+    private val rotateMatrix = Matrix()
     private var rgbaScratch: ByteArray = ByteArray(0)
+    @Volatile private var latestFrameWidth: Int = 480
+    @Volatile private var latestFrameHeight: Int = 640
 
     @Volatile private var cameraRunning: Boolean = false
     @Volatile private var currentCamera: CameraChoice = CameraChoice("front", CameraCharacteristics.LENS_FACING_FRONT, "Front Camera")
@@ -166,10 +176,20 @@ class GestureEngine(
                 if (aiEnabled) {
                     ensureRecognizer()
                 }
-                val preview = Preview.Builder().build().apply {
-                    setSurfaceProvider(previewView.surfaceProvider)
-                }
+                @Suppress("DEPRECATION")
+                val targetRot = previewView.display?.rotation ?: Surface.ROTATION_0
+                @Suppress("DEPRECATION")
+                val preview = Preview.Builder()
+                    .setTargetAspectRatio(AspectRatio.RATIO_4_3)
+                    .setTargetRotation(targetRot)
+                    .build()
+                    .apply {
+                        setSurfaceProvider(previewView.surfaceProvider)
+                    }
+                @Suppress("DEPRECATION")
                 val analysis = ImageAnalysis.Builder()
+                    .setTargetAspectRatio(AspectRatio.RATIO_4_3)
+                    .setTargetRotation(targetRot)
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
                     .build()
@@ -226,16 +246,37 @@ class GestureEngine(
             val rec = recognizer ?: if (ensureRecognizer()) recognizer else null
             if (rec == null) return
 
-            val bitmap = imageProxyToBitmap(proxy) ?: return
-            val mpImage = BitmapImageBuilder(bitmap).build()
+            val raw = imageProxyToBitmap(proxy) ?: return
+            // Physically rotate the bitmap upright before feeding MediaPipe so landmark coordinates
+            // share the exact upright portrait/landscape coordinate frame as PreviewView.
+            val upright = rotateBitmapUpright(raw, proxy.imageInfo.rotationDegrees)
+            latestFrameWidth = upright.width
+            latestFrameHeight = upright.height
+            val mpImage = BitmapImageBuilder(upright).build()
             val opts = ImageProcessingOptions.builder()
-                .setRotationDegrees(proxy.imageInfo.rotationDegrees)
+                .setRotationDegrees(0)
                 .build()
             rec.recognizeAsync(mpImage, opts, SystemClock.uptimeMillis())
         } catch (_: Exception) {
         } finally {
             proxy.close()
         }
+    }
+
+    private fun rotateBitmapUpright(src: Bitmap, degrees: Int): Bitmap {
+        val normDeg = ((degrees % 360) + 360) % 360
+        if (normDeg == 0) return src
+        val outW = if (normDeg == 90 || normDeg == 270) src.height else src.width
+        val outH = if (normDeg == 90 || normDeg == 270) src.width else src.height
+        val dst = rotatedScratchBitmap?.takeIf { it.width == outW && it.height == outH }
+            ?: Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888).also { rotatedScratchBitmap = it }
+        val m = rotateMatrix
+        m.reset()
+        m.postTranslate(-src.width * 0.5f, -src.height * 0.5f)
+        m.postRotate(normDeg.toFloat())
+        m.postTranslate(outW * 0.5f, outH * 0.5f)
+        Canvas(dst).drawBitmap(src, m, null)
+        return dst
     }
 
     private fun imageProxyToBitmap(proxy: ImageProxy): Bitmap? {
@@ -295,6 +336,8 @@ class GestureEngine(
                 scrollDeltaY = 0f,
                 aiLatencyMs = latencyMs,
                 fps = currentFps,
+                frameWidth = latestFrameWidth,
+                frameHeight = latestFrameHeight,
             )
             return
         }
@@ -393,6 +436,8 @@ class GestureEngine(
             scrollDeltaY = scrollY,
             aiLatencyMs = latencyMs,
             fps = currentFps,
+            frameWidth = latestFrameWidth,
+            frameHeight = latestFrameHeight,
         )
     }
 
