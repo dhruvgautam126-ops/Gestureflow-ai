@@ -129,9 +129,7 @@ class MainActivity : AppCompatActivity(), GestureEngine.Listener, VoiceCommandMa
             scrollSpeed = prefs.getFloat("scrollSpeed", 1.25f)
         }
         voiceManager = VoiceCommandManager(this, this).apply {
-            dictationLanguageMode = VoiceCommandManager.normalizeLanguageMode(
-                prefs.getString("wisprLanguageMode", "hinglish"),
-            )
+            setDictationLanguageMode(prefs.getString("wisprLanguageMode", "hinglish") ?: "hinglish")
         }
         airGrabManager = LanAirGrabManager(this, this)
 

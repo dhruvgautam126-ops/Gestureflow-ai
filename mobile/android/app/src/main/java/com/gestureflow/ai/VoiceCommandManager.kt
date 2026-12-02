@@ -52,6 +52,7 @@ class VoiceCommandManager(
     @Volatile var voiceEnabled: Boolean = true
     @Volatile var dictationActive: Boolean = false
     @Volatile var dictationLanguageMode: String = "hinglish"
+        private set
     @Volatile private var running: Boolean = false
     @Volatile private var pauseAudioForSpeech: Boolean = false
     @Volatile private var speechDictationActive: Boolean = false
