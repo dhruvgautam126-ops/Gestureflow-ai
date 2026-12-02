@@ -308,12 +308,15 @@ class CameraCapture:
 
         # Prefer MJPG on Windows DirectShow so 720p USB/laptop webcams deliver
         # smooth ~30 FPS instead of falling back to slow uncompressed YUY2.
-        try:
-            camera.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
-        except (cv2.error, AttributeError):
-            pass
-        camera.set(cv2.CAP_PROP_FRAME_WIDTH, REQUESTED_WIDTH)
-        camera.set(cv2.CAP_PROP_FRAME_HEIGHT, REQUESTED_HEIGHT)
-        camera.set(cv2.CAP_PROP_FPS, REQUESTED_FPS)
-        camera.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+        for prop, val in (
+            (cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG")),
+            (cv2.CAP_PROP_FRAME_WIDTH, REQUESTED_WIDTH),
+            (cv2.CAP_PROP_FRAME_HEIGHT, REQUESTED_HEIGHT),
+            (cv2.CAP_PROP_FPS, REQUESTED_FPS),
+            (cv2.CAP_PROP_BUFFERSIZE, 1),
+        ):
+            try:
+                camera.set(prop, val)
+            except (cv2.error, AttributeError):
+                pass
         return camera

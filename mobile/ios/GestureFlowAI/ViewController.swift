@@ -104,6 +104,18 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         decisionHandler(.grant)
     }
 
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        let offlineHTML = """
+        <!doctype html><html><body style="margin:0;background:#070d18;color:#f8fafc;font-family:-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;text-align:center;padding:24px;">
+        <div>
+          <h2 style="margin:0 0 10px;">GestureFlow AI</h2>
+          <p style="color:#94a3b8;font-size:14px;">Connect to Wi-Fi / internet on first launch to cache the GestureFlow AI iOS workspace.</p>
+          <button onclick="window.location.replace('\(appURL.absoluteString)')" style="margin-top:14px;padding:10px 18px;border-radius:999px;border:0;background:#ffffff;color:#070d18;font-weight:700;">Retry</button>
+        </div></body></html>
+        """
+        webView.loadHTMLString(offlineHTML, baseURL: appURL)
+    }
+
     // MARK: - Background Mode & Speech
     private func setBackgroundMode(_ enabled: Bool) {
         DispatchQueue.main.async {

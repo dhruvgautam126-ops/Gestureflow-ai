@@ -16,6 +16,7 @@ import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -63,6 +64,24 @@ class MainActivity : Activity() {
                     }
                     startActivity(Intent(Intent.ACTION_VIEW, uri))
                     return true
+                }
+
+                override fun onReceivedError(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                    error: WebResourceError?,
+                ) {
+                    if (request?.isForMainFrame == true) {
+                        val offlineHtml = """
+                            <!doctype html><html><body style="margin:0;background:#070d18;color:#f8fafc;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;text-align:center;padding:24px;">
+                            <div>
+                              <h2 style="margin:0 0 10px;">GestureFlow AI</h2>
+                              <p style="color:#94a3b8;font-size:14px;">Connect to Wi-Fi / internet on first launch to cache the GestureFlow AI mobile workspace.</p>
+                              <button onclick="location.replace('$APP_URL')" style="margin-top:14px;padding:10px 18px;border-radius:999px;border:0;background:#ffffff;color:#070d18;font-weight:700;">Retry</button>
+                            </div></body></html>
+                        """.trimIndent()
+                        view?.loadDataWithBaseURL(APP_URL, offlineHtml, "text/html", "UTF-8", null)
+                    }
                 }
             }
             webChromeClient = object : WebChromeClient() {
@@ -134,7 +153,8 @@ class MainActivity : Activity() {
                     override fun onEndOfSpeech() {}
                     override fun onError(error: Int) {
                         if (voiceLoopActive && error != SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
-                            webView.postDelayed({ if (voiceLoopActive) beginListeningPass() }, 350L)
+                            val delayMs = if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || error == SpeechRecognizer.ERROR_CLIENT) 600L else 350L
+                            webView.postDelayed({ if (voiceLoopActive) beginListeningPass() }, delayMs)
                         }
                     }
                     override fun onResults(results: Bundle?) {

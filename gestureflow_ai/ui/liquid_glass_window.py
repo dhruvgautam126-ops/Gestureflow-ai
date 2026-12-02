@@ -1465,14 +1465,17 @@ class LiquidGlassWindow(DetectionWindow):
                 elif ev.action == "camera_find":
                     self._open_camera_finder()
                 elif ev.action and ev.action.startswith("camera_select:"):
+                    self.camera_source_box.close_menu()
                     try:
                         cam_num = int(ev.action.split(":", 1)[1])
                         self._select_camera_by_index(cam_num)
                     except ValueError:
                         pass
                 elif ev.action == "camera_on":
+                    self.camera_source_box.close_menu()
                     self._set_camera_enabled(True)
                 elif ev.action == "camera_off":
+                    self.camera_source_box.close_menu()
                     self._set_camera_enabled(False)
                 elif ev.action == "ai_on":
                     self._set_ai_enabled(True)
@@ -1807,7 +1810,7 @@ class LiquidGlassWindow(DetectionWindow):
                 and not self._hidden_to_tray
             ):
                 try:
-                    self.after(40, self.camera_source_box._open_menu)
+                    self.after(40, self.camera_source_box.open_nonblocking_menu)
                 except Exception:
                     pass
 

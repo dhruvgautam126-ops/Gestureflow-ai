@@ -452,6 +452,7 @@ class PillDropdown(tk.Canvas):
             borderwidth=1,
             font=("Segoe UI", 9),
         )
+        self._voice_popup: tk.Toplevel | None = None
         self._var.trace_add("write", lambda *_args: self._redraw())
         self.bind("<Configure>", lambda _e: self._redraw())
         self.bind("<Button-1>", self._open_menu)
@@ -484,6 +485,7 @@ class PillDropdown(tk.Canvas):
     def _open_menu(self, _event=None) -> None:
         if self._state == "disabled" or not self._values:
             return
+        self.close_menu()
         self._menu.delete(0, "end")
         for item in self._values:
             self._menu.add_command(label=item, command=lambda v=item: self._choose(v))
@@ -494,7 +496,52 @@ class PillDropdown(tk.Canvas):
         finally:
             self._menu.grab_release()
 
+    def open_nonblocking_menu(self) -> None:
+        """Open a non-modal camera dropdown so voice polling keeps running smoothly."""
+        if self._state == "disabled" or not self._values:
+            return
+        self.close_menu()
+        popup = tk.Toplevel(self.winfo_toplevel())
+        popup.overrideredirect(True)
+        popup.attributes("-topmost", True)
+        popup.configure(bg="#1d3a5c")
+        frame = tk.Frame(popup, bg="#0e1e36", padx=4, pady=4)
+        frame.pack(fill="both", expand=True, padx=1, pady=1)
+        for item in self._values:
+            btn = tk.Button(
+                frame,
+                text=item,
+                anchor="w",
+                bg="#0e1e36",
+                fg=TEXT_PRIMARY,
+                activebackground=ACCENT_CYAN,
+                activeforeground="#061224",
+                relief="flat",
+                bd=0,
+                padx=10,
+                pady=4,
+                font=("Segoe UI", 8, "bold"),
+                command=lambda v=item: self._choose(v),
+            )
+            btn.pack(fill="x")
+        x = self.winfo_rootx()
+        y = self.winfo_rooty() + self.winfo_height() + 2
+        popup.geometry(f"+{x}+{y}")
+        self._voice_popup = popup
+        popup.after(4500, self.close_menu)
+
+    def close_menu(self) -> None:
+        popup = getattr(self, "_voice_popup", None)
+        if popup is not None:
+            self._voice_popup = None
+            try:
+                if popup.winfo_exists():
+                    popup.destroy()
+            except tk.TclError:
+                pass
+
     def _choose(self, value: str) -> None:
+        self.close_menu()
         self._var.set(value)
         if self._on_select is not None:
             self._on_select(value)

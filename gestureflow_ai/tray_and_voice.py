@@ -117,8 +117,12 @@ VOICE_CONTROL_PHRASES: tuple[str, ...] = (
     "select camera zero",
     "select camera one",
     "select camera two",
+    "select camera number zero",
+    "select camera number one",
+    "select camera number two",
     "select the camera number one",
     "select the camera number zero",
+    "select the camera number two",
     "camera number zero",
     "camera number one",
     "camera number two",
@@ -126,12 +130,24 @@ VOICE_CONTROL_PHRASES: tuple[str, ...] = (
     "camera one",
     "camera two",
     "activate camera",
+    "activate the camera",
     "open camera",
+    "open the camera",
     "close camera",
+    "close the camera",
     "deactivate camera",
+    "turn on camera",
+    "turn on the camera",
+    "turn off camera",
+    "turn off the camera",
     "switch on the ai",
     "switch off the ai",
+    "turn on the ai",
+    "turn off the ai",
+    "enable the ai",
+    "disable the ai",
     "switch on and off the ai",
+    "switch on and switch off the ai",
     "switch on the mouse",
     "switch off the mouse",
     "switch on and switch off the mouse",
@@ -147,11 +163,13 @@ VOICE_CONTROL_PHRASES: tuple[str, ...] = (
     "go full screen",
     "enter full screen",
     "exit full screen",
+    "exit from full screen",
     "leave full screen",
     "close full screen",
     "normal screen",
     "expand",
     "expand window",
+    "expand the window",
     "maximize",
     "maximize window",
     "display",
@@ -967,6 +985,8 @@ class TrayVoiceController:
         dictation_last_activity = 0.0
         dictation_bleed_guard_until = 0.0
         dictation_speech_hold_until = 0.0
+        cmd_last_partial = ""
+        cmd_partial_changed_at = 0.0
 
         def _commit_dictation(
             trailing: str = "",
@@ -1053,6 +1073,11 @@ class TrayVoiceController:
                         continue
                     if cap_rate != 16000 and len(chunk) >= 4:
                         arr = np.frombuffer(chunk, dtype=np.int16).astype(np.float32)
+                        if cap_rate >= 32000 and len(arr) >= 4:
+                            # Low-pass anti-aliasing filter before downsampling 44.1/48 kHz -> 16 kHz
+                            filtered = arr.copy()
+                            filtered[1:-1] = 0.25 * arr[:-2] + 0.5 * arr[1:-1] + 0.25 * arr[2:]
+                            arr = filtered
                         out_len = max(1, int(round(len(arr) * 16000.0 / cap_rate)))
                         xp = np.linspace(0.0, 1.0, len(arr), endpoint=False)
                         fp = np.linspace(0.0, 1.0, out_len, endpoint=False)
@@ -1116,9 +1141,18 @@ class TrayVoiceController:
                     if is_final:
                         res = json.loads(cmd_rec.Result() or "{}")
                         spoken = str(res.get("text", "")).strip()
+                        cmd_last_partial = ""
                     else:
                         part = json.loads(cmd_rec.PartialResult() or "{}")
                         spoken = str(part.get("partial", "")).strip()
+                        if spoken:
+                            if spoken != cmd_last_partial:
+                                cmd_last_partial = spoken
+                                cmd_partial_changed_at = now
+                            elif (now - cmd_partial_changed_at) >= 2.2:
+                                cmd_rec.Reset()
+                                cmd_last_partial = ""
+                                continue
                     if not spoken or spoken == "[unk]":
                         continue
                     spoken_clean = re.sub(r"\s+", " ", spoken.replace("[unk]", " ")).strip()
