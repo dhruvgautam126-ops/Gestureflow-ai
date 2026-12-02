@@ -51,7 +51,11 @@ class VoiceCommandManager(
     private val mainHandler = Handler(Looper.getMainLooper())
     @Volatile var voiceEnabled: Boolean = true
     @Volatile var dictationActive: Boolean = false
+    @Volatile var dictationLanguageMode: String = "hinglish"
     @Volatile private var running: Boolean = false
+    @Volatile private var pauseAudioForSpeech: Boolean = false
+    @Volatile private var speechDictationActive: Boolean = false
+    private var lastSpeechDictPartial: String = ""
 
     private var audioThread: Thread? = null
     private var speechRecognizer: SpeechRecognizer? = null
@@ -63,6 +67,9 @@ class VoiceCommandManager(
     private val commandPhrases: List<String> = listOf(
         "open whisper", "whisper open", "start whisper",
         "close whisper", "whisper close", "stop whisper",
+        "open whisper english", "open whisper hindi", "open whisper hindi english",
+        "english mode", "hindi mode", "hindi english mode", "bilingual mode",
+        "use english", "use proper hindi",
         "arise", "arise now", "open", "open app",
         "gesture flow arise", "arise gesture flow", "gesture flow open", "open gesture flow", "show gesture flow",
         "wake up", "wake up gesture flow",
@@ -170,6 +177,32 @@ class VoiceCommandManager(
         }
     }
 
+    fun setDictationLanguageMode(mode: String) {
+        val next = normalizeLanguageMode(mode)
+        val changed = next != dictationLanguageMode
+        dictationLanguageMode = next
+        if (dictationActive) {
+            val label = languageDisplayName(next)
+            mainHandler.post { listener.onWisprState(true, "Listening ($label)…", lastRmsLevel) }
+            if (changed && (speechDictationActive || speechFallbackActive)) {
+                mainHandler.post {
+                    try {
+                        speechRecognizer?.cancel()
+                    } catch (_: Exception) {
+                    }
+                    if (running && dictationActive) {
+                        launchSpeechPass()
+                    }
+                }
+            }
+        } else if (changed) {
+            mainHandler.post {
+                val tag = if (voskModel != null) "Offline Vosk" else "Android Speech"
+                listener.onVoiceStatus(if (voiceEnabled) "$tag · ${languageDisplayName(next)}" else "Voice Paused", voiceEnabled)
+            }
+        }
+    }
+
     fun toggleWispr() {
         if (dictationActive) {
             stopWispr()
@@ -178,12 +211,45 @@ class VoiceCommandManager(
         }
     }
 
-    fun openWispr() {
+    fun openWispr(languageOverride: String? = null) {
+        if (!languageOverride.isNullOrBlank()) {
+            dictationLanguageMode = normalizeLanguageMode(languageOverride)
+        }
+        val label = languageDisplayName(dictationLanguageMode)
         dictationActive = true
-        mainHandler.post { listener.onWisprState(true, "Listening… speak naturally", lastRmsLevel) }
+        lastSpeechDictPartial = ""
+        if (SpeechRecognizer.isRecognitionAvailable(context)) {
+            speechDictationActive = true
+            if (running && !speechFallbackActive) {
+                pauseAudioForSpeech = true
+            } else {
+                mainHandler.post { launchSpeechPass() }
+            }
+        } else {
+            speechDictationActive = false
+            pauseAudioForSpeech = false
+        }
+        mainHandler.post { listener.onWisprState(true, "Listening ($label)… speak naturally", lastRmsLevel) }
     }
 
     fun stopWispr() {
+        if (speechDictationActive) {
+            val buffered = lastSpeechDictPartial.trim()
+            lastSpeechDictPartial = ""
+            speechDictationActive = false
+            dictationActive = false
+            pauseAudioForSpeech = false
+            mainHandler.post {
+                try {
+                    speechRecognizer?.cancel()
+                } catch (_: Exception) {
+                }
+                val cleaned = cleanDictationText(buffered, forceCloseStrip = false, languageMode = dictationLanguageMode)
+                listener.onWisprState(false, "", 0f)
+                listener.onWisprCommit(cleaned, false)
+            }
+            return
+        }
         dictationActive = false
     }
 
@@ -254,6 +320,7 @@ class VoiceCommandManager(
 
             audioThread = Thread.currentThread()
             recorder.startRecording()
+            var recorderRecording = true
             mainHandler.post {
                 listener.onVoiceStatus(if (voiceEnabled) "Offline Vosk Active" else "Voice Paused", voiceEnabled)
             }
@@ -267,6 +334,44 @@ class VoiceCommandManager(
             var dictActivePrev = false
 
             while (running && !Thread.currentThread().isInterrupted) {
+                if (pauseAudioForSpeech) {
+                    if (recorderRecording) {
+                        try {
+                            recorder.stop()
+                        } catch (_: Exception) {
+                        }
+                        recorderRecording = false
+                        cmdLastPartial = ""
+                        dictActivePrev = false
+                        mainHandler.post {
+                            if (running && speechDictationActive) {
+                                startAndroidSpeechDictation()
+                            }
+                        }
+                    }
+                    try {
+                        Thread.sleep(40L)
+                    } catch (_: InterruptedException) {
+                        break
+                    }
+                    continue
+                } else if (!recorderRecording) {
+                    try {
+                        recorder.startRecording()
+                        recorderRecording = true
+                        cmdRec.reset()
+                        closeRec.reset()
+                        dictRec.reset()
+                    } catch (_: Exception) {
+                        try {
+                            Thread.sleep(80L)
+                        } catch (_: InterruptedException) {
+                            break
+                        }
+                        continue
+                    }
+                }
+
                 val read = recorder.read(shortBuf, 0, shortBuf.size)
                 if (read <= 0) continue
 
@@ -326,7 +431,7 @@ class VoiceCommandManager(
                     }
 
                     val liveText = (dictationParts + listOfNotNull(lastDictPartial.takeIf { it.isNotBlank() })).joinToString(" ")
-                    mainHandler.post { listener.onWisprState(true, liveText.ifBlank { "Listening…" }, rms) }
+                    mainHandler.post { listener.onWisprState(true, liveText.ifBlank { "Listening (${languageDisplayName(dictationLanguageMode)})…" }, rms) }
 
                     val closeFinal = closeRec.acceptWaveForm(shortBuf, read)
                     val closeTxt = if (closeFinal) extractPlainText(closeRec.result) else extractPlainPartial(closeRec.partialResult)
@@ -393,20 +498,21 @@ class VoiceCommandManager(
                 cmdRec.reset()
                 if (action == null) continue
 
-                if (action == "wispr_open") {
+                if (action.startsWith("wispr_lang:")) {
                     if ((now - lastActionAt) < 450L) continue
                     lastActionAt = now
-                    dictationActive = true
-                    dictActivePrev = true
-                    dictationParts.clear()
-                    lastDictPartial = ""
-                    dictLastActivity = now
-                    dictRec.reset()
-                    closeRec.reset()
-                    mainHandler.post {
-                        listener.onVoiceCommand("wispr_open", spokenClean)
-                        listener.onWisprState(true, "OpenWhispr listening…", rms)
-                    }
+                    val mode = action.substringAfter(":")
+                    setDictationLanguageMode(mode)
+                    mainHandler.post { listener.onVoiceCommand(action, spokenClean) }
+                    continue
+                }
+
+                if (action == "wispr_open" || action.startsWith("wispr_open:")) {
+                    if ((now - lastActionAt) < 450L) continue
+                    lastActionAt = now
+                    val langOverride = if (action.contains(":")) action.substringAfter(":") else null
+                    mainHandler.post { listener.onVoiceCommand(action, spokenClean) }
+                    openWispr(langOverride)
                     continue
                 }
                 if (action == "wispr_close") continue
@@ -418,7 +524,7 @@ class VoiceCommandManager(
             }
 
             try {
-                recorder.stop()
+                if (recorderRecording) recorder.stop()
                 recorder.release()
             } catch (_: Exception) {
             }
@@ -436,31 +542,49 @@ class VoiceCommandManager(
         val raw = (parts + listOfNotNull(tail.takeIf { it.isNotBlank() })).joinToString(" ").trim()
         parts.clear()
         dictationActive = false
-        val cleaned = cleanDictationText(raw)
+        val cleaned = cleanDictationText(raw, forceCloseStrip = reason, languageMode = dictationLanguageMode)
         mainHandler.post {
             listener.onWisprState(false, "", 0f)
             listener.onWisprCommit(cleaned, reason)
         }
     }
 
-    private fun startAndroidSpeechFallback() {
-        if (!running || speechFallbackActive) return
-        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
-            listener.onVoiceStatus("Voice engine unavailable", false)
-            return
-        }
-        speechFallbackActive = true
+    private fun ensureSpeechRecognizer(): Boolean {
+        if (speechRecognizer != null) return true
+        if (!SpeechRecognizer.isRecognitionAvailable(context)) return false
         speechRecognizer = SpeechRecognizer.createSpeechRecognizer(context).apply {
             setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {}
                 override fun onBeginningOfSpeech() {}
                 override fun onRmsChanged(rmsdB: Float) {
                     lastRmsLevel = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
-                    if (dictationActive) listener.onWisprState(true, "", lastRmsLevel)
+                    if (dictationActive) listener.onWisprState(true, lastSpeechDictPartial, lastRmsLevel)
                 }
                 override fun onBufferReceived(buffer: ByteArray?) {}
                 override fun onEndOfSpeech() {}
                 override fun onError(error: Int) {
+                    if (speechDictationActive) {
+                        val isOfflineOrAudioErr =
+                            error == SpeechRecognizer.ERROR_NETWORK ||
+                                error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT ||
+                                error == SpeechRecognizer.ERROR_SERVER ||
+                                error == SpeechRecognizer.ERROR_AUDIO
+                        if (isOfflineOrAudioErr && !speechFallbackActive) {
+                            speechDictationActive = false
+                            pauseAudioForSpeech = false
+                            listener.onWisprState(true, "Listening Offline (Vosk)…", 0f)
+                            return
+                        }
+                        val partial = lastSpeechDictPartial.trim()
+                        lastSpeechDictPartial = ""
+                        speechDictationActive = false
+                        dictationActive = false
+                        pauseAudioForSpeech = false
+                        val cleaned = cleanDictationText(partial, forceCloseStrip = false, languageMode = dictationLanguageMode)
+                        listener.onWisprState(false, "", 0f)
+                        listener.onWisprCommit(cleaned, false)
+                        return
+                    }
                     if (running && speechFallbackActive && error != SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
                         val delay = if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || error == SpeechRecognizer.ERROR_CLIENT) 600L else 320L
                         mainHandler.postDelayed({ if (running && speechFallbackActive) launchSpeechPass() }, delay)
@@ -482,51 +606,114 @@ class VoiceCommandManager(
                 override fun onEvent(eventType: Int, params: Bundle?) {}
             })
         }
+        return true
+    }
+
+    private fun startAndroidSpeechDictation() {
+        if (!running || !dictationActive || !speechDictationActive) {
+            pauseAudioForSpeech = false
+            return
+        }
+        if (!ensureSpeechRecognizer()) {
+            speechDictationActive = false
+            pauseAudioForSpeech = false
+            return
+        }
+        launchSpeechPass()
+    }
+
+    private fun startAndroidSpeechFallback() {
+        if (!running || speechFallbackActive) return
+        if (!ensureSpeechRecognizer()) {
+            listener.onVoiceStatus("Voice engine unavailable", false)
+            return
+        }
+        speechFallbackActive = true
         listener.onVoiceStatus("Android Voice Ready", voiceEnabled)
         launchSpeechPass()
     }
 
     private fun launchSpeechPass() {
-        if (!running || !speechFallbackActive) return
+        if (!running || (!speechFallbackActive && !speechDictationActive)) return
+        val langTag = if (dictationActive) {
+            when (dictationLanguageMode) {
+                "en" -> "en-IN"
+                "hi", "hinglish" -> "hi-IN"
+                else -> "hi-IN"
+            }
+        } else {
+            "en-IN"
+        }
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.US.toLanguageTag())
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, langTag)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, langTag)
+            if (dictationActive && dictationLanguageMode == "hinglish") {
+                putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, false)
+            }
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2200L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         }
         try {
             speechRecognizer?.startListening(intent)
         } catch (_: Exception) {
+            if (speechDictationActive && !speechFallbackActive) {
+                speechDictationActive = false
+                pauseAudioForSpeech = false
+            }
         }
     }
 
     private fun handleFallbackText(raw: String, conf: Float, isFinal: Boolean) {
-        if (raw.isBlank()) return
         if (dictationActive) {
             val hasClose = hasCloseWisprSuffix(raw)
-            val cleaned = cleanDictationText(raw)
-            listener.onWisprState(true, cleaned.ifBlank { "Listening…" }, lastRmsLevel)
-            if (hasClose) {
+            val cleaned = cleanDictationText(raw, forceCloseStrip = hasClose, languageMode = dictationLanguageMode)
+            if (cleaned.isNotBlank()) {
+                lastSpeechDictPartial = cleaned
+            }
+            if (raw.isNotBlank()) {
+                listener.onWisprState(true, cleaned.ifBlank { "Listening (${languageDisplayName(dictationLanguageMode)})…" }, lastRmsLevel)
+            }
+            if (hasClose || isFinal) {
+                val commitText = if (cleaned.isNotBlank()) cleaned else lastSpeechDictPartial
+                lastSpeechDictPartial = ""
                 dictationActive = false
+                speechDictationActive = false
+                pauseAudioForSpeech = false
+                if (hasClose) {
+                    try {
+                        speechRecognizer?.cancel()
+                    } catch (_: Exception) {
+                    }
+                }
                 listener.onWisprState(false, "", 0f)
-                listener.onWisprCommit(cleaned, true)
-            } else if (isFinal && cleaned.isNotBlank()) {
-                dictationActive = false
-                listener.onWisprState(false, "", 0f)
-                listener.onWisprCommit(cleaned, false)
+                if (commitText.isNotBlank() || hasClose) {
+                    listener.onWisprCommit(commitText, hasClose)
+                }
             }
             return
         }
-        if (!voiceEnabled) return
+        if (raw.isBlank() || !voiceEnabled) return
         val norm = normalizeVoicePhrase(raw)
         if (!isFinal && (incompletePrefixes.contains(norm) || ambiguousCompletePrefixes.contains(norm))) return
         val action = parseVoicePhrase(raw, conf, 0.55f) ?: return
         val now = SystemClock.uptimeMillis()
-        if (action == "wispr_open") {
+        if (action.startsWith("wispr_lang:")) {
+            if (now - lastActionAt < 450L) return
+            lastActionAt = now
+            val mode = action.substringAfter(":")
+            setDictationLanguageMode(mode)
+            listener.onVoiceCommand(action, raw)
+            return
+        }
+        if (action == "wispr_open" || action.startsWith("wispr_open:")) {
             if (now - lastActionAt < 500L) return
             lastActionAt = now
-            openWispr()
-            listener.onVoiceCommand("wispr_open", raw)
+            val langOverride = if (action.contains(":")) action.substringAfter(":") else null
+            openWispr(langOverride)
+            listener.onVoiceCommand(action, raw)
             return
         }
         if (action == "wispr_close") return
@@ -601,13 +788,30 @@ class VoiceCommandManager(
             "5" to 5, "five" to 5,
         )
 
+        fun normalizeLanguageMode(mode: String?): String {
+            return when (mode?.trim()?.lowercase(Locale.US)?.replace("_", "-")) {
+                "en", "en-in", "en-us", "english" -> "en"
+                "hi", "hi-in", "hindi", "proper hindi" -> "hi"
+                else -> "hinglish"
+            }
+        }
+
+        fun languageDisplayName(mode: String): String {
+            return when (normalizeLanguageMode(mode)) {
+                "en" -> "English (IN)"
+                "hi" -> "हिन्दी (Devanagari)"
+                else -> "Hinglish (हिन्दी + EN)"
+            }
+        }
+
         fun normalizeVoicePhrase(phrase: String): String {
             var s = phrase.lowercase(Locale.US).replace(Regex("[^a-z0-9\\s]+"), " ")
             s = s.replace(Regex("\\s+"), " ").trim()
-            s = s.replace(Regex("\\bgesture\\s+flow\\b"), "gestureflow")
+            s = s.replace(Regex("\\b(?:hinglish|hindi\\s+plus\\s+english|hindi\\s+and\\s+english)\\b"), "hindi english")
+            s = s.replace(Regex("\\b(?:gesture\\s*flow|just\\s*a\\s*flow|just\\s*airflow|jest\\s*airflow)\\b"), "gestureflow")
             s = s.replace(Regex("\\bfullscreen\\b"), "full screen")
             s = s.replace(Regex("\\ba\\s+i\\b"), "ai")
-            s = s.replace(Regex("\\b(?:whisper|whispr|wispar|vesper|whisp)\\b"), "wispr")
+            s = s.replace(Regex("\\b(?:whisper|whispr|wispar|vesper|whisp|with\\s+spear|with\\s+severe|this\\s+per)\\b"), "wispr")
             return s
         }
 
@@ -618,8 +822,23 @@ class VoiceCommandManager(
             val words = norm.split(" ")
 
             if (words.contains("wispr")) {
-                if (words.any { it in setOf("close", "clothes", "closed", "stop") }) return "wispr_close"
-                if (words.any { it in setOf("open", "start") }) return "wispr_open"
+                if (words.any { it in setOf("close", "clothes", "closed", "stop", "exit", "end") }) return "wispr_close"
+                if (words.any { it in setOf("open", "start", "english", "hindi", "bilingual") }) {
+                    if (words.contains("hindi") && words.contains("english")) return "wispr_open:hinglish"
+                    if (words.contains("hindi")) return "wispr_open:hi"
+                    if (words.contains("english")) return "wispr_open:en"
+                    return "wispr_open"
+                }
+            }
+
+            if (norm == "hindi english mode" || norm == "bilingual mode" || norm == "switch to hindi english" || norm == "use hindi english") {
+                return "wispr_lang:hinglish"
+            }
+            if (norm == "hindi mode" || norm == "switch to hindi" || norm == "use proper hindi" || norm == "use hindi") {
+                return "wispr_lang:hi"
+            }
+            if (norm == "english mode" || norm == "switch to english" || norm == "use english" || norm == "indian english") {
+                return "wispr_lang:en"
             }
 
             if (words.contains("camera")) {
@@ -678,23 +897,47 @@ class VoiceCommandManager(
         }
 
         fun hasCloseWisprSuffix(text: String): Boolean {
+            if (text.trim().endsWith("बंद करो")) return true
             val s = normalizeVoicePhrase(text)
-            return Regex("(?:close|stop|clothes|closed)\\s+wispr$|wispr\\s+close$").containsMatchIn(s)
+            return Regex("(?:close|stop|clothes|closed|exit|end)\\s+wispr$|wispr\\s+close$|band\\s+karo$").containsMatchIn(s)
         }
 
-        fun cleanDictationText(raw: String): String {
+        fun cleanDictationText(
+            raw: String,
+            forceCloseStrip: Boolean = false,
+            languageMode: String = "hinglish",
+        ): String {
+            val mode = normalizeLanguageMode(languageMode)
             var s = raw.trim()
-            s = s.replace(Regex("^(?:open\\s+(?:wispr|whisper|whispr|vesper)|(?:wispr|whisper)\\s+open)\\b[\\s,.:;-]*", RegexOption.IGNORE_CASE), "")
-            s = s.replace(Regex("[\\s,.:;-]*(?:(?:close|stop|clothes|closed)\\s+(?:wispr|whisper|whispr|vesper)|(?:wispr|whisper)\\s+close)[.!?]*$", RegexOption.IGNORE_CASE), "")
-            s = s.replace(Regex("\\bi\\b"), "I")
-                .replace(Regex("\\bi'(m|ve|ll|d)\\b", RegexOption.IGNORE_CASE)) { "I'${it.groupValues[1].lowercase(Locale.US)}" }
-                .replace(Regex("\\bim\\b", RegexOption.IGNORE_CASE), "I'm")
-                .replace(Regex("\\bdont\\b", RegexOption.IGNORE_CASE), "don't")
-                .replace(Regex("\\bcant\\b", RegexOption.IGNORE_CASE), "can't")
-                .replace(Regex("\\bwont\\b", RegexOption.IGNORE_CASE), "won't")
-                .replace(Regex("\\s+"), " ")
-                .trim()
-            if (s.isNotEmpty() && s[0].isLetter()) {
+            s = s.replace(
+                Regex("^(?:open\\s+(?:wispr|whisper|whispr|vesper|with\\s+spear|with\\s+severe)(?:\\s+(?:in\\s+)?(?:indian\\s+english|proper\\s+hindi|hindi\\s+english|hinglish|hindi|english))?|(?:wispr|whisper)\\s+open)\\b[\\s,.:;-]*", RegexOption.IGNORE_CASE),
+                "",
+            )
+            val closePattern = Regex(
+                "[\\s,.:;-]*(?:(?:close|stop|clothes|closed|exit|end)\\s+(?:wispr|whisper|whispr|vesper|with\\s+spear|with\\s+severe)|(?:wispr|whisper)\\s+close|band\\s+karo|बंद\\s+करो)[.!?]*$",
+                RegexOption.IGNORE_CASE,
+            )
+            val hadCloseCmd = closePattern.containsMatchIn(s)
+            s = s.replace(closePattern, "").trim()
+            if (mode == "en" || mode == "hinglish") {
+                s = s.replace(Regex("\\b(?:drove\\s+them|dhruv\\s+gotham|dhruv\\s+gautham|drew\\s+gotham|dhruv\\s+got\\s+them)\\b", RegexOption.IGNORE_CASE), "Dhruv Gautam")
+                    .replace(Regex("\\b(?:or|of)\\s+(?:just\\s+airflow|jest\\s+airflow|chest\\s+airflow|just\\s+air\\s+flow|gesture\\s*flow)(?:\\s+(?:ai|a\\s+i|a\\s+clause|a))?\\b", RegexOption.IGNORE_CASE), "of GestureFlow AI")
+                    .replace(Regex("\\b(?:just\\s+airflow|jest\\s+airflow|chest\\s+airflow|just\\s+air\\s+flow|gesture\\s*flow)(?:\\s+(?:ai|a\\s+i|a\\s+clause))?\\b", RegexOption.IGNORE_CASE), "GestureFlow AI")
+                    .replace(Regex("\\b(?:open\\s+(?:wispr|whisper|vesper|with\\s+spear))\\b", RegexOption.IGNORE_CASE), "OpenWhispr")
+                    .replace(Regex("\\bopen\\s+get\\s+up\\b", RegexOption.IGNORE_CASE), "open GitHub")
+                    .replace(Regex("\\bi\\b"), "I")
+                    .replace(Regex("\\bi'(m|ve|ll|d)\\b", RegexOption.IGNORE_CASE)) { "I'${it.groupValues[1].lowercase(Locale.US)}" }
+                    .replace(Regex("\\bim\\b", RegexOption.IGNORE_CASE), "I'm")
+                    .replace(Regex("\\bdont\\b", RegexOption.IGNORE_CASE), "don't")
+                    .replace(Regex("\\bcant\\b", RegexOption.IGNORE_CASE), "can't")
+                    .replace(Regex("\\bwont\\b", RegexOption.IGNORE_CASE), "won't")
+                    .replace(Regex("^(Hey|Hi|Hello)\\s+(?=my\\s+name\\s+is\\b)", RegexOption.IGNORE_CASE)) { "${it.groupValues[1]}, " }
+            }
+            if (hadCloseCmd || forceCloseStrip) {
+                s = s.replace(Regex("[\\s,.:;-]+(?:the\\s+clause|a\\s+clause|clause)[.!?]*$", RegexOption.IGNORE_CASE), "").trim()
+            }
+            s = s.replace(Regex("\\s+"), " ").trim()
+            if (s.isNotEmpty() && s[0] in 'a'..'z') {
                 s = s[0].uppercaseChar() + s.substring(1)
             }
             return s

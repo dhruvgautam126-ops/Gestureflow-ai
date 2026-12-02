@@ -65,6 +65,7 @@ class MainActivity : AppCompatActivity(), GestureEngine.Listener, VoiceCommandMa
     private lateinit var wisprLiveText: TextView
     private lateinit var wisprWaveformBar: View
     private lateinit var wisprInputBox: EditText
+    private val wisprLangButtons = LinkedHashMap<String, Button>()
 
     // Tabs & Detail Panels
     private val tabPanels = LinkedHashMap<String, View>()
@@ -127,7 +128,11 @@ class MainActivity : AppCompatActivity(), GestureEngine.Listener, VoiceCommandMa
             clickHoldMs = prefs.getLong("clickHoldMs", 160L)
             scrollSpeed = prefs.getFloat("scrollSpeed", 1.25f)
         }
-        voiceManager = VoiceCommandManager(this, this)
+        voiceManager = VoiceCommandManager(this, this).apply {
+            dictationLanguageMode = VoiceCommandManager.normalizeLanguageMode(
+                prefs.getString("wisprLanguageMode", "hinglish"),
+            )
+        }
         airGrabManager = LanAirGrabManager(this, this)
 
         setContentView(buildRootWorkspace())
@@ -377,7 +382,39 @@ class MainActivity : AppCompatActivity(), GestureEngine.Listener, VoiceCommandMa
             bottomMargin = dp(8f)
         })
 
-        // OpenWhispr Voice Keyboard HUD
+        // OpenWhispr Voice Keyboard HUD + 3-Language Selector (Hinglish / English (IN) / Proper Hindi Devanagari)
+        val langRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val langChoices = listOf(
+            "hinglish" to "Hinglish",
+            "en" to "English (IN)",
+            "hi" to "हिन्दी",
+        )
+        for ((idx, pair) in langChoices.withIndex()) {
+            val (code, label) = pair
+            val pill = makePillButton(label) {
+                voiceManager.setDictationLanguageMode(code)
+                prefs.edit().putString("wisprLanguageMode", code).apply()
+                refreshWisprLangButtons()
+                setNotice("OpenWhispr mode: ${VoiceCommandManager.languageDisplayName(code)}")
+            }.apply {
+                textSize = 11f
+                setPadding(dp(8f), dp(2f), dp(8f), dp(2f))
+            }
+            wisprLangButtons[code] = pill
+            langRow.addView(
+                pill,
+                LinearLayout.LayoutParams(0, dp(30f), 1f).apply {
+                    if (idx < langChoices.lastIndex) rightMargin = dp(6f)
+                },
+            )
+        }
+        card.addView(langRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(6f)
+        })
+
         wisprCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
@@ -401,7 +438,7 @@ class MainActivity : AppCompatActivity(), GestureEngine.Listener, VoiceCommandMa
 
         // Quick Voice Scratchpad (shows & collects OpenWhispr typed output)
         wisprInputBox = EditText(this).apply {
-            hint = "OpenWhispr dictated text appears here (say 'open wispr'…)"
+            hint = "OpenWhispr output (${VoiceCommandManager.languageDisplayName(voiceManager.dictationLanguageMode)}) — say 'open wispr'…"
             setHintTextColor(MonochromeTheme.INK_MUTED)
             setTextColor(MonochromeTheme.INK_PRIMARY)
             textSize = 12.5f
@@ -853,6 +890,22 @@ class MainActivity : AppCompatActivity(), GestureEngine.Listener, VoiceCommandMa
 
         mirrorBtn.text = if (gestureEngine.mirrorPreview) "Mirror ON" else "Mirror OFF"
         voiceToggleBtn.text = if (voiceManager.voiceEnabled) "Voice ON" else "Voice OFF"
+        refreshWisprLangButtons()
+    }
+
+    private fun refreshWisprLangButtons() {
+        val current = voiceManager.dictationLanguageMode
+        for ((code, btn) in wisprLangButtons) {
+            val active = code == current
+            btn.background = MonochromeTheme.pillDrawable(
+                this,
+                fillColor = if (active) MonochromeTheme.CYAN_ACCENT else MonochromeTheme.BG_CARD_ALT,
+            )
+            btn.setTextColor(if (active) MonochromeTheme.BG_OBSIDIAN else MonochromeTheme.INK_PRIMARY)
+        }
+        if (::wisprInputBox.isInitialized) {
+            wisprInputBox.hint = "OpenWhispr output (${VoiceCommandManager.languageDisplayName(current)}) — say 'open wispr'…"
+        }
     }
 
     private fun updateSpecsAndBadges() {
@@ -1008,6 +1061,18 @@ class MainActivity : AppCompatActivity(), GestureEngine.Listener, VoiceCommandMa
             action == "tab_tune" -> selectTab("tune")
             action == "tab_specs" -> selectTab("specs")
             action == "wispr_open" -> onWisprState(true, "OpenWhispr listening…", 0f)
+            action.startsWith("wispr_open:") -> {
+                val mode = action.substringAfter(":")
+                prefs.edit().putString("wisprLanguageMode", mode).apply()
+                refreshWisprLangButtons()
+                onWisprState(true, "OpenWhispr (${VoiceCommandManager.languageDisplayName(mode)})…", 0f)
+            }
+            action.startsWith("wispr_lang:") -> {
+                val mode = action.substringAfter(":")
+                prefs.edit().putString("wisprLanguageMode", mode).apply()
+                refreshWisprLangButtons()
+                setNotice("OpenWhispr switched to ${VoiceCommandManager.languageDisplayName(mode)}")
+            }
         }
     }
 

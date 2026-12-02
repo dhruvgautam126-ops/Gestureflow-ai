@@ -1115,6 +1115,69 @@ class TestOfflineVoiceAndTray(unittest.TestCase):
         self.assertIsNone(ev2.action)
         self.assertEqual(ev3.action, "show")
 
+    def test_openwispr_multilingual_grammar_and_language_commands(self) -> None:
+        from gestureflow_ai.voice_dictation import (
+            WISPR_LANGUAGE_MODES,
+            WhisperDictationEngine,
+            clean_dictation_transcript,
+        )
+
+        # All 3 requested OpenWhispr language modes must exist
+        self.assertIn("hinglish", WISPR_LANGUAGE_MODES)
+        self.assertIn("en", WISPR_LANGUAGE_MODES)
+        self.assertIn("hi", WISPR_LANGUAGE_MODES)
+
+        # User-reported Indian English accent repair + trailing "a clause" strip on close command
+        cleaned_en, by_cmd_en = clean_dictation_transcript(
+            "Hey my name is drove them and I'm the creator or just airflow a clause",
+            apply_grammar=True,
+            force_close_strip=True,
+            language_mode="en",
+        )
+        self.assertTrue(by_cmd_en)
+        self.assertEqual(
+            cleaned_en,
+            "Hey, my name is Dhruv Gautam and I'm the creator of GestureFlow AI",
+        )
+
+        # Proper Hindi Devanagari script must remain pure Devanagari (no Romanized mangling)
+        hindi_text = "नमस्ते, मेरा नाम ध्रुव गौतम है।"
+        cleaned_hi, _ = clean_dictation_transcript(
+            hindi_text,
+            apply_grammar=True,
+            language_mode="hi",
+        )
+        self.assertEqual(cleaned_hi, hindi_text)
+
+        # Hinglish (Hindi Devanagari + English) preserves Devanagari & repairs English entities
+        cleaned_hg, _ = clean_dictation_transcript(
+            "नमस्ते मेरा नाम drove them है और मैं creator of just airflow a clause हूँ close wispr",
+            apply_grammar=True,
+            language_mode="hinglish",
+        )
+        self.assertIn("नमस्ते", cleaned_hg)
+        self.assertIn("Dhruv Gautam", cleaned_hg)
+        self.assertNotIn("close wispr", cleaned_hg.lower())
+
+        # Voice language selector commands parse deterministically
+        self.assertEqual(parse_voice_phrase("open whisper english", 0.90), "wispr_open:en")
+        self.assertEqual(parse_voice_phrase("open whisper hindi", 0.90), "wispr_open:hi")
+        self.assertEqual(parse_voice_phrase("open whisper hindi english", 0.90), "wispr_open:hinglish")
+        self.assertEqual(parse_voice_phrase("english mode", 0.90), "wispr_lang:en")
+        self.assertEqual(parse_voice_phrase("hindi mode", 0.90), "wispr_lang:hi")
+        self.assertEqual(parse_voice_phrase("hindi english mode", 0.90), "wispr_lang:hinglish")
+        self.assertEqual(parse_voice_phrase("bilingual mode", 0.90), "wispr_lang:hinglish")
+
+        # Core window commands stay crisp and never misroute
+        self.assertEqual(parse_voice_phrase("close", 0.90), "hide")
+        self.assertEqual(parse_voice_phrase("arise", 0.90), "show")
+
+        # Bundled offline faster-whisper base model resolves cleanly inside workspace
+        model_loc = WhisperDictationEngine.resolve_model_location()
+        self.assertIsNotNone(model_loc)
+        engine = WhisperDictationEngine()
+        self.assertTrue(engine.is_available())
+
 
 if __name__ == "__main__":
     unittest.main()

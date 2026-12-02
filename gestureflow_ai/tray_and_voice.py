@@ -19,6 +19,8 @@ from gestureflow_ai.voice_dictation import (
     DICTATION_SILENCE_TIMEOUT_SECONDS,
     VOICE_WISPR_CLOSE_PHRASES,
     VOICE_WISPR_OPEN_PHRASES,
+    WISPR_LANGUAGE_MODES,
+    WhisperDictationEngine,
     clean_dictation_transcript,
     compute_rms_level,
     has_close_wispr_suffix,
@@ -183,6 +185,15 @@ VOICE_CONTROL_PHRASES: tuple[str, ...] = (
     "open tune",
     "open share",
     "open share drop",
+    "open whisper english",
+    "open whisper hindi",
+    "open whisper hindi english",
+    "english mode",
+    "hindi mode",
+    "hindi english mode",
+    "bilingual mode",
+    "use english",
+    "use proper hindi",
     "repository",
     "repositories",
     "open repositories",
@@ -327,18 +338,34 @@ def parse_voice_phrase(
     if not normalized:
         return None
 
-    # 1. Check Wispr dictation triggers BEFORE generic "open" / "close" window commands
+    # 1. Check Wispr dictation & language triggers BEFORE generic "open" / "close" window commands
     if normalized in {normalize_voice_phrase(p) for p in VOICE_WISPR_OPEN_PHRASES}:
         return "wispr_open"
     if normalized in {normalize_voice_phrase(p) for p in VOICE_WISPR_CLOSE_PHRASES}:
         return "wispr_close"
 
     words = normalized.split()
+    has_hindi = "hindi" in words
+    has_english = "english" in words
+    has_hinglish = ("hinglish" in words) or ("bilingual" in words) or (has_hindi and has_english)
     if any(w in ("wispr", "whisper", "whispr", "vesper", "whisp") for w in words):
         if any(w in ("close", "clothes", "closed", "stop") for w in words):
             return "wispr_close"
-        if any(w in ("open", "start") for w in words):
+        if any(w in ("open", "start", "switch") for w in words):
+            if has_hinglish:
+                return "wispr_open:hinglish"
+            if has_hindi:
+                return "wispr_open:hi"
+            if has_english:
+                return "wispr_open:en"
             return "wispr_open"
+    if "mode" in words or "use" in words or "proper" in words:
+        if has_hinglish:
+            return "wispr_lang:hinglish"
+        if has_hindi:
+            return "wispr_lang:hi"
+        if has_english:
+            return "wispr_lang:en"
     if any(p in normalized for p in ("open with spear", "open with severe", "open this per", "open with her")):
         return "wispr_open"
     if any(p in normalized for p in ("close with spear", "close with severe", "close this per", "close with her")):
@@ -762,11 +789,13 @@ class TrayVoiceController:
         self._last_restart_attempt = 0.0
         self._started = False
         self.dictation_silence_timeout = float(DICTATION_SILENCE_TIMEOUT_SECONDS)
+        self.dictation_language = "hinglish"
         self.dictation_active = False
         self._dictation_start_requested = False
         self._dictation_stop_requested = False
         self._dictation_emit_open_event = True
         self._current_rms_level = 0.0
+        self._whisper = WhisperDictationEngine()
 
     @staticmethod
     def _resolve_vosk_model_dir() -> str | None:
@@ -1051,6 +1080,7 @@ class TrayVoiceController:
             wispr_close_rec = vosk.KaldiRecognizer(model, 16000, wispr_close_grammar)
             wispr_close_rec.SetWords(True)
             rec = vosk.KaldiRecognizer(model, 16000)
+            self._whisper.warmup_async()
         except Exception as exc:
             self.voice_available = False
             self.voice_listening = False
@@ -1070,6 +1100,8 @@ class TrayVoiceController:
                 pass
 
         dictation_chunks: list[str] = []
+        dictation_pcm_frames: list[bytes] = []
+        dictation_pcm_bytes = 0
         last_partial = ""
         dictation_last_activity = 0.0
         dictation_bleed_guard_until = 0.0
@@ -1112,14 +1144,15 @@ class TrayVoiceController:
             reason: str = "timeout",
             force_close_strip: bool = False,
         ) -> None:
-            nonlocal last_partial, dictation_last_activity, dictation_bleed_guard_until, dictation_speech_hold_until
-            combined = " ".join(part for part in (*dictation_chunks, trailing) if part).strip()
-            cleaned, stopped_by_cmd = clean_dictation_transcript(
-                combined,
-                force_close_strip=force_close_strip,
-                apply_grammar=True,
-            )
+            nonlocal last_partial, dictation_last_activity, dictation_bleed_guard_until, dictation_speech_hold_until, dictation_pcm_bytes
+            vosk_combined = " ".join(part for part in (*dictation_chunks, trailing) if part).strip()
+            pcm_blob = b"".join(dictation_pcm_frames)
+            mode = self.dictation_language if self.dictation_language in WISPR_LANGUAGE_MODES else "hinglish"
+            stopped_flag = bool(force_close_strip or reason == "command")
+
             dictation_chunks.clear()
+            dictation_pcm_frames.clear()
+            dictation_pcm_bytes = 0
             last_partial = ""
             dictation_last_activity = 0.0
             dictation_bleed_guard_until = 0.0
@@ -1132,13 +1165,59 @@ class TrayVoiceController:
             wispr_close_rec.Reset()
             cmd_rec.Reset()
             rec.Reset()
+
+            if self._whisper.is_available() and len(pcm_blob) >= 6400:
+                self._events.put(
+                    TrayVoiceEvent(
+                        kind="wispr",
+                        action="processing",
+                        phrase=mode,
+                    )
+                )
+
+                def _finish_whisper_commit() -> None:
+                    whisper_raw = self._whisper.transcribe_pcm(
+                        pcm_blob,
+                        language_mode=mode,
+                        trim_tail_seconds=0.45 if stopped_flag else 0.0,
+                    )
+                    source_text = whisper_raw if whisper_raw else vosk_combined
+                    cleaned, stopped_by_cmd = clean_dictation_transcript(
+                        source_text,
+                        force_close_strip=stopped_flag,
+                        apply_grammar=True,
+                        language_mode=mode,
+                    )
+                    self._events.put(
+                        TrayVoiceEvent(
+                            kind="wispr",
+                            action="commit",
+                            phrase=reason,
+                            text=cleaned,
+                            stopped_by_command=stopped_by_cmd or stopped_flag,
+                        )
+                    )
+
+                threading.Thread(
+                    target=_finish_whisper_commit,
+                    name="GestureFlowWhisperCommit",
+                    daemon=True,
+                ).start()
+                return
+
+            cleaned, stopped_by_cmd = clean_dictation_transcript(
+                vosk_combined,
+                force_close_strip=stopped_flag,
+                apply_grammar=True,
+                language_mode=mode,
+            )
             self._events.put(
                 TrayVoiceEvent(
                     kind="wispr",
                     action="commit",
                     phrase=reason,
                     text=cleaned,
-                    stopped_by_command=stopped_by_cmd or (reason == "command"),
+                    stopped_by_command=stopped_by_cmd or stopped_flag,
                 )
             )
 
@@ -1191,6 +1270,8 @@ class TrayVoiceController:
                             emit_open = self._dictation_emit_open_event
                             self._dictation_emit_open_event = True
                             dictation_chunks.clear()
+                            dictation_pcm_frames.clear()
+                            dictation_pcm_bytes = 0
                             last_partial = ""
                             dictation_last_activity = now
                             dictation_bleed_guard_until = now + 0.14
@@ -1245,6 +1326,9 @@ class TrayVoiceController:
                         if self.dictation_active:
                             if now < dictation_bleed_guard_until:
                                 continue
+                            if dictation_pcm_bytes < 1_920_000:
+                                dictation_pcm_frames.append(chunk)
+                                dictation_pcm_bytes += len(chunk)
                             rms = compute_rms_level(chunk)
                             self._current_rms_level = rms
                             if rms >= 0.020:
@@ -1265,6 +1349,9 @@ class TrayVoiceController:
                                         _commit_dictation(seg, reason="command", force_close_strip=True)
                                         continue
                                     dictation_chunks.append(seg)
+                                    live = " ".join(dictation_chunks).strip()
+                                    if live:
+                                        self._events.put(TrayVoiceEvent(kind="wispr", action="partial", text=live))
                             else:
                                 part = json.loads(rec.PartialResult() or "{}")
                                 ptxt = str(part.get("partial", "")).strip()
@@ -1272,6 +1359,9 @@ class TrayVoiceController:
                                     if ptxt != last_partial:
                                         last_partial = ptxt
                                         dictation_last_activity = now
+                                        live = " ".join(p for p in (*dictation_chunks, ptxt) if p).strip()
+                                        if live:
+                                            self._events.put(TrayVoiceEvent(kind="wispr", action="partial", text=live))
                                     if has_close_wispr_suffix(ptxt):
                                         tail = str(json.loads(rec.FinalResult() or "{}").get("text", "")).strip()
                                         _commit_dictation(tail or ptxt, reason="command", force_close_strip=True)
@@ -1340,12 +1430,16 @@ class TrayVoiceController:
                         if action is None:
                             cmd_rec.Reset()
                             continue
-                        if action == "wispr_open":
+                        if action == "wispr_open" or (action and action.startswith("wispr_open:")):
+                            if ":" in action:
+                                self.set_dictation_language(action.split(":", 1)[1])
                             if (now - self._last_voice_action_time) < 0.45:
                                 cmd_rec.Reset()
                                 continue
                             self._last_voice_action_time = now
                             dictation_chunks.clear()
+                            dictation_pcm_frames.clear()
+                            dictation_pcm_bytes = 0
                             last_partial = ""
                             dictation_last_activity = now
                             dictation_bleed_guard_until = now + 0.10
@@ -1360,6 +1454,20 @@ class TrayVoiceController:
                                 TrayVoiceEvent(
                                     kind="wispr",
                                     action="open",
+                                    phrase=spoken_clean,
+                                    confidence=avg_conf,
+                                )
+                            )
+                            continue
+                        if action and action.startswith("wispr_lang:"):
+                            new_mode = action.split(":", 1)[1]
+                            self.set_dictation_language(new_mode)
+                            self._last_voice_action_time = now
+                            cmd_rec.Reset()
+                            self._events.put(
+                                TrayVoiceEvent(
+                                    kind="voice",
+                                    action=action,
                                     phrase=spoken_clean,
                                     confidence=avg_conf,
                                 )
@@ -1493,6 +1601,14 @@ class TrayVoiceController:
         if self._using_vosk:
             self.voice_listening = self.voice_enabled
         self._send_command("VOICE_ON" if self.voice_enabled else "VOICE_OFF")
+
+    def set_dictation_language(self, mode: str) -> str:
+        """Select OpenWhispr dictation language mode: 'hinglish', 'en', or 'hi'."""
+        key = str(mode or "hinglish").strip().lower()
+        if key not in WISPR_LANGUAGE_MODES:
+            key = "hinglish"
+        self.dictation_language = key
+        return key
 
     def start_dictation(self, *, emit_event: bool = True) -> bool:
         """Activate free-form OpenWhispr voice typing mode."""

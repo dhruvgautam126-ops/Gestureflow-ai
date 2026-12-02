@@ -9,8 +9,11 @@ project_root = Path(SPECPATH).resolve().parent
 mp_datas, mp_binaries, mp_hiddenimports = collect_all("mediapipe")
 cv2_datas, cv2_binaries, cv2_hiddenimports = collect_all("cv2")
 vosk_datas, vosk_binaries, vosk_hiddenimports = collect_all("vosk")
+fw_datas, fw_binaries, fw_hiddenimports = collect_all("faster_whisper")
+ct2_datas, ct2_binaries, ct2_hiddenimports = collect_all("ctranslate2")
 
 vosk_model_dir = project_root / "models" / "vosk" / "model"
+whisper_model_dir = project_root / "models" / "whisper" / "base"
 
 datas = [
     (str(project_root / "models" / "gesture" / "gesture_recognizer.task"), "models/gesture"),
@@ -20,16 +23,18 @@ datas = [
     (str(project_root / "LICENSES"), "LICENSES"),
     (str(project_root / "README.md"), "."),
     (str(project_root / "GUIDE.md"), "."),
-] + mp_datas + cv2_datas + vosk_datas
+] + mp_datas + cv2_datas + vosk_datas + fw_datas + ct2_datas
 if vosk_model_dir.is_dir():
     datas.append((str(vosk_model_dir), "models/vosk/model"))
+if whisper_model_dir.is_dir():
+    datas.append((str(whisper_model_dir), "models/whisper/base"))
 
 a = Analysis(
     [str(project_root / "gestureflow_ai" / "__main__.py")],
     pathex=[str(project_root)],
-    binaries=mp_binaries + cv2_binaries + vosk_binaries,
+    binaries=mp_binaries + cv2_binaries + vosk_binaries + fw_binaries + ct2_binaries,
     datas=datas,
-    hiddenimports=mp_hiddenimports + cv2_hiddenimports + vosk_hiddenimports + [
+    hiddenimports=mp_hiddenimports + cv2_hiddenimports + vosk_hiddenimports + fw_hiddenimports + ct2_hiddenimports + [
         "gestureflow_ai.pose_classifier",
         "gestureflow_ai.air_grab",
         "gestureflow_ai.tray_and_voice",
@@ -82,7 +87,7 @@ if sys.platform == "darwin":
         bundle_identifier="com.gestureflow.ai",
         info_plist={
             "CFBundleDisplayName": "GestureFlow AI",
-            "CFBundleShortVersionString": "2.0.10",
+            "CFBundleShortVersionString": "2.0.11",
             "NSHighResolutionCapable": True,
             "NSCameraUsageDescription": "GestureFlow AI uses your Mac camera for hand-gesture control and Air-Grab.",
             "NSMicrophoneUsageDescription": "GestureFlow AI uses microphone audio for voice commands and OpenWhispr.",

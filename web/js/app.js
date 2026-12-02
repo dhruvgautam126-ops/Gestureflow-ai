@@ -627,7 +627,13 @@ document.addEventListener("DOMContentLoaded", () => {
           updateBottomCaption("WISPR", `Typed: ${spokenText}`, true);
         },
         onCommand: async (action) => {
-          if (action === "camera_find") {
+          if (action && action.startsWith("wispr_lang:")) {
+            const mode = action.split(":")[1];
+            if (mobileVoice && typeof mobileVoice.setLanguageMode === "function") {
+              mobileVoice.setLanguageMode(mode);
+            }
+            updateBottomCaption("WISPR", `OpenWhispr: ${mode.toUpperCase()}`, true);
+          } else if (action === "camera_find") {
             await tracker.populateCameraDevices(true);
             if (camMenu && btnSwitchCam) {
               camMenu.classList.remove("hidden");

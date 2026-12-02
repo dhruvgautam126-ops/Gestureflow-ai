@@ -25,13 +25,27 @@
     for: "4",
   };
 
+  const WISPR_LANGUAGE_LABELS = {
+    hinglish: "Hinglish (हिन्दी + EN)",
+    en: "English (IN)",
+    hi: "हिन्दी (Devanagari)",
+  };
+
+  function normalizeWisprLanguage(mode) {
+    const clean = String(mode || "").trim().toLowerCase().replace(/_/g, "-");
+    if (clean === "en" || clean === "en-in" || clean === "en-us" || clean === "english") return "en";
+    if (clean === "hi" || clean === "hi-in" || clean === "hindi" || clean === "proper hindi") return "hi";
+    return "hinglish";
+  }
+
   function normalizeVoicePhrase(raw) {
     let text = String(raw || "").toLowerCase().trim();
     text = text.replace(/[^a-z0-9\s]/g, " ");
     text = text.replace(/\s+/g, " ").trim();
     text = text
-      .replace(/\b(?:whisper|wispar|vesper|vissper|visper|whisp|with\s+spear|with\s+severe|this\s+per|with\s+her)\b/g, "wispr")
-      .replace(/\b(?:gesture\s*flow|just\s*a\s*flow)\b/g, "gestureflow")
+      .replace(/\b(?:whisper|whispr|wispar|vesper|vissper|visper|whisp|with\s+spear|with\s+severe|this\s+per|with\s+her)\b/g, "wispr")
+      .replace(/\b(?:hinglish|hindi\s+plus\s+english|hindi\s+and\s+english)\b/g, "hindi english")
+      .replace(/\b(?:gesture\s*flow|just\s*a\s*flow|just\s*airflow|jest\s*airflow)\b/g, "gestureflow")
       .replace(/\b(?:a\s+i|eye)\b/g, "ai");
     return text;
   }
@@ -41,9 +55,21 @@
     if (!clean) return null;
 
     if (/\b(?:open wispr|wispr open|start wispr|wispr on|open keyboard|voice keyboard)\b/.test(clean)) {
+      if (clean.includes("hindi") && clean.includes("english")) return "wispr_open:hinglish";
+      if (clean.includes("hindi")) return "wispr_open:hi";
+      if (clean.includes("english")) return "wispr_open:en";
       return "wispr_open";
     }
-    if (/\b(?:close wispr|wispr close|stop wispr|wispr off|close keyboard)\b/.test(clean)) {
+    if (/\b(?:hindi english mode|bilingual mode|switch to hindi english|use hindi english)\b/.test(clean)) {
+      return "wispr_lang:hinglish";
+    }
+    if (/\b(?:hindi mode|switch to hindi|use proper hindi|use hindi|proper hindi)\b/.test(clean)) {
+      return "wispr_lang:hi";
+    }
+    if (/\b(?:english mode|switch to english|use english|indian english)\b/.test(clean)) {
+      return "wispr_lang:en";
+    }
+    if (/\b(?:close wispr|wispr close|stop wispr|wispr off|close keyboard|band karo)\b/.test(clean)) {
       return "wispr_close";
     }
 
@@ -115,23 +141,51 @@
     return null;
   }
 
-  function cleanDictationText(raw) {
+  function cleanDictationText(raw, options = {}) {
+    const languageMode = normalizeWisprLanguage(options.languageMode || "hinglish");
+    const forceCloseStrip = Boolean(options.forceCloseStrip);
     let text = String(raw || "").trim();
-    text = text.replace(/^(?:open\s+(?:wispr|whisper|vesper|with\s+spear|with\s+severe|this\s+per)|(?:wispr|whisper|vesper)\s+open)\b[\s,.:;-]*/i, "");
-    const closeMatch = text.match(/[\s,.:;-]*(?:(?:close|stop|clothes|closed)\s+(?:wispr|whisper|vesper|with\s+spear|with\s+severe|this\s+per|with\s+her)|(?:wispr|whisper)\s+close)[.!?]*$/i);
+    text = text.replace(
+      /^(?:open\s+(?:wispr|whisper|whispr|vesper|with\s+spear|with\s+severe|this\s+per)(?:\s+(?:in\s+)?(?:indian\s+english|proper\s+hindi|hindi\s+english|hinglish|hindi|english))?|(?:wispr|whisper|vesper)\s+open)\b[\s,.:;-]*/i,
+      ""
+    );
+    const closeMatch = text.match(
+      /[\s,.:;-]*(?:(?:close|stop|clothes|closed|exit|end)\s+(?:wispr|whisper|whispr|vesper|with\s+spear|with\s+severe|this\s+per|with\s+her)|(?:wispr|whisper)\s+close|band\s+karo|बंद\s+करो)[.!?]*$/i
+    );
     let closedByCommand = false;
     if (closeMatch) {
       closedByCommand = true;
       text = text.slice(0, closeMatch.index).trim();
     }
-    text = text
-      .replace(/\bi\b/g, "I")
-      .replace(/\b(im)\b/gi, "I'm")
-      .replace(/\b(dont)\b/gi, "don't")
-      .replace(/\b(cant)\b/gi, "can't")
-      .replace(/\b(wont)\b/gi, "won't")
-      .replace(/\s+/g, " ")
-      .trim();
+
+    if (languageMode === "en" || languageMode === "hinglish") {
+      text = text
+        .replace(/\b(?:drove\s+them|dhruv\s+gotham|dhruv\s+gautham|drew\s+gotham|dhruv\s+got\s+them)\b/gi, "Dhruv Gautam")
+        .replace(/\b(?:or|of)\s+(?:just\s+airflow|jest\s+airflow|chest\s+airflow|just\s+air\s+flow|gesture\s*flow)(?:\s+(?:ai|a\s+i|a\s+clause|a))?\b/gi, "of GestureFlow AI")
+        .replace(/\b(?:just\s+airflow|jest\s+airflow|chest\s+airflow|just\s+air\s+flow|gesture\s*flow)(?:\s+(?:ai|a\s+i|a\s+clause))?\b/gi, "GestureFlow AI")
+        .replace(/\b(?:open\s+(?:wispr|whisper|vesper|with\s+spear))\b/gi, "OpenWhispr")
+        .replace(/\bopen\s+get\s+up\b/gi, "open GitHub")
+        .replace(/\bi\b/g, "I")
+        .replace(/\bi'(m|ve|ll|d)\b/gi, (_, sfx) => `I'${sfx.toLowerCase()}`)
+        .replace(/\b(im)\b/gi, "I'm")
+        .replace(/\b(dont)\b/gi, "don't")
+        .replace(/\b(cant)\b/gi, "can't")
+        .replace(/\b(wont)\b/gi, "won't")
+        .replace(/\b(hes)\b/gi, "he's")
+        .replace(/\b(shes)\b/gi, "she's")
+        .replace(/\b(thats)\b/gi, "that's")
+        .replace(/\b(theres)\b/gi, "there's")
+        .replace(/^(Hey|Hi|Hello)\s+(?=my\s+name\s+is\b)/i, "$1, ");
+    }
+
+    if (closedByCommand || forceCloseStrip) {
+      text = text.replace(/[\s,.:;-]+(?:the\s+clause|a\s+clause|clause)[.!?]*$/i, "").trim();
+    }
+
+    text = text.replace(/\s+/g, " ").trim();
+    if (text && /^[a-z]/.test(text)) {
+      text = text[0].toUpperCase() + text.slice(1);
+    }
     return { text, closedByCommand };
   }
 
@@ -140,11 +194,50 @@
       this.handlers = handlers || {};
       this.listening = false;
       this.wisprOpen = false;
+      this.languageMode = normalizeWisprLanguage(
+        (typeof localStorage !== "undefined" && localStorage.getItem("gestureflow_wispr_lang")) || "hinglish"
+      );
       this.recognition = null;
       this.lastActionAt = 0;
       this.lastActionKey = "";
       this.wisprSilenceTimer = null;
       this.wisprBuffer = "";
+    }
+
+    _recognitionLocaleForMode(forDictation) {
+      if (!forDictation) return "en-IN";
+      if (this.languageMode === "hi" || this.languageMode === "hinglish") return "hi-IN";
+      return "en-IN";
+    }
+
+    setLanguageMode(mode) {
+      const next = normalizeWisprLanguage(mode);
+      this.languageMode = next;
+      try {
+        if (typeof localStorage !== "undefined") localStorage.setItem("gestureflow_wispr_lang", next);
+      } catch (_) {}
+      if (window.GestureFlowAndroid && typeof window.GestureFlowAndroid.setWisprLanguage === "function") {
+        try { window.GestureFlowAndroid.setWisprLanguage(next); } catch (_) {}
+      }
+      if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.gestureFlowiOS) {
+        try {
+          window.webkit.messageHandlers.gestureFlowiOS.postMessage({
+            action: "setVoiceLanguage",
+            lang: this.wisprOpen ? next : "en",
+          });
+        } catch (_) {}
+      }
+      if (this.recognition) {
+        const wanted = this._recognitionLocaleForMode(this.wisprOpen);
+        if (this.recognition.lang !== wanted) {
+          this.recognition.lang = wanted;
+          try { this.recognition.stop(); } catch (_) {}
+        }
+      }
+      if (this.wisprOpen && this.handlers.onWisprState) {
+        this.handlers.onWisprState(true, `Listening (${WISPR_LANGUAGE_LABELS[next] || next})…`);
+      }
+      return next;
     }
 
     isSupported() {
@@ -169,7 +262,10 @@
       if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.gestureFlowiOS) {
         try {
           this.listening = true;
-          window.webkit.messageHandlers.gestureFlowiOS.postMessage({ action: "startVoice" });
+          window.webkit.messageHandlers.gestureFlowiOS.postMessage({
+            action: "startVoice",
+            lang: this.wisprOpen ? this.languageMode : "en",
+          });
           if (this.handlers.onStatus) this.handlers.onStatus("iOS voice listening", true);
           return true;
         } catch (_) {}
@@ -185,7 +281,7 @@
       if (this.listening && this.recognition) return true;
       try {
         const rec = new Rec();
-        rec.lang = "en-US";
+        rec.lang = this._recognitionLocaleForMode(this.wisprOpen);
         rec.continuous = true;
         rec.interimResults = true;
         rec.maxAlternatives = 1;
@@ -211,7 +307,10 @@
           if (this.listening) {
             setTimeout(() => {
               if (this.listening) {
-                try { rec.start(); } catch (_) {}
+                try {
+                  rec.lang = this._recognitionLocaleForMode(this.wisprOpen);
+                  rec.start();
+                } catch (_) {}
               }
             }, 220);
           } else if (this.handlers.onStatus) {
@@ -244,12 +343,35 @@
       if (this.handlers.onStatus) this.handlers.onStatus("Voice off", false);
     }
 
-    openWispr() {
+    openWispr(languageOverride = null) {
+      if (languageOverride) {
+        this.languageMode = normalizeWisprLanguage(languageOverride);
+        try {
+          if (typeof localStorage !== "undefined") localStorage.setItem("gestureflow_wispr_lang", this.languageMode);
+        } catch (_) {}
+      }
       this.wisprOpen = true;
       this.wisprBuffer = "";
       this._resetWisprSilenceTimer();
+      if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.gestureFlowiOS) {
+        try {
+          window.webkit.messageHandlers.gestureFlowiOS.postMessage({
+            action: "setVoiceLanguage",
+            lang: this.languageMode,
+          });
+        } catch (_) {}
+      }
+      if (this.recognition) {
+        const wanted = this._recognitionLocaleForMode(true);
+        if (this.recognition.lang !== wanted) {
+          this.recognition.lang = wanted;
+          try { this.recognition.stop(); } catch (_) {}
+        }
+      }
       if (!this.listening) this.start();
-      if (this.handlers.onWisprState) this.handlers.onWisprState(true, "Listening for speech…");
+      if (this.handlers.onWisprState) {
+        this.handlers.onWisprState(true, `Listening (${WISPR_LANGUAGE_LABELS[this.languageMode] || this.languageMode})…`);
+      }
     }
 
     closeWispr(commitText = true) {
@@ -258,6 +380,18 @@
       const finalText = this.wisprBuffer.trim();
       this.wisprOpen = false;
       this.wisprBuffer = "";
+      if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.gestureFlowiOS) {
+        try {
+          window.webkit.messageHandlers.gestureFlowiOS.postMessage({
+            action: "setVoiceLanguage",
+            lang: "en",
+          });
+        } catch (_) {}
+      }
+      if (this.recognition && this.recognition.lang !== "en-IN") {
+        this.recognition.lang = "en-IN";
+        try { this.recognition.stop(); } catch (_) {}
+      }
       if (this.handlers.onWisprState) this.handlers.onWisprState(false, "");
       if (commitText && finalText && this.handlers.onWisprCommit) {
         this.handlers.onWisprCommit(finalText);
@@ -276,10 +410,12 @@
 
       if (this.wisprOpen) {
         this._resetWisprSilenceTimer();
-        const { text, closedByCommand } = cleanDictationText(rawTranscript);
+        const { text, closedByCommand } = cleanDictationText(rawTranscript, {
+          languageMode: this.languageMode,
+        });
         if (text) this.wisprBuffer = text;
         if (this.handlers.onWisprState) {
-          this.handlers.onWisprState(true, text || "Listening…");
+          this.handlers.onWisprState(true, text || `Listening (${WISPR_LANGUAGE_LABELS[this.languageMode] || this.languageMode})…`);
         }
         if (closedByCommand) {
           this.closeWispr(true);
@@ -311,9 +447,13 @@
       this.lastActionAt = now;
       this.lastActionKey = cmd;
 
-      if (cmd === "wispr_open") {
-        this.openWispr();
+      if (cmd === "wispr_open" || cmd.startsWith("wispr_open:")) {
+        const lang = cmd.includes(":") ? cmd.split(":")[1] : null;
+        this.openWispr(lang);
         return cmd;
+      }
+      if (cmd.startsWith("wispr_lang:")) {
+        this.setLanguageMode(cmd.split(":")[1]);
       }
       if (this.handlers.onCommand) {
         this.handlers.onCommand(cmd, rawTranscript);
@@ -325,7 +465,9 @@
   window.GestureFlowVoice = {
     parseVoiceCommand,
     normalizeVoicePhrase,
+    normalizeWisprLanguage,
     cleanDictationText,
+    WISPR_LANGUAGE_LABELS,
     MobileVoiceController,
   };
 })();

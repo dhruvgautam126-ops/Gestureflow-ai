@@ -49,5 +49,6 @@ __pycache__/
 .venv/
 venv/
 
-# Downloaded offline Vosk speech model (bundled into dist/)
+# Downloaded offline Vosk & Whisper speech models (bundled into dist/)
 /models/vosk/
+/models/whisper/

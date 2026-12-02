@@ -7,6 +7,7 @@ import math
 import os
 import re
 import sys
+import threading
 from ctypes import wintypes
 from pathlib import Path
 
@@ -16,6 +17,24 @@ from gestureflow_ai.paths import get_app_root
 WAVEFORM_LEVEL_GAIN = 8.0
 WAVEFORM_LEVEL_EXPONENT = 0.75
 DICTATION_SILENCE_TIMEOUT_SECONDS = 6.0
+
+WISPR_LANGUAGE_MODES: dict[str, tuple[str | None, str, str]] = {
+    "hinglish": (
+        None,
+        "Hinglish (Hindi + English)",
+        "नमस्ते Dhruv Gautam GestureFlow AI OpenWhispr",
+    ),
+    "en": (
+        "en",
+        "English (IN / Global)",
+        "Hey, my name is Dhruv Gautam, creator of GestureFlow AI and OpenWhispr.",
+    ),
+    "hi": (
+        "hi",
+        "हिन्दी (Proper Hindi)",
+        "नमस्ते, मेरा नाम ध्रुव गौतम है। यह शुद्ध हिन्दी देवनागरी है।",
+    ),
+}
 
 VOICE_WISPR_OPEN_PHRASES: tuple[str, ...] = (
     "open wispr",
@@ -156,12 +175,16 @@ _FORCE_CLOSE_TRAILING_PAIRS: frozenset[tuple[str, str]] = frozenset(
         ("close", "with"),
         ("close", "this"),
         ("close", "is"),
+        ("close", "it"),
+        ("a", "clause"),
+        ("the", "clause"),
         ("clothes", "with"),
         ("closed", "with"),
         ("stop", "with"),
         ("with", "spear"),
         ("with", "severe"),
         ("this", "per"),
+        ("band", "karo"),
     }
 )
 
@@ -226,8 +249,8 @@ def has_close_wispr_suffix(text: str) -> bool:
     return False
 
 
-def polish_dictation_grammar(text: str) -> str:
-    """Clean ASR casing, English contractions, pronoun 'I', and common tech terms."""
+def polish_dictation_grammar(text: str, *, language_mode: str = "hinglish") -> str:
+    """Clean ASR casing, Indian-English / Hinglish proper nouns, contractions, and punctuation."""
     cleaned = re.sub(r"\s+", " ", str(text or "")).strip()
     if not cleaned:
         return ""
@@ -242,8 +265,34 @@ def polish_dictation_grammar(text: str) -> str:
         return ""
 
     cleaned = " ".join(tokens)
+    # Repair frequent speech-to-text slurs for creator & project entities
+    cleaned = re.sub(
+        r"\b(?:drove\s+them|dhruv\s+gautham|dhruv\s+got\s*em|dhruv\s+got\s+them|bruce\s+goddamn)\b",
+        "Dhruv Gautam",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(r"\bdhruv\b", "Dhruv", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\bgautam\b", "Gautam", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(
+        r"\b(?:or\s+just\s+airflow(?:\s+a)?|of\s+just\s+airflow)\b",
+        "of GestureFlow AI",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(
+        r"\b(?:gesture\s*flow\s*a\.?\s*i\.?|gesture\s+flowing|just\s+airflow(?:\s*a\.?\s*i\.?)?)\b",
+        "GestureFlow AI",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
     cleaned = re.sub(r"\b(?:gesture\s*flow)\b", "GestureFlow", cleaned, flags=re.IGNORECASE)
-    cleaned = re.sub(r"\b(?:open\s+wispr|open\s+whisper)\b", "OpenWhispr", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(
+        r"\b(?:open\s+wispr|open\s+whisper|open\s+visper|ओपन\s+विस्पर|ओपन\s+व्हिस्पर)\b",
+        "OpenWhispr",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
     cleaned = re.sub(r"\b(?:wispr)\b", "Wispr", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"\b(open|on|in|from|to|check)\s+get\s+up\b", r"\1 GitHub", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"\bi\s+(am|have|will|would|had)\b", lambda m: f"I {m.group(1)}", cleaned)
@@ -270,8 +319,12 @@ def polish_dictation_grammar(text: str) -> str:
         out_words.append(f"{pre}{fixed}{post}")
 
     result = " ".join(out_words).strip()
-    if result and result[0].isalpha():
+    result = re.sub(r"^(Hey|Hi|Hello)\s+(?=my\s+name\s+is\b)", r"\1, ", result, flags=re.IGNORECASE)
+    result = re.sub(r"\s+([,.;!?।])", r"\1", result)
+    # Capitalize only Latin starting letters cleanly without mangling Unicode Devanagari
+    if result and "a" <= result[0] <= "z":
         result = result[0].upper() + result[1:]
+    _ = language_mode
     return result
 
 
@@ -280,6 +333,7 @@ def clean_dictation_transcript(
     *,
     force_close_strip: bool = False,
     apply_grammar: bool = False,
+    language_mode: str = "hinglish",
 ) -> tuple[str, bool]:
     """Remove leading 'open wispr' and trailing 'close wispr' / 'wispr close' commands.
 
@@ -339,6 +393,8 @@ def clean_dictation_transcript(
                 continue
             if _norm_token(words[-1]) in (
                 "close",
+                "clause",
+                "closed",
                 "stop",
                 "wispr",
                 "whisper",
@@ -355,8 +411,148 @@ def clean_dictation_transcript(
 
     cleaned = re.sub(r"\s+", " ", " ".join(words)).strip()
     if apply_grammar and cleaned:
-        cleaned = polish_dictation_grammar(cleaned)
+        cleaned = polish_dictation_grammar(cleaned, language_mode=language_mode)
     return cleaned, stopped_by_command
+
+
+class WhisperDictationEngine:
+    """Offline multilingual Whisper engine supporting Indian English, Devanagari Hindi, and Hinglish."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._model = None
+        self._load_failed = False
+
+    @staticmethod
+    def resolve_model_location() -> str | None:
+        bundled = get_app_root() / "models" / "whisper" / "base"
+        if bundled.is_dir() and (bundled / "model.bin").is_file():
+            return str(bundled)
+        if getattr(sys, "frozen", False):
+            exe_rel = Path(sys.executable).resolve().parent / "models" / "whisper" / "base"
+            if exe_rel.is_dir() and (exe_rel / "model.bin").is_file():
+                return str(exe_rel)
+        return "base"
+
+    def is_available(self) -> bool:
+        if self._load_failed:
+            return False
+        try:
+            import faster_whisper  # noqa: F401
+            import numpy  # noqa: F401
+
+            return True
+        except Exception:
+            return False
+
+    def _ensure_model(self):
+        with self._lock:
+            if self._model is not None:
+                return self._model
+            if self._load_failed:
+                return None
+            try:
+                from faster_whisper import WhisperModel
+
+                loc = self.resolve_model_location() or "base"
+                local_only = loc != "base"
+                try:
+                    self._model = WhisperModel(
+                        loc,
+                        device="cpu",
+                        compute_type="int8",
+                        cpu_threads=4,
+                        local_files_only=True,
+                    )
+                except Exception:
+                    if local_only:
+                        raise
+                    self._model = WhisperModel(
+                        "base",
+                        device="cpu",
+                        compute_type="int8",
+                        cpu_threads=4,
+                        local_files_only=False,
+                    )
+                return self._model
+            except Exception:
+                self._load_failed = True
+                return None
+
+    def warmup_async(self) -> None:
+        if os.environ.get("PYTEST_CURRENT_TEST") or not self.is_available():
+            return
+        threading.Thread(
+            target=self._ensure_model,
+            name="GestureFlowWhisperWarmup",
+            daemon=True,
+        ).start()
+
+    def transcribe_pcm(
+        self,
+        pcm_int16: bytes,
+        *,
+        language_mode: str = "hinglish",
+        trim_tail_seconds: float = 0.0,
+    ) -> str | None:
+        """Transcribe raw 16 kHz mono PCM int16 bytes into clean English, Devanagari Hindi, or Hinglish."""
+        if not pcm_int16 or len(pcm_int16) < 6400:
+            return None
+        model = self._ensure_model()
+        if model is None:
+            return None
+
+        import numpy as np
+
+        samples = np.frombuffer(pcm_int16, dtype=np.int16).astype(np.float32) / 32768.0
+        if trim_tail_seconds > 0.0 and len(samples) > int(16000 * (trim_tail_seconds + 0.6)):
+            samples = samples[: -int(16000 * trim_tail_seconds)]
+        active_mask = np.abs(samples) > 0.008
+        if active_mask.any():
+            start_idx = max(0, int(np.argmax(active_mask)) - 1920)
+            end_idx = min(len(samples), len(samples) - int(np.argmax(active_mask[::-1])) + 2400)
+            if end_idx > start_idx:
+                samples = samples[start_idx:end_idx]
+        if len(samples) < 4000:
+            return None
+
+        mode_key = language_mode if language_mode in WISPR_LANGUAGE_MODES else "hinglish"
+        lang_code, _label, prompt = WISPR_LANGUAGE_MODES[mode_key]
+
+        decode_opts = dict(
+            beam_size=1,
+            condition_on_previous_text=False,
+            vad_filter=False,
+            max_new_tokens=112,
+            repetition_penalty=1.2,
+            no_repeat_ngram_size=3,
+            compression_ratio_threshold=2.0,
+            no_speech_threshold=0.55,
+            hotwords="Dhruv Gautam, GestureFlow AI, OpenWhispr",
+        )
+
+        with self._lock:
+            segs, info = model.transcribe(
+                samples,
+                language=lang_code,
+                initial_prompt=prompt,
+                **decode_opts,
+            )
+            text = " ".join(s.text.strip() for s in segs if s.text and s.text.strip()).strip()
+            # Guard against Urdu/Arabic script in Hinglish/Auto mode -> enforce Devanagari Hindi
+            detected = getattr(info, "language", "") or ""
+            if lang_code is None and (
+                detected in ("ur", "ar", "ps", "sd", "fa")
+                or re.search(r"[\u0600-\u06FF]", text)
+            ):
+                segs_hi, _ = model.transcribe(
+                    samples,
+                    language="hi",
+                    initial_prompt=WISPR_LANGUAGE_MODES["hi"][2],
+                    **decode_opts,
+                )
+                text = " ".join(s.text.strip() for s in segs_hi if s.text and s.text.strip()).strip()
+        return text
 
 
 def type_text_at_cursor(text: str) -> bool:

@@ -982,6 +982,20 @@ class LiquidGlassWindow(DetectionWindow):
             height=26,
         )
         self.tray_hide_button.grid(row=0, column=2, sticky="e")
+
+        self.wispr_lang_selector = SegmentedPill(
+            tune_tab,
+            options=(
+                ("hinglish", "Hinglish"),
+                ("en", "English (IN)"),
+                ("hi", "हिन्दी"),
+            ),
+            initial="hinglish",
+            height=24,
+            surface_bg=SURFACE_CARD,
+            on_select=self._set_wispr_language,
+        )
+        self.wispr_lang_selector.grid(row=10, column=0, columnspan=2, sticky="ew", pady=(6, 0))
         self._tab_frames["tune"] = tune_tab
 
         # Tab 2: Clean Gesture Reference with live highlighting
@@ -1374,13 +1388,25 @@ class LiquidGlassWindow(DetectionWindow):
             f"Offline Voice Wake {state} ('arise' / 'shadow sleep' / 'open wispr' · Ctrl+Alt+A/S/W)."
         )
 
+    def _set_wispr_language(self, mode: str) -> None:
+        key = self.tray_voice.set_dictation_language(mode)
+        if hasattr(self, "wispr_lang_selector"):
+            try:
+                self.wispr_lang_selector.set(key)
+            except Exception:
+                pass
+        labels = {"hinglish": "Hinglish (Hindi + English)", "en": "English (IN)", "hi": "हिन्दी (Proper Hindi)"}
+        self._set_camera_notice(f"OpenWhispr Language -> {labels.get(key, key)}")
+
     def _start_wispr_ui(self) -> None:
         self.wispr_waveform_overlay.reset_wave()
         self.wispr_waveform_overlay.show_wave(0.0)
         if hasattr(self, "wispr_button"):
             self.wispr_button.configure(text="Close Wispr")
+        labels = {"hinglish": "Hinglish", "en": "English (IN)", "hi": "हिन्दी"}
+        lang_tag = labels.get(getattr(self.tray_voice, "dictation_language", "hinglish"), "Hinglish")
         self._set_camera_notice(
-            "OpenWhispr Voice Keyboard ON · Speak now, then say 'close wispr' (or pause 6s)."
+            f"OpenWhispr [{lang_tag}] ON · Speak now, then say 'close wispr' (or pause 6s)."
         )
         if self._wispr_wave_after_id is None:
             self._wispr_wave_after_id = self.after(55, self._tick_wispr_waveform)
@@ -1437,17 +1463,27 @@ class LiquidGlassWindow(DetectionWindow):
                 elif ev.kind == "wispr":
                     if ev.action == "open":
                         self._start_wispr_ui()
+                    elif ev.action == "partial" and ev.text:
+                        self._set_camera_notice(f'Wispr listening: "{ev.text[-68:]}"')
+                    elif ev.action == "processing":
+                        self._stop_wispr_ui()
+                        self._set_camera_notice(f"OpenWhispr finalizing ({ev.phrase or 'hinglish'})…")
                     elif ev.action == "commit":
                         self._stop_wispr_ui()
                         if ev.text:
                             spoken_text = ev.text
+                            try:
+                                self.parent.clipboard_clear()
+                                self.parent.clipboard_append(spoken_text)
+                            except tk.TclError:
+                                pass
                             threading.Thread(
                                 target=type_text_at_cursor,
                                 args=(spoken_text,),
                                 name="GestureFlowWisprType",
                                 daemon=True,
                             ).start()
-                            self._set_camera_notice(f'Wispr typed: "{spoken_text[:54]}"')
+                            self._set_camera_notice(f'Wispr typed & synced: "{spoken_text[:64]}"')
                         else:
                             msg = (
                                 "OpenWhispr stopped (6s silence)."
@@ -1455,9 +1491,13 @@ class LiquidGlassWindow(DetectionWindow):
                                 else "OpenWhispr voice keyboard closed."
                             )
                             self._set_camera_notice(msg)
-                elif ev.action == "wispr_open":
+                elif ev.action == "wispr_open" or (ev.action and ev.action.startswith("wispr_open:")):
+                    if ":" in ev.action:
+                        self._set_wispr_language(ev.action.split(":", 1)[1])
                     if self.tray_voice.start_dictation(emit_event=False):
                         self._start_wispr_ui()
+                elif ev.action and ev.action.startswith("wispr_lang:"):
+                    self._set_wispr_language(ev.action.split(":", 1)[1])
                 elif ev.action == "wispr_close":
                     self.tray_voice.stop_dictation()
                 elif ev.action == "wispr_toggle":

@@ -13,7 +13,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private var webView: WKWebView!
     private let appURL = URL(string: "https://dhruvgautam126-ops.github.io/Gestureflow-ai/")!
 
-    private let speechRecognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
+    private var speechLocaleId: String = "en-IN"
+    private var speechRecognizer: SFSpeechRecognizer? = SFSpeechRecognizer(locale: Locale(identifier: "en-IN"))
     private let audioEngine = AVAudioEngine()
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
@@ -65,11 +66,34 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 UIApplication.shared.open(target)
             }
         case "startVoice":
+            if let lang = body["lang"] as? String {
+                applySpeechLocale(for: lang, restartIfActive: false)
+            }
             startNativeVoice()
+        case "setVoiceLanguage":
+            if let lang = body["lang"] as? String {
+                applySpeechLocale(for: lang, restartIfActive: true)
+            }
         case "stopVoice":
             stopNativeVoice()
         default:
             break
+        }
+    }
+
+    private func applySpeechLocale(for mode: String, restartIfActive: Bool) {
+        let lower = mode.lowercased()
+        let nextId: String
+        if lower == "hi" || lower == "hi-in" || lower == "hindi" || lower == "hinglish" {
+            nextId = "hi-IN"
+        } else {
+            nextId = "en-IN"
+        }
+        guard nextId != speechLocaleId || speechRecognizer == nil else { return }
+        speechLocaleId = nextId
+        speechRecognizer = SFSpeechRecognizer(locale: Locale(identifier: nextId)) ?? SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
+        if restartIfActive && voiceLoopActive {
+            restartVoicePass()
         }
     }
 
