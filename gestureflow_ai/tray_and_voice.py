@@ -9,9 +9,11 @@ import queue
 import re
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from dataclasses import dataclass
+from pathlib import Path
 
 from gestureflow_ai.voice_dictation import (
     DICTATION_SILENCE_TIMEOUT_SECONDS,
@@ -418,13 +420,16 @@ def build_powershell_host_script(
     enable_voice: bool = True,
     autostart_enabled: bool = False,
     icon_path: str | None = None,
+    enable_sapi_engine: bool | None = None,
 ) -> str:
     """Return the self-contained Windows WinForms Tray + System.Speech PowerShell script."""
     title_escaped = app_title.replace("'", "''")
     icon_escaped = str(icon_path or "").replace("'", "''")
+    use_sapi = bool(enable_voice) if enable_sapi_engine is None else bool(enable_sapi_engine)
     voice_init = "$true" if enable_voice else "$false"
+    sapi_init = "$true" if use_sapi else "$false"
     auto_init = "$true" if autostart_enabled else "$false"
-    choices_literal = ", ".join(f"'{p}'" for p in ALL_VOICE_PHRASES)
+    choices_literal = ", ".join(f"'{p}'" for p in ALL_VOICE_PHRASES) if use_sapi else ""
 
     return f"""
 $ErrorActionPreference = 'SilentlyContinue'
@@ -432,6 +437,7 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
 $voiceWanted = {voice_init}
+$sapiEnabled = {sapi_init}
 $autostartWanted = {auto_init}
 $iconFile = '{icon_escaped}'
 $voiceAvailable = $false
@@ -511,6 +517,9 @@ $notify.Add_MouseUp({{
 function Set-VoiceState([bool]$on) {{
     $script:voiceWanted = $on
     $itemVoice.Checked = $on
+    if (-not $script:sapiEnabled) {{
+        return
+    }}
     if (-not $script:voiceAvailable -or $null -eq $script:engine) {{
         $script:voiceListening = $false
         Emit-Json @{{ type='status'; voice_available=$script:voiceAvailable; voice_listening=$false; reason='Recognizer unavailable' }}
@@ -533,6 +542,7 @@ function Set-VoiceState([bool]$on) {{
     }}
 }}
 
+if ($sapiEnabled) {{
 try {{
     Add-Type -AssemblyName System.Speech
     $installed = [System.Speech.Recognition.SpeechRecognitionEngine]::InstalledRecognizers()
@@ -597,6 +607,7 @@ try {{
 }} catch {{
     $voiceAvailable = $false
     Emit-Json @{{ type='status'; voice_available=$false; voice_listening=$false; reason=$_.Exception.Message }}
+}}
 }}
 
 $script:readTask = $null
@@ -695,6 +706,7 @@ class TrayVoiceController:
         self.voice_listening = False
         self.last_status_reason = ""
         self._proc: subprocess.Popen[str] | None = None
+        self._script_path: Path | None = None
         self._events: queue.Queue[TrayVoiceEvent] = queue.Queue()
         self._reader_thread: threading.Thread | None = None
         self._vosk_thread: threading.Thread | None = None
@@ -729,62 +741,8 @@ class TrayVoiceController:
             pass
         return None
 
-    def start(self) -> bool:
-        """Launch the Windows Tray + offline Speech host if enabled."""
-        if not self.enabled or sys.platform != "win32":
-            return False
-        if self._started and self._proc is not None and self._proc.poll() is None:
-            return True
-
-        vosk_model_dir = self._resolve_vosk_model_dir()
-        self._using_vosk = vosk_model_dir is not None
-
-        script = build_powershell_host_script(
-            app_title=self.app_title,
-            # If Vosk streaming STT is available, let Vosk handle all speech
-            # (much faster & speaker-independent) and use PowerShell for the tray only.
-            enable_voice=False if self._using_vosk else self.voice_enabled,
-            autostart_enabled=self.autostart_enabled,
-            icon_path=self.icon_path,
-        )
-        encoded = base64.b64encode(script.encode("utf-16le")).decode("ascii")
-        creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
-
-        try:
-            self._proc = subprocess.Popen(
-                [
-                    "powershell.exe",
-                    "-NoProfile",
-                    "-NonInteractive",
-                    "-STA",
-                    "-WindowStyle",
-                    "Hidden",
-                    "-ExecutionPolicy",
-                    "Bypass",
-                    "-EncodedCommand",
-                    encoded,
-                ],
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                bufsize=1,
-                creationflags=creation_flags,
-            )
-        except Exception as exc:
-            self.last_status_reason = str(exc)
-            self._proc = None
-            return False
-
-        self._started = True
-        self._reader_thread = threading.Thread(
-            target=self._read_stdout_loop,
-            name="GestureFlowTrayVoiceReader",
-            daemon=True,
-        )
-        self._reader_thread.start()
+    def _ensure_background_workers(self, vosk_model_dir: str | None) -> None:
+        """Start Vosk voice listener and global Win32 hotkeys independently of tray UI."""
         if self._using_vosk and vosk_model_dir is not None:
             if self._vosk_thread is None or not self._vosk_thread.is_alive():
                 self._vosk_stop.clear()
@@ -803,6 +761,86 @@ class TrayVoiceController:
                 daemon=True,
             )
             self._hotkey_thread.start()
+
+    def start(self) -> bool:
+        """Launch the Windows Tray + offline Speech host if enabled."""
+        if not self.enabled or sys.platform != "win32":
+            return False
+
+        vosk_model_dir = self._resolve_vosk_model_dir()
+        self._using_vosk = vosk_model_dir is not None
+        self._ensure_background_workers(vosk_model_dir)
+
+        if self._started and self._proc is not None and self._proc.poll() is None:
+            return True
+
+        script = build_powershell_host_script(
+            app_title=self.app_title,
+            # Keep tray's "Voice Wake (Offline)" check synced with self.voice_enabled,
+            # while disabling System.Speech SAPI whenever Vosk streaming STT handles voice.
+            enable_voice=self.voice_enabled,
+            autostart_enabled=self.autostart_enabled,
+            icon_path=self.icon_path,
+            enable_sapi_engine=not self._using_vosk,
+        )
+        creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+
+        cmd: list[str]
+        try:
+            script_path = Path(tempfile.gettempdir()) / f"gestureflow_tray_{os.getpid()}.ps1"
+            script_path.write_text(script, encoding="utf-8-sig")
+            self._script_path = script_path
+            cmd = [
+                "powershell.exe",
+                "-NoProfile",
+                "-NonInteractive",
+                "-STA",
+                "-WindowStyle",
+                "Hidden",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                str(script_path),
+            ]
+        except Exception:
+            encoded = base64.b64encode(script.encode("utf-16le")).decode("ascii")
+            cmd = [
+                "powershell.exe",
+                "-NoProfile",
+                "-NonInteractive",
+                "-STA",
+                "-WindowStyle",
+                "Hidden",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-EncodedCommand",
+                encoded,
+            ]
+
+        try:
+            self._proc = subprocess.Popen(
+                cmd,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                bufsize=1,
+                creationflags=creation_flags,
+            )
+        except Exception as exc:
+            self.last_status_reason = str(exc)
+            self._proc = None
+            return bool(self._using_vosk)
+
+        self._started = True
+        self._reader_thread = threading.Thread(
+            target=self._read_stdout_loop,
+            name="GestureFlowTrayVoiceReader",
+            daemon=True,
+        )
+        self._reader_thread.start()
         return True
 
     def _run_global_hotkeys(self) -> None:
@@ -903,11 +941,11 @@ class TrayVoiceController:
             name_low = str(info.get("name", "")).lower()
             score = 0
             if any(vk in name_low for vk in virtual_keywords):
-                score -= 100
+                score -= 200
             if any(hk in name_low for hk in hardware_keywords):
                 score += 60
             if idx == default_in:
-                score += 20
+                score += 100
             scored.append((score, idx, rate))
 
         if scored:
@@ -1024,203 +1062,208 @@ class TrayVoiceController:
                 )
             )
 
-        try:
-            with sd.RawInputStream(
-                device=dev_idx,
-                samplerate=cap_rate,
-                blocksize=block_frames,
-                dtype="int16",
-                channels=1,
-                callback=_callback,
-            ):
-                while not self._vosk_stop.is_set():
-                    now = time.monotonic()
-                    if self._dictation_start_requested:
-                        self._dictation_start_requested = False
-                        emit_open = self._dictation_emit_open_event
-                        self._dictation_emit_open_event = True
-                        dictation_chunks.clear()
-                        last_partial = ""
-                        dictation_last_activity = now
-                        dictation_bleed_guard_until = now + 0.14
-                        dictation_speech_hold_until = now + 0.40
-                        self.dictation_active = True
-                        self._dictation_stop_requested = False
-                        self._current_rms_level = 0.0
-                        cmd_rec.Reset()
-                        wispr_close_rec.Reset()
-                        rec.Reset()
-                        if emit_open:
-                            self._events.put(TrayVoiceEvent(kind="wispr", action="open"))
+        while not self._vosk_stop.is_set():
+            dev_idx, cap_rate = self._select_vosk_input_device(sd)
+            block_frames = max(640, int(round(cap_rate * 0.08)))
+            try:
+                with sd.RawInputStream(
+                    device=dev_idx,
+                    samplerate=cap_rate,
+                    blocksize=block_frames,
+                    dtype="int16",
+                    channels=1,
+                    callback=_callback,
+                ):
+                    self.voice_available = True
+                    self.voice_listening = self.voice_enabled
+                    self.last_status_reason = ""
+                    while not self._vosk_stop.is_set():
+                        now = time.monotonic()
+                        if self._dictation_start_requested:
+                            self._dictation_start_requested = False
+                            emit_open = self._dictation_emit_open_event
+                            self._dictation_emit_open_event = True
+                            dictation_chunks.clear()
+                            last_partial = ""
+                            dictation_last_activity = now
+                            dictation_bleed_guard_until = now + 0.14
+                            dictation_speech_hold_until = now + 0.40
+                            self.dictation_active = True
+                            self._dictation_stop_requested = False
+                            self._current_rms_level = 0.0
+                            cmd_rec.Reset()
+                            wispr_close_rec.Reset()
+                            rec.Reset()
+                            if emit_open:
+                                self._events.put(TrayVoiceEvent(kind="wispr", action="open"))
 
-                    if self._dictation_stop_requested and self.dictation_active:
-                        self._dictation_stop_requested = False
-                        tail = str(json.loads(rec.FinalResult() or "{}").get("text", "")).strip()
-                        _commit_dictation(tail or last_partial, reason="manual")
-                        continue
+                        if self._dictation_stop_requested and self.dictation_active:
+                            self._dictation_stop_requested = False
+                            tail = str(json.loads(rec.FinalResult() or "{}").get("text", "")).strip()
+                            _commit_dictation(tail or last_partial, reason="manual")
+                            continue
 
-                    try:
-                        chunk = audio_q.get(timeout=0.09)
-                    except queue.Empty:
+                        try:
+                            chunk = audio_q.get(timeout=0.09)
+                        except queue.Empty:
+                            if self.dictation_active:
+                                self._current_rms_level *= 0.6
+                                if (time.monotonic() - dictation_last_activity) >= self.dictation_silence_timeout:
+                                    tail = str(json.loads(rec.FinalResult() or "{}").get("text", "")).strip()
+                                    _commit_dictation(tail or last_partial, reason="timeout")
+                            continue
+
+                        if not self.voice_enabled and not self.dictation_active:
+                            continue
+                        if cap_rate != 16000 and len(chunk) >= 4:
+                            arr = np.frombuffer(chunk, dtype=np.int16).astype(np.float32)
+                            if cap_rate >= 32000 and len(arr) >= 4:
+                                # Low-pass anti-aliasing filter before downsampling 44.1/48 kHz -> 16 kHz
+                                filtered = arr.copy()
+                                filtered[1:-1] = 0.25 * arr[:-2] + 0.5 * arr[1:-1] + 0.25 * arr[2:]
+                                arr = filtered
+                            out_len = max(1, int(round(len(arr) * 16000.0 / cap_rate)))
+                            xp = np.linspace(0.0, 1.0, len(arr), endpoint=False)
+                            fp = np.linspace(0.0, 1.0, out_len, endpoint=False)
+                            chunk = np.interp(fp, xp, arr).astype(np.int16).tobytes()
+
+                        now = time.monotonic()
                         if self.dictation_active:
-                            self._current_rms_level *= 0.6
-                            if (time.monotonic() - dictation_last_activity) >= self.dictation_silence_timeout:
+                            if now < dictation_bleed_guard_until:
+                                continue
+                            rms = compute_rms_level(chunk)
+                            self._current_rms_level = rms
+                            if rms >= 0.020:
+                                dictation_last_activity = now
+                                dictation_speech_hold_until = now + 0.55
+
+                            # Noise gate: feed true zero silence during quiet fan/room hum gaps
+                            # so Kaldi doesn't hallucinate words the user never spoke.
+                            dict_chunk = chunk if (rms >= 0.012 or now <= dictation_speech_hold_until) else (b"\x00" * len(chunk))
+
+                            if rec.AcceptWaveform(dict_chunk):
+                                res = json.loads(rec.Result() or "{}")
+                                seg = str(res.get("text", "")).strip()
+                                if seg:
+                                    dictation_last_activity = now
+                                    last_partial = ""
+                                    if has_close_wispr_suffix(seg):
+                                        _commit_dictation(seg, reason="command", force_close_strip=True)
+                                        continue
+                                    dictation_chunks.append(seg)
+                            else:
+                                part = json.loads(rec.PartialResult() or "{}")
+                                ptxt = str(part.get("partial", "")).strip()
+                                if ptxt:
+                                    if ptxt != last_partial:
+                                        last_partial = ptxt
+                                        dictation_last_activity = now
+                                    if has_close_wispr_suffix(ptxt):
+                                        tail = str(json.loads(rec.FinalResult() or "{}").get("text", "")).strip()
+                                        _commit_dictation(tail or ptxt, reason="command", force_close_strip=True)
+                                        continue
+
+                            # Parallel fast grammar check so "close wispr" works cleanly on first attempt
+                            close_final = bool(wispr_close_rec.AcceptWaveform(chunk))
+                            close_res = (
+                                json.loads(wispr_close_rec.Result() or "{}")
+                                if close_final
+                                else json.loads(wispr_close_rec.PartialResult() or "{}")
+                            )
+                            close_txt = str(close_res.get("text" if close_final else "partial", "")).replace("[unk]", " ").strip()
+                            if close_txt and parse_voice_phrase(close_txt, confidence=0.95, min_confidence=0.22) == "wispr_close":
+                                tail = str(json.loads(rec.FinalResult() or "{}").get("text", "")).strip()
+                                _commit_dictation(tail or last_partial, reason="command", force_close_strip=True)
+                                continue
+
+                            if (now - dictation_last_activity) >= self.dictation_silence_timeout:
                                 tail = str(json.loads(rec.FinalResult() or "{}").get("text", "")).strip()
                                 _commit_dictation(tail or last_partial, reason="timeout")
-                        continue
-
-                    if not self.voice_enabled and not self.dictation_active:
-                        continue
-                    if cap_rate != 16000 and len(chunk) >= 4:
-                        arr = np.frombuffer(chunk, dtype=np.int16).astype(np.float32)
-                        if cap_rate >= 32000 and len(arr) >= 4:
-                            # Low-pass anti-aliasing filter before downsampling 44.1/48 kHz -> 16 kHz
-                            filtered = arr.copy()
-                            filtered[1:-1] = 0.25 * arr[:-2] + 0.5 * arr[1:-1] + 0.25 * arr[2:]
-                            arr = filtered
-                        out_len = max(1, int(round(len(arr) * 16000.0 / cap_rate)))
-                        xp = np.linspace(0.0, 1.0, len(arr), endpoint=False)
-                        fp = np.linspace(0.0, 1.0, out_len, endpoint=False)
-                        chunk = np.interp(fp, xp, arr).astype(np.int16).tobytes()
-
-                    now = time.monotonic()
-                    if self.dictation_active:
-                        if now < dictation_bleed_guard_until:
                             continue
-                        rms = compute_rms_level(chunk)
-                        self._current_rms_level = rms
-                        if rms >= 0.020:
-                            dictation_last_activity = now
-                            dictation_speech_hold_until = now + 0.55
 
-                        # Noise gate: feed true zero silence during quiet fan/room hum gaps
-                        # so Kaldi doesn't hallucinate words the user never spoke.
-                        dict_chunk = chunk if (rms >= 0.012 or now <= dictation_speech_hold_until) else (b"\x00" * len(chunk))
-
-                        if rec.AcceptWaveform(dict_chunk):
-                            res = json.loads(rec.Result() or "{}")
-                            seg = str(res.get("text", "")).strip()
-                            if seg:
-                                dictation_last_activity = now
-                                last_partial = ""
-                                if has_close_wispr_suffix(seg):
-                                    _commit_dictation(seg, reason="command", force_close_strip=True)
-                                    continue
-                                dictation_chunks.append(seg)
+                        is_final = bool(cmd_rec.AcceptWaveform(chunk))
+                        spoken = ""
+                        if is_final:
+                            res = json.loads(cmd_rec.Result() or "{}")
+                            spoken = str(res.get("text", "")).strip()
+                            cmd_last_partial = ""
                         else:
-                            part = json.loads(rec.PartialResult() or "{}")
+                            part = json.loads(cmd_rec.PartialResult() or "{}")
                             ptxt = str(part.get("partial", "")).strip()
                             if ptxt:
-                                if ptxt != last_partial:
-                                    last_partial = ptxt
-                                    dictation_last_activity = now
-                                if has_close_wispr_suffix(ptxt):
-                                    tail = str(json.loads(rec.FinalResult() or "{}").get("text", "")).strip()
-                                    _commit_dictation(tail or ptxt, reason="command", force_close_strip=True)
-                                    continue
-
-                        # Parallel fast grammar check so "close wispr" works cleanly on first attempt
-                        close_final = bool(wispr_close_rec.AcceptWaveform(chunk))
-                        close_res = (
-                            json.loads(wispr_close_rec.Result() or "{}")
-                            if close_final
-                            else json.loads(wispr_close_rec.PartialResult() or "{}")
-                        )
-                        close_txt = str(close_res.get("text" if close_final else "partial", "")).replace("[unk]", " ").strip()
-                        if close_txt and parse_voice_phrase(close_txt, confidence=0.95, min_confidence=0.22) == "wispr_close":
-                            tail = str(json.loads(rec.FinalResult() or "{}").get("text", "")).strip()
-                            _commit_dictation(tail or last_partial, reason="command", force_close_strip=True)
+                                if ptxt != cmd_last_partial:
+                                    cmd_last_partial = ptxt
+                                    cmd_partial_changed_at = now
+                                elif (now - cmd_partial_changed_at) >= 0.48:
+                                    # Endpointer fallback: after ~0.48s of stable partial (pause after speech),
+                                    # finalize Kaldi's lattice so multi-word phrases never misfire mid-word
+                                    # while still responding cleanly even with ambient mic hum.
+                                    fin = str(json.loads(cmd_rec.FinalResult() or "{}").get("text", "")).strip()
+                                    spoken = fin or ptxt
+                                    cmd_last_partial = ""
+                                    is_final = True
+                        if not is_final:
                             continue
-
-                        if (now - dictation_last_activity) >= self.dictation_silence_timeout:
-                            tail = str(json.loads(rec.FinalResult() or "{}").get("text", "")).strip()
-                            _commit_dictation(tail or last_partial, reason="timeout")
-                        continue
-
-                    is_final = bool(cmd_rec.AcceptWaveform(chunk))
-                    if is_final:
-                        res = json.loads(cmd_rec.Result() or "{}")
-                        spoken = str(res.get("text", "")).strip()
-                        cmd_last_partial = ""
-                    else:
-                        part = json.loads(cmd_rec.PartialResult() or "{}")
-                        spoken = str(part.get("partial", "")).strip()
-                        if spoken:
-                            if spoken != cmd_last_partial:
-                                cmd_last_partial = spoken
-                                cmd_partial_changed_at = now
-                            elif (now - cmd_partial_changed_at) >= 2.2:
+                        if not spoken or spoken == "[unk]":
+                            cmd_rec.Reset()
+                            continue
+                        spoken_clean = re.sub(r"\s+", " ", spoken.replace("[unk]", " ")).strip()
+                        if not spoken_clean:
+                            cmd_rec.Reset()
+                            continue
+                        action = parse_voice_phrase(spoken_clean, confidence=0.95, min_confidence=0.22)
+                        if action is None:
+                            cmd_rec.Reset()
+                            continue
+                        if action == "wispr_open":
+                            if (now - self._last_voice_action_time) < 0.45:
                                 cmd_rec.Reset()
-                                cmd_last_partial = ""
                                 continue
-                    if not spoken or spoken == "[unk]":
-                        continue
-                    spoken_clean = re.sub(r"\s+", " ", spoken.replace("[unk]", " ")).strip()
-                    if not spoken_clean:
-                        continue
-                    # Do not fire ambiguous command prefixes ("exit" before "full screen",
-                    # "close" before "the mouse", "open" before "camera"/"whisper") mid-utterance.
-                    if not is_final and spoken_clean in (
-                        "open",
-                        "close",
-                        "exit",
-                        "full",
-                        "enable",
-                        "switch",
-                        "switch on",
-                        "switch off",
-                    ):
-                        continue
-                    action = parse_voice_phrase(spoken_clean, confidence=0.95, min_confidence=0.22)
-                    if action is None:
-                        continue
-                    if action == "wispr_open":
-                        if (now - self._last_voice_action_time) < 0.45:
+                            self._last_voice_action_time = now
+                            dictation_chunks.clear()
+                            last_partial = ""
+                            dictation_last_activity = now
+                            dictation_bleed_guard_until = now + 0.10
+                            dictation_speech_hold_until = now + 0.45
+                            self.dictation_active = True
+                            self._dictation_stop_requested = False
+                            self._current_rms_level = 0.0
+                            cmd_rec.Reset()
+                            wispr_close_rec.Reset()
+                            rec.Reset()
+                            self._events.put(
+                                TrayVoiceEvent(
+                                    kind="wispr",
+                                    action="open",
+                                    phrase=spoken_clean,
+                                    confidence=0.95,
+                                )
+                            )
+                            continue
+                        if action == "wispr_close":
+                            continue
+                        # Allow immediate wake ("show") even shortly after hide/other action
+                        cooldown = 0.55 if action == "show" else self.cooldown_seconds
+                        if (now - self._last_voice_action_time) < cooldown:
                             cmd_rec.Reset()
                             continue
                         self._last_voice_action_time = now
-                        dictation_chunks.clear()
-                        last_partial = ""
-                        dictation_last_activity = now
-                        dictation_bleed_guard_until = now + 0.10
-                        dictation_speech_hold_until = now + 0.45
-                        self.dictation_active = True
-                        self._dictation_stop_requested = False
-                        self._current_rms_level = 0.0
                         cmd_rec.Reset()
-                        wispr_close_rec.Reset()
-                        rec.Reset()
                         self._events.put(
                             TrayVoiceEvent(
-                                kind="wispr",
-                                action="open",
+                                kind="voice",
+                                action=action,
                                 phrase=spoken_clean,
                                 confidence=0.95,
                             )
                         )
-                        continue
-                    if action == "wispr_close":
-                        continue
-                    # Allow immediate wake ("show") even shortly after hide/other action
-                    cooldown = 0.55 if action == "show" else self.cooldown_seconds
-                    if (now - self._last_voice_action_time) < cooldown:
-                        cmd_rec.Reset()
-                        continue
-                    self._last_voice_action_time = now
-                    cmd_rec.Reset()
-                    self._events.put(
-                        TrayVoiceEvent(
-                            kind="voice",
-                            action=action,
-                            phrase=spoken_clean,
-                            confidence=0.95,
-                        )
-                    )
-        except Exception as exc:
-            self.voice_available = False
-            self.voice_listening = False
-            self.dictation_active = False
-            self.last_status_reason = str(exc)
+            except Exception as exc:
+                self.voice_available = False
+                self.voice_listening = False
+                self.dictation_active = False
+                self.last_status_reason = str(exc)
+                if self._vosk_stop.wait(1.5):
+                    break
 
     def _read_stdout_loop(self) -> None:
         proc = self._proc
@@ -1318,7 +1361,6 @@ class TrayVoiceController:
         self.voice_enabled = bool(enabled)
         if self._using_vosk:
             self.voice_listening = self.voice_enabled
-            return
         self._send_command("VOICE_ON" if self.voice_enabled else "VOICE_OFF")
 
     def start_dictation(self, *, emit_event: bool = True) -> bool:
@@ -1404,3 +1446,10 @@ class TrayVoiceController:
         self._proc = None
         self._started = False
         self.voice_listening = False
+        script_path = self._script_path
+        self._script_path = None
+        if script_path is not None:
+            try:
+                script_path.unlink(missing_ok=True)
+            except Exception:
+                pass

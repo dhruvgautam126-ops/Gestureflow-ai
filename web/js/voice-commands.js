@@ -292,7 +292,12 @@
       }
 
       const norm = normalizeVoicePhrase(rawTranscript);
-      if (!isFinal && /^(?:open|close|exit|full|enable|switch(?:\s+(?:on|off))?)$/.test(norm)) {
+      if (
+        !isFinal &&
+        /^(?:open|close|exit|full|full\s+to|enable|disable|switch(?:\s+(?:on|off)(?:\s+and(?:\s+switch)?(?:\s+off)?)?)?|turn(?:\s+(?:on|off))?|activate|deactivate|select(?:\s+the)?(?:\s+camera(?:\s+number)?)?|camera(?:\s+number)?|gesture|gestureflow)$/.test(
+          norm
+        )
+      ) {
         return null;
       }
 

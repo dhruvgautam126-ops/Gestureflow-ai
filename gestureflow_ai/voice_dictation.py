@@ -259,6 +259,8 @@ def polish_dictation_grammar(text: str) -> str:
         low = core.lower()
         if low == "i":
             fixed = "I"
+        elif low in ("i'm", "i've", "i'll", "i'd"):
+            fixed = "I" + low[1:]
         elif low in _CONTRACTION_MAP:
             fixed = _CONTRACTION_MAP[low]
         elif low == "ok":

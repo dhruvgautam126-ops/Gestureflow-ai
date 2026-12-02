@@ -1090,6 +1090,15 @@ class TestOfflineVoiceAndTray(unittest.TestCase):
         self.assertIn("$appCtx.ExitThread()", script)
         self.assertNotIn("ThreadStart", script)
 
+        vosk_tray_script = build_powershell_host_script(
+            enable_voice=True,
+            autostart_enabled=True,
+            enable_sapi_engine=False,
+        )
+        self.assertIn("$sapiEnabled = $false", vosk_tray_script)
+        self.assertIn("$voiceWanted = $true", vosk_tray_script)
+        self.assertLess(len(vosk_tray_script), 12000)
+
     def test_tray_voice_controller_decodes_events_with_cooldown(self) -> None:
         ctrl = TrayVoiceController(enabled=False, cooldown_seconds=2.0)
         ev1 = ctrl._decode_event_line('{"type":"voice","phrase":"GestureFlow arise","confidence":0.91}')
