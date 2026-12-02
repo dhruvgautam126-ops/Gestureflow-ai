@@ -60,7 +60,8 @@ All 12 core hand controls, the **white AUX-port circular dot cursor** (`22px` De
      - **`"select the camera number 1"`** / **`"camera 0"`** → selects that detected camera index cleanly.
      - **`"activate camera"`** / **`"open camera"`** / **`"close camera"`** → turns the camera feed ON or OFF.
      - **`"switch on the ai"`** / **`"switch off the ai"`** (or **`"switch on and switch off the ai"`**) → enables, disables, or toggles AI hand tracking.
-     - **`"switch on the mouse"`** / **`"switch off the mouse"`** (or **`"switch on and switch off the mouse"`**) → enables, disables, or toggles OS pointer/mouse control with the **`22px` pure white AUX-port dot cursor**.
+     - **`"switch on the mouse"`** / **`"enable the mouse"`** / **`"close the mouse"`** / **`"switch off the mouse"`** → enables, disables, or toggles OS pointer/mouse control with the **`22px` pure white AUX-port dot cursor**.
+     - **`"full to full screen"`** / **`"exit full screen"`** / **`"expand"`** → enters fullscreen, exits fullscreen, or expands the full desktop dashboard window.
      - **`"display"`** / **`"show guide"`** → opens the interactive Exhibition & Gesture Guide.
      - **`"repository"`** / **`"open repositories"`** → opens the GestureFlow AI GitHub repository page.
    - **Shadow Sleep (Hide to Tray):** Say **`"shadow sleep"`**, **`"close"`**, or **`"GestureFlow close"`** — or press **`Ctrl + Alt + S`** anywhere on Windows → closes the window back into the taskbar tray icon (`^` near clock/battery).
@@ -91,7 +92,7 @@ Install dependencies from [`requirements.txt`](requirements.txt) (`pip install -
 - **Identical Mobile Controls:**
   - **Cursor:** High-contrast **`20px–22px` pure white circular AUX-port dot** controlled via front camera hand gestures, direct screen touch, or **Mobile Touch Trackpad**.
   - **Hand Gestures:** `POINTING` (Aim), `THUMB TAP` (Left Click), `PINCH` (Grab/Drag/Tap Click), `PEACE` (Right Click), `THREE FINGERS` (Middle Click), `ROCK ON` (Double Click), `OPEN HAND` (Scroll/Glide), `APP SWITCH` (Vertical Blade Swipe), `SHAKA` (Pause/Resume), `OK SIGN` (Mute/Unmute), and `CLOSED FIST` (Lock Cursor / Air-Grab).
-  - **Voice Commands (Mobile + Desktop Sync):** Say **`"find"`**, **`"select the camera number 1"`** / **`"camera 0"`**, **`"activate camera"`** / **`"open camera"`**, **`"switch on the ai"`** / **`"switch off the ai"`**, **`"switch on the mouse"`** / **`"switch off the mouse"`**, **`"display"`** (Guide), **`"repository"`** / **`"open repositories"`**, **`"open wispr"`** / **`"close wispr"`**, **`"mini"`**, **`"arise"`**, or **`"shadow sleep"`** / **`"close"`**.
+  - **Voice Commands (Mobile + Desktop Sync):** Say **`"find"`**, **`"select the camera number 1"`** / **`"camera 0"`**, **`"activate camera"`** / **`"open camera"`**, **`"switch on the ai"`** / **`"switch off the ai"`**, **`"enable the mouse"`** / **`"close the mouse"`**, **`"full to full screen"`** / **`"exit full screen"`**, **`"expand"`**, **`"display"`** (Guide), **`"repository"`** / **`"open repositories"`**, **`"open wispr"`** / **`"close wispr"`**, **`"mini"`**, **`"arise"`**, or **`"shadow sleep"`** / **`"close"`**.
   - **Background Permission in Settings:** Open **⚙️ Settings & Apps**, toggle **Allow Background Cursor & Service**, and tap **Run in Background** to keep the mobile cursor and desktop backend active.
 - **Control Windows / macOS Cursor from Mobile Over Wi-Fi:** Launch `Run_Desktop_Bridge.bat` (`python -m gestureflow_ai --bridge --lan`), open **🖥️ Desktop** on your Android or iPhone, enter your PC/Mac LAN URL (`http://<PC-IP>:8765`) + Session Token, and control your computer via hand gestures or the **Touch Trackpad**.
 

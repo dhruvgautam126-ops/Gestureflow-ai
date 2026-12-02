@@ -82,8 +82,18 @@
     if (/\b(?:switch on|turn on|activate|enable)\s+(?:the\s+)?(?:mouse|cursor)\b|\b(?:mouse|cursor) on\b/.test(clean)) {
       return "mouse_on";
     }
-    if (/\b(?:switch off|turn off|deactivate|disable)\s+(?:the\s+)?(?:mouse|cursor)\b|\b(?:mouse|cursor) off\b/.test(clean)) {
+    if (/\b(?:switch off|turn off|deactivate|disable|close)\s+(?:the\s+)?(?:mouse|cursor)\b|\b(?:mouse|cursor)\s+(?:off|close)\b/.test(clean)) {
       return "mouse_off";
+    }
+
+    if (/\b(?:full\s*to\s*full\s*screen|full\s*screen|fullscreen)\b/.test(clean)) {
+      if (/\b(?:exit|leave|off|close|stop|disable|normal|restore)\b/.test(clean)) {
+        return "fullscreen_off";
+      }
+      return "fullscreen_on";
+    }
+    if (/\b(?:expand|expanded|maximize|maximise)\b/.test(clean)) {
+      return "expand";
     }
 
     if (/\b(?:display|show guide|open guide|display guide)\b/.test(clean)) {
@@ -99,7 +109,7 @@
     if (/\b(?:shadow sleep|sleep|close|hide|gestureflow close)\b/.test(clean)) {
       return "hide";
     }
-    if (/\b(?:arise|rise|open|show|gestureflow arise|open gestureflow)\b/.test(clean)) {
+    if (/\b(?:arise|arises|a rise|uh rise|rise|arrive|arrived|her eyes|a rice|open|show|gestureflow arise|open gestureflow)\b/.test(clean)) {
       return "show";
     }
     return null;
@@ -271,6 +281,11 @@
           this.closeWispr(true);
         }
         return "wispr_dictation";
+      }
+
+      const norm = normalizeVoicePhrase(rawTranscript);
+      if (!isFinal && /^(?:open|close|exit|full|enable|switch(?:\s+(?:on|off))?)$/.test(norm)) {
+        return null;
       }
 
       const cmd = parseVoiceCommand(rawTranscript);

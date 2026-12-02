@@ -38,6 +38,12 @@ VOICE_ARISE_PHRASES: tuple[str, ...] = (
     "a rise",
     "rise",
     "a rice",
+    "arrive",
+    "arrived",
+    "her eyes",
+    "are eyes",
+    "uh rise",
+    "high rise",
     "in the mic arise",
     "arise now",
     "wake up",
@@ -129,6 +135,25 @@ VOICE_CONTROL_PHRASES: tuple[str, ...] = (
     "switch on the mouse",
     "switch off the mouse",
     "switch on and switch off the mouse",
+    "enable the mouse",
+    "enable mouse",
+    "turn on the mouse",
+    "close the mouse",
+    "close mouse",
+    "disable the mouse",
+    "turn off the mouse",
+    "full to full screen",
+    "full screen",
+    "go full screen",
+    "enter full screen",
+    "exit full screen",
+    "leave full screen",
+    "close full screen",
+    "normal screen",
+    "expand",
+    "expand window",
+    "maximize",
+    "maximize window",
     "display",
     "show guide",
     "open guide",
@@ -137,6 +162,45 @@ VOICE_CONTROL_PHRASES: tuple[str, ...] = (
     "open repositories",
     "open repository",
 )
+
+
+def build_vosk_command_grammar() -> list[str]:
+    """Return in-vocabulary command phrases + [unk] for Vosk KaldiRecognizer."""
+    tokens_to_replace = {
+        "gestureflow": "gesture flow",
+        "wispr": "whisper",
+        "whispr": "whisper",
+        "wispar": "whisper",
+        "vesper": "whisper",
+        "vissper": "whisper",
+        "visper": "whisper",
+        "whisp": "whisper",
+        "fullscreen": "full screen",
+    }
+    seen: set[str] = set()
+    grammar: list[str] = []
+    for raw in (
+        "open whisper",
+        "whisper open",
+        "close whisper",
+        "whisper close",
+        "gesture flow arise",
+        "gesture flow close",
+        "gesture flow mini",
+        "gesture flow open",
+        *VOICE_CONTROL_PHRASES,
+        *VOICE_ARISE_PHRASES,
+        *VOICE_CLOSE_PHRASES,
+        *VOICE_MINI_PHRASES,
+        *VOICE_EXIT_PHRASES,
+    ):
+        words = [tokens_to_replace.get(w, w) for w in raw.lower().split()]
+        phrase = " ".join(words).strip()
+        if phrase and phrase not in seen:
+            seen.add(phrase)
+            grammar.append(phrase)
+    grammar.append("[unk]")
+    return grammar
 
 ALL_VOICE_PHRASES: tuple[str, ...] = (
     VOICE_WISPR_OPEN_PHRASES
@@ -182,6 +246,7 @@ def normalize_voice_phrase(phrase: str) -> str:
     cleaned = re.sub(r"[^a-z0-9\s]+", " ", str(phrase or "").lower())
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     cleaned = re.sub(r"\bgesture\s+flow\b", "gestureflow", cleaned)
+    cleaned = re.sub(r"\bfullscreen\b", "full screen", cleaned)
     cleaned = re.sub(r"\ba\s+i\b", "ai", cleaned)
     cleaned = re.sub(
         r"\b(switch\s+(?:on|off)(?:\s+and\s+(?:switch\s+)?off)?(?:\s+the)?|turn\s+(?:on|off)(?:\s+the)?)\s+eye\b",
@@ -249,10 +314,10 @@ def parse_voice_phrase(
         if has_off:
             return "ai_off"
 
-    # 5. Mouse Switch ("switch on the mouse", "switch off the mouse", "switch on and switch off the mouse")
+    # 5. Mouse Switch ("enable the mouse", "close the mouse", "switch on/off the mouse")
     if "mouse" in words:
-        has_on = any(w in ("on", "enable", "start", "activate") for w in words)
-        has_off = any(w in ("off", "disable", "stop", "deactivate") for w in words)
+        has_on = any(w in ("on", "enable", "enabled", "start", "activate") for w in words)
+        has_off = any(w in ("off", "disable", "disabled", "stop", "deactivate", "close") for w in words)
         if (has_on and has_off) or "toggle" in words:
             return "mouse_toggle"
         if has_on:
@@ -260,7 +325,15 @@ def parse_voice_phrase(
         if has_off:
             return "mouse_off"
 
-    # 6. Display / Guide & Repository
+    # 6. Fullscreen & Expand (checked BEFORE generic "exit" / "close"!)
+    if "full screen" in normalized or "fullscreen" in words:
+        if any(w in ("exit", "leave", "off", "close", "stop", "disable", "normal", "restore") for w in words):
+            return "fullscreen_off"
+        return "fullscreen_on"
+    if any(w in ("expand", "expanded", "maximize", "maximise") for w in words):
+        return "expand"
+
+    # 7. Display / Guide & Repository
     if "display" in words or "guide" in words:
         return "guide_open"
     if any(w in ("repository", "repositories", "repo") for w in words) or (
@@ -268,7 +341,7 @@ def parse_voice_phrase(
     ):
         return "repo_open"
 
-    # 7. Exact wake / tray / mini / exit phrases
+    # 8. Exact wake / tray / mini / exit phrases
     if normalized in {normalize_voice_phrase(p) for p in VOICE_ARISE_PHRASES}:
         return "show"
     if normalized in {normalize_voice_phrase(p) for p in VOICE_CLOSE_PHRASES}:
@@ -278,8 +351,11 @@ def parse_voice_phrase(
     if normalized in {normalize_voice_phrase(p) for p in VOICE_EXIT_PHRASES}:
         return "exit"
 
-    # Keyword fallback (e.g., "in the mic arise", "shadow sleep", "gestureflow rise", "open open")
-    if any(w in ("arise", "arises", "rise") for w in words) or "a rise" in normalized:
+    # Keyword fallback (including common acoustic variants of "arise")
+    if (
+        any(w in ("arise", "arises", "rise", "arrive", "arrived", "arisen") for w in words)
+        or any(p in normalized for p in ("a rise", "uh rise", "a rice", "her eyes", "are eyes", "high rise"))
+    ):
         return "show"
     if "shadow sleep" in normalized or "shadow" in words or "sleep" in words:
         return "hide"
@@ -574,7 +650,7 @@ class TrayVoiceController:
         enable_voice: bool = True,
         autostart_enabled: bool = False,
         icon_path: str | None = None,
-        min_confidence: float = 0.28,
+        min_confidence: float = 0.22,
         enabled: bool | None = None,
         cooldown_seconds: float = 1.4,
     ) -> None:
@@ -826,6 +902,8 @@ class TrayVoiceController:
 
             vosk.SetLogLevel(-1)
             model = vosk.Model(model_dir)
+            grammar_json = json.dumps(build_vosk_command_grammar())
+            cmd_rec = vosk.KaldiRecognizer(model, 16000, grammar_json)
             rec = vosk.KaldiRecognizer(model, 16000)
         except Exception as exc:
             self.voice_available = False
@@ -906,6 +984,7 @@ class TrayVoiceController:
                         self.dictation_active = True
                         self._dictation_stop_requested = False
                         self._current_rms_level = 0.0
+                        cmd_rec.Reset()
                         rec.Reset()
                         if emit_open:
                             self._events.put(TrayVoiceEvent(kind="wispr", action="open"))
@@ -968,21 +1047,37 @@ class TrayVoiceController:
                             _commit_dictation(tail or last_partial, reason="timeout")
                         continue
 
-                    spoken = ""
-                    if rec.AcceptWaveform(chunk):
-                        res = json.loads(rec.Result() or "{}")
+                    is_final = bool(cmd_rec.AcceptWaveform(chunk))
+                    if is_final:
+                        res = json.loads(cmd_rec.Result() or "{}")
                         spoken = str(res.get("text", "")).strip()
                     else:
-                        part = json.loads(rec.PartialResult() or "{}")
+                        part = json.loads(cmd_rec.PartialResult() or "{}")
                         spoken = str(part.get("partial", "")).strip()
-                    if not spoken:
+                    if not spoken or spoken == "[unk]":
                         continue
-                    action = parse_voice_phrase(spoken, confidence=0.95, min_confidence=0.28)
+                    spoken_clean = re.sub(r"\s+", " ", spoken.replace("[unk]", " ")).strip()
+                    if not spoken_clean:
+                        continue
+                    # Do not fire ambiguous command prefixes ("exit" before "full screen",
+                    # "close" before "the mouse", "open" before "camera"/"whisper") mid-utterance.
+                    if not is_final and spoken_clean in (
+                        "open",
+                        "close",
+                        "exit",
+                        "full",
+                        "enable",
+                        "switch",
+                        "switch on",
+                        "switch off",
+                    ):
+                        continue
+                    action = parse_voice_phrase(spoken_clean, confidence=0.95, min_confidence=0.22)
                     if action is None:
                         continue
                     if action == "wispr_open":
                         if (now - self._last_voice_action_time) < 0.7:
-                            rec.Reset()
+                            cmd_rec.Reset()
                             continue
                         self._last_voice_action_time = now
                         dictation_chunks.clear()
@@ -991,28 +1086,31 @@ class TrayVoiceController:
                         self.dictation_active = True
                         self._dictation_stop_requested = False
                         self._current_rms_level = 0.0
+                        cmd_rec.Reset()
                         rec.Reset()
                         self._events.put(
                             TrayVoiceEvent(
                                 kind="wispr",
                                 action="open",
-                                phrase=spoken,
+                                phrase=spoken_clean,
                                 confidence=0.95,
                             )
                         )
                         continue
                     if action == "wispr_close":
                         continue
-                    if (now - self._last_voice_action_time) < self.cooldown_seconds:
-                        rec.Reset()
+                    # Allow immediate wake ("show") even shortly after hide/other action
+                    cooldown = 0.55 if action == "show" else self.cooldown_seconds
+                    if (now - self._last_voice_action_time) < cooldown:
+                        cmd_rec.Reset()
                         continue
                     self._last_voice_action_time = now
-                    rec.Reset()
+                    cmd_rec.Reset()
                     self._events.put(
                         TrayVoiceEvent(
                             kind="voice",
                             action=action,
-                            phrase=spoken,
+                            phrase=spoken_clean,
                             confidence=0.95,
                         )
                     )

@@ -927,10 +927,28 @@ class TestOfflineVoiceAndTray(unittest.TestCase):
         self.assertEqual(parse_voice_phrase("switch on the ai", 0.88), "ai_on")
         self.assertEqual(parse_voice_phrase("switch off the ai", 0.88), "ai_off")
         self.assertEqual(parse_voice_phrase("switch on and switch off the mouse", 0.88), "mouse_toggle")
+        self.assertEqual(parse_voice_phrase("enable the mouse", 0.88), "mouse_on")
+        self.assertEqual(parse_voice_phrase("close the mouse", 0.88), "mouse_off")
+        self.assertEqual(parse_voice_phrase("full to full screen", 0.88), "fullscreen_on")
+        self.assertEqual(parse_voice_phrase("exit full screen", 0.88), "fullscreen_off")
+        self.assertEqual(parse_voice_phrase("expand", 0.88), "expand")
+        for wake in ("arise", "a rise", "arrive", "arrived", "uh rise", "her eyes", "a rice"):
+            self.assertEqual(parse_voice_phrase(wake, 0.80), "show")
         self.assertEqual(parse_voice_phrase("display", 0.88), "guide_open")
         self.assertEqual(parse_voice_phrase("open repositories", 0.88), "repo_open")
         self.assertIsNone(parse_voice_phrase("GestureFlow arise", 0.45))
         self.assertIsNone(parse_voice_phrase("random background speech", 0.99))
+
+        from gestureflow_ai.tray_and_voice import build_vosk_command_grammar
+
+        grammar = build_vosk_command_grammar()
+        self.assertIn("arise", grammar)
+        self.assertIn("enable the mouse", grammar)
+        self.assertIn("close the mouse", grammar)
+        self.assertIn("full to full screen", grammar)
+        self.assertIn("exit full screen", grammar)
+        self.assertIn("expand", grammar)
+        self.assertEqual(grammar[-1], "[unk]")
 
     def test_white_aux_dot_cursor_overlay_and_voice_ui_controls(self) -> None:
         import time
@@ -993,6 +1011,14 @@ class TestOfflineVoiceAndTray(unittest.TestCase):
                 win._open_repository_page()
                 mock_browser.assert_called_once()
                 self.assertIn("github.com/dhruvgautam126-ops/Gestureflow-ai", mock_browser.call_args[0][0])
+
+            win._set_fullscreen(True)
+            self.assertTrue(win._expo_fullscreen)
+            win._set_fullscreen(False)
+            self.assertFalse(win._expo_fullscreen)
+            win._expand_window()
+            self.assertFalse(win._hidden_to_tray)
+            self.assertFalse(win._mini_mode)
         finally:
             win._on_close()
 

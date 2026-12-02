@@ -1336,6 +1336,34 @@ class LiquidGlassWindow(DetectionWindow):
         except Exception as exc:
             self._set_camera_notice(f"Could not open repository URL: {exc}")
 
+    def _set_fullscreen(self, enabled: bool) -> None:
+        target = bool(enabled)
+        if target:
+            if self._hidden_to_tray or self._mini_mode:
+                self._restore_from_tray(to_mini=False)
+            if not self._expo_fullscreen:
+                self._toggle_expo_mode()
+            _bring_window_to_front(self.parent)
+            self._set_camera_notice("Fullscreen ON (say 'exit full screen' to exit).")
+        else:
+            if self._expo_fullscreen:
+                self._exit_expo_mode()
+            self._set_camera_notice("Exited fullscreen mode.")
+
+    def _expand_window(self) -> None:
+        if self._hidden_to_tray or self._mini_mode:
+            self._restore_from_tray(to_mini=False)
+        if self._expo_fullscreen:
+            self._exit_expo_mode()
+        _bring_window_to_front(self.parent)
+        if sys.platform == "win32":
+            try:
+                self.parent.state("zoomed")
+            except tk.TclError:
+                pass
+        self._refresh()
+        self._set_camera_notice("Expanded GestureFlow AI window.")
+
     def _toggle_voice_wake(self) -> None:
         """Enable or pause offline 'GestureFlow arise / close' voice commands."""
         self._voice_wake_enabled = not self._voice_wake_enabled
@@ -1458,6 +1486,12 @@ class LiquidGlassWindow(DetectionWindow):
                     self._set_mouse_enabled(False)
                 elif ev.action == "mouse_toggle":
                     self._set_mouse_enabled(None)
+                elif ev.action == "fullscreen_on":
+                    self._set_fullscreen(True)
+                elif ev.action == "fullscreen_off":
+                    self._set_fullscreen(False)
+                elif ev.action == "expand":
+                    self._expand_window()
                 elif ev.action == "guide_open":
                     self._open_expo_guide()
                 elif ev.action == "repo_open":

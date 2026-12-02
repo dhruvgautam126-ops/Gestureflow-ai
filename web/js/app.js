@@ -653,6 +653,24 @@ document.addEventListener("DOMContentLoaded", () => {
             isMouseEnabled = action === "mouse_toggle" ? !isMouseEnabled : action === "mouse_on";
             cursor.setEnabled(isMouseEnabled);
             updateBottomCaption("MOUSE", isMouseEnabled ? "White dot cursor ON" : "White dot cursor OFF", true);
+          } else if (action === "fullscreen_on") {
+            document.body.classList.add("app-expanded");
+            if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+              document.documentElement.requestFullscreen().catch(() => {});
+            }
+            updateBottomCaption("FULLSCREEN", "Fullscreen ON", true);
+          } else if (action === "fullscreen_off") {
+            document.body.classList.remove("app-expanded");
+            if (document.fullscreenElement && document.exitFullscreen) {
+              document.exitFullscreen().catch(() => {});
+            }
+            updateBottomCaption("SCREEN", "Exited fullscreen", true);
+          } else if (action === "expand") {
+            document.body.classList.remove("app-expanded");
+            isTrackingPaused = false;
+            isAiEnabled = true;
+            if (camWin) camWin.classList.remove("minimized");
+            updateBottomCaption("EXPAND", "Expanded GestureFlow AI", true);
           } else if (action === "guide_open") {
             if (featuresModalCtrl) featuresModalCtrl.show();
           } else if (action === "repo_open") {

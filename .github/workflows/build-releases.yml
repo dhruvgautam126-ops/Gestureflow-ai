@@ -80,7 +80,7 @@ jobs:
           path: GestureFlowAI-Android-Mobile-and-Tablet.apk
 
   build-apple:
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -152,7 +152,7 @@ jobs:
 
   publish-release:
     needs: [build-windows, build-android, build-apple, build-complete-bundle]
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: always() && startsWith(github.ref, 'refs/tags/v') && (needs.build-windows.result == 'success' || needs.build-android.result == 'success' || needs.build-complete-bundle.result == 'success')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
