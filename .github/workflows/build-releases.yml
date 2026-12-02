@@ -69,9 +69,10 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
-      - name: Bundle offline Vosk EN-US speech model into Android APK assets
+      - name: Bundle offline Vosk EN-US speech model & MediaPipe model into Android APK assets
         run: |
           mkdir -p mobile/android/app/src/main/assets
+          cp -f models/gesture/gesture_recognizer.task mobile/android/app/src/main/assets/gesture_recognizer.task
           rm -rf mobile/android/app/src/main/assets/model-en-us
           curl -fsSL --max-time 90 "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip" -o vosk-android.zip
           unzip -q vosk-android.zip -d mobile/android/app/src/main/assets
@@ -80,6 +81,10 @@ jobs:
       - name: Build Android APK (Mobile & Tablet)
         working-directory: mobile/android
         run: gradle :app:assembleDebug --no-daemon --stacktrace
+      - name: Verify APK contains offline MediaPipe and Vosk models
+        run: |
+          unzip -l mobile/android/app/build/outputs/apk/debug/app-debug.apk | grep -q "assets/gesture_recognizer.task"
+          unzip -l mobile/android/app/build/outputs/apk/debug/app-debug.apk | grep -q "assets/model-en-us/am/final.mdl"
       - name: Stage Android APK release asset
         run: cp mobile/android/app/build/outputs/apk/debug/app-debug.apk GestureFlowAI-Android-Mobile-and-Tablet.apk
       - uses: actions/upload-artifact@v4

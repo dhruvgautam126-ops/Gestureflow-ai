@@ -11,8 +11,8 @@ android {
         applicationId = "com.gestureflow.ai"
         minSdk = 26
         targetSdk = 34
-        versionCode = 8
-        versionName = "2.0.8"
+        versionCode = 9
+        versionName = "2.0.9"
     }
 
     buildTypes {
@@ -27,7 +27,7 @@ android {
 
     sourceSets {
         getByName("main") {
-            assets.srcDirs("src/main/assets", "../../models/gesture")
+            assets.srcDirs("src/main/assets", "../../../models/gesture")
         }
     }
 
