@@ -27,6 +27,8 @@ class VirtualCursor {
     this.targetY = this.y;
     this.visible = false;
     this.enabled = true;
+    this.physicalMouseSeen = false;
+    this.visualDotEnabled = this.shouldShowWhiteDot();
     this.isTouchPointer = false;
     this.touchHideTimer = null;
 
@@ -70,10 +72,55 @@ class VirtualCursor {
     this.lastFrameTime = performance.now();
 
     this.initRipples();
+    this.initMousePresenceDetection();
     this.initMobileTouchPointer();
 
     this.update = this.update.bind(this);
     requestAnimationFrame(this.update);
+  }
+
+  /**
+   * Show the white dot ONLY when no physical mouse / fine pointer is connected
+   * (e.g., phones, iPhones, iPads, Android tablets, or mouseless desktops).
+   */
+  shouldShowWhiteDot() {
+    if (this.physicalMouseSeen) return false;
+    const fineQuery =
+      window.matchMedia &&
+      (window.matchMedia("(any-pointer: fine)").matches ||
+        window.matchMedia("(pointer: fine)").matches);
+    if (fineQuery) return false;
+    return true;
+  }
+
+  syncVisualDotVisibility() {
+    this.visualDotEnabled = this.shouldShowWhiteDot();
+    if (this.cursorEl) {
+      this.cursorEl.classList.toggle("cursor-dot-hidden", !this.visualDotEnabled);
+    }
+    return this.visualDotEnabled;
+  }
+
+  initMousePresenceDetection() {
+    this.syncVisualDotVisibility();
+    if (window.matchMedia) {
+      try {
+        const mq = window.matchMedia("(any-pointer: fine)");
+        const onChange = () => this.syncVisualDotVisibility();
+        if (mq.addEventListener) mq.addEventListener("change", onChange);
+        else if (mq.addListener) mq.addListener(onChange);
+      } catch (_) {}
+    }
+    window.addEventListener(
+      "pointermove",
+      (e) => {
+        if (e && e.isTrusted && e.pointerType === "mouse") {
+          this.physicalMouseSeen = true;
+          this.syncVisualDotVisibility();
+        }
+      },
+      { passive: true }
+    );
   }
 
   initRipples() {
@@ -436,9 +483,15 @@ class VirtualCursor {
 
   show() {
     window.virtualCursorActive = true;
+    const showDot = this.syncVisualDotVisibility();
     if (!this.visible && this.cursorEl) {
       this.visible = true;
-      this.cursorEl.classList.remove("hidden");
+      if (showDot) {
+        this.cursorEl.classList.remove("hidden");
+      }
+    }
+    if (this.cursorEl && !showDot) {
+      this.cursorEl.classList.add("cursor-dot-hidden");
     }
   }
 

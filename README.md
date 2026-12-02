@@ -68,7 +68,7 @@ All 12 core hand controls, the **white AUX-port circular dot cursor** (`22px` De
    - **Mini View:** Say **`"mini"`**, **`"minimize"`**, or **`"GestureFlow mini"`** — or press **`Ctrl + Alt + M`** → switches to floating Mini PiP video view.
    - **Exit App:** Say **`"exit"`** or right-click tray icon → **Exit GestureFlow AI** → completely exits the application.
    - Click the tray icon anytime (or right-click → **Arise / Open** / **OpenWhispr Voice Keyboard** / **Mini Floating View** / **Shadow Sleep to Tray** / **Exit**).
-3. **Always-On-Top Bottom Captions & AUX-Port White Dot Cursor:** Shows `LIVE` and `PICKED` gesture + action natively on top of all windows at the bottom-center of your display, paired with a high-contrast **`22px` pure white circular dot** cursor (AUX-port sized).
+3. **Always-On-Top Bottom Captions & Smart White Dot Cursor:** Shows `LIVE` and `PICKED` gesture + action natively on top of all windows at the bottom-center of your display. Uses the real native OS mouse arrow on desktops/laptops with a mouse connected, and automatically activates a crisp **`20px–22px` pure white AUX-port circular dot** only when no mouse is present (phones, iPhones, iPads/tablets, or mouseless screens).
 
 ---
 

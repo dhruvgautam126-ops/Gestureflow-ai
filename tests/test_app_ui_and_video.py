@@ -974,6 +974,22 @@ class TestOfflineVoiceAndTray(unittest.TestCase):
             self.assertEqual((r, g, b), (255, 255, 255))
             self.assertGreater(a, 240)
 
+            gated_with_mouse = WaterCursorOverlay(root, mouse_present_fn=lambda: True)
+            try:
+                self.assertFalse(gated_with_mouse.should_display())
+                gated_with_mouse.set_active(True)
+                self.assertFalse(gated_with_mouse.active)
+            finally:
+                gated_with_mouse.destroy()
+
+            gated_no_mouse = WaterCursorOverlay(root, mouse_present_fn=lambda: False)
+            try:
+                self.assertTrue(gated_no_mouse.should_display())
+                gated_no_mouse.set_active(True)
+                self.assertTrue(gated_no_mouse.active)
+            finally:
+                gated_no_mouse.destroy()
+
             with patch.object(win, "_scan_camera_inputs") as mock_scan:
                 win._open_camera_finder()
                 mock_scan.assert_called_once()

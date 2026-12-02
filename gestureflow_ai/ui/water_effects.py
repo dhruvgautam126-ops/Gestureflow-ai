@@ -424,8 +424,19 @@ def _apply_click_through_window(window: tk.Toplevel) -> None:
         pass
 
 
+def has_hardware_mouse() -> bool:
+    """Return True when the OS reports an attached mouse or pointing device."""
+    if sys.platform == "win32":
+        try:
+            # SM_MOUSEPRESENT = 19 -> non-zero when any mouse/trackpad is present.
+            return bool(ctypes.windll.user32.GetSystemMetrics(19))
+        except Exception:
+            return True
+    return True
+
+
 class WaterCursorOverlay:
-    """AUX-port sized pure white circular dot cursor (22px) floating cleanly above all apps."""
+    """AUX-port sized pure white circular dot cursor (22px) shown only when no hardware mouse is present."""
 
     KEY = "#ff00fe"
     SIZE = 58
@@ -444,8 +455,16 @@ class WaterCursorOverlay:
     def _win32(cls):
         return _overlay_win32_apis()[:4]
 
-    def __init__(self, parent):
+    def __init__(
+        self,
+        parent,
+        *,
+        only_when_no_mouse: bool = True,
+        mouse_present_fn=None,
+    ):
         self.parent = parent
+        self.only_when_no_mouse = bool(only_when_no_mouse)
+        self._mouse_present_check = mouse_present_fn or has_hardware_mouse
         self.active = False
         self.pressed = False
         self.mode = "idle"
@@ -515,6 +534,15 @@ class WaterCursorOverlay:
             self._window.withdraw()
             self._apply_click_through()
 
+    def should_display(self) -> bool:
+        """Display white dot only when no physical mouse is connected (or gating disabled)."""
+        if not self.only_when_no_mouse:
+            return True
+        try:
+            return not bool(self._mouse_present_check())
+        except Exception:
+            return False
+
     def set_mode(self, mode: str) -> None:
         normalized = str(mode or "idle").lower()
         if normalized in self.MODE_COLORS:
@@ -523,7 +551,7 @@ class WaterCursorOverlay:
     def set_active(self, active: bool) -> None:
         if sys.platform != "win32":
             return
-        active = bool(active)
+        active = bool(active) and self.should_display()
         if self.active == active:
             return
         self.active = active
@@ -561,6 +589,9 @@ class WaterCursorOverlay:
         self.pressed = bool(pressed)
 
     def splash(self, _screen_point=None) -> None:
+        if not self.should_display():
+            self._ripples.clear()
+            return
         self._ripples.append(time.monotonic())
         self._ripples = self._ripples[-4:]
 

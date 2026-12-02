@@ -227,9 +227,11 @@ html, body {
   justify-content: center;
 }
 
-.virtual-cursor.hidden {
-  opacity: 0;
-  visibility: hidden;
+.virtual-cursor.hidden,
+.virtual-cursor.cursor-dot-hidden {
+  opacity: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
 }
 
 .cursor-glow {
