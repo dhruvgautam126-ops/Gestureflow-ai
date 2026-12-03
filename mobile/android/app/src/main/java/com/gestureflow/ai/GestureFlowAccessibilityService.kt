@@ -38,9 +38,9 @@ class GestureFlowAccessibilityService : AccessibilityService() {
 
     private class VirtualCursorOverlay(context: Context) : View(context) {
         private val arrow = VirtualMouseCursorView(context)
-        var pressed: Boolean = false
+        var cursorPressed: Boolean = false
         override fun onDraw(canvas: Canvas) {
-            arrow.drawArrowAt(canvas, MonochromeTheme.dpF(context, 4f), MonochromeTheme.dpF(context, 4f), pressed)
+            arrow.drawArrowAt(canvas, MonochromeTheme.dpF(context, 4f), MonochromeTheme.dpF(context, 4f), cursorPressed)
         }
     }
 
@@ -107,7 +107,7 @@ class GestureFlowAccessibilityService : AccessibilityService() {
             val hotspot = MonochromeTheme.dp(this, 4f)
             lp.x = (lastX - hotspot).toInt()
             lp.y = (lastY - hotspot).toInt()
-            v.pressed = pressed
+            v.cursorPressed = pressed
             v.invalidate()
             try {
                 windowManager?.updateViewLayout(v, lp)
