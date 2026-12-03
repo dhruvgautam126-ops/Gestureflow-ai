@@ -6,53 +6,41 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
+import android.media.AudioManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.provider.Settings
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
 /**
- * Optional system-wide Android AccessibilityService giving GestureFlow AI
- * true whole-device touchless white-dot cursor, tap, scroll, back navigation,
- * and OpenWhispr voice typing across every installed app on phone & tablet.
+ * System-wide Android AccessibilityService giving GestureFlow AI whole-device virtual mouse
+ * pointer, tap, drag, double-tap, vertical/horizontal scroll, back/recents, volume, media,
+ * and OpenWhispr system typing across every app on phones and tablets.
  */
 class GestureFlowAccessibilityService : AccessibilityService() {
 
     private var windowManager: WindowManager? = null
-    private var cursorView: FloatingDotView? = null
+    private var cursorView: VirtualCursorOverlay? = null
     private var cursorParams: WindowManager.LayoutParams? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var lastX: Float = 400f
     private var lastY: Float = 800f
+    private var lastPressed: Boolean = false
 
-    private class FloatingDotView(context: Context) : View(context) {
-        private val halo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(90, 255, 255, 255)
-            style = Paint.Style.FILL
-        }
-        private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            style = Paint.Style.FILL
-        }
-        private val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(220, 15, 23, 42)
-            style = Paint.Style.STROKE
-            strokeWidth = 3f
-        }
+    private class VirtualCursorOverlay(context: Context) : View(context) {
+        private val arrow = VirtualMouseCursorView(context)
+        var pressed: Boolean = false
         override fun onDraw(canvas: Canvas) {
-            val cx = width / 2f
-            val cy = height / 2f
-            canvas.drawCircle(cx, cy, width * 0.44f, halo)
-            canvas.drawCircle(cx, cy, width * 0.28f, dot)
-            canvas.drawCircle(cx, cy, width * 0.28f, border)
+            arrow.drawArrowAt(canvas, MonochromeTheme.dpF(context, 4f), MonochromeTheme.dpF(context, 4f), pressed)
         }
     }
 
@@ -76,21 +64,22 @@ class GestureFlowAccessibilityService : AccessibilityService() {
 
     private fun ensureOverlayCreated() {
         if (cursorView != null || windowManager == null) return
-        val sizePx = MonochromeTheme.dp(this, 34f)
+        val sizePx = MonochromeTheme.dp(this, 36f)
         val lp = WindowManager.LayoutParams(
             sizePx,
             sizePx,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = lastX.toInt() - sizePx / 2
-            y = lastY.toInt() - sizePx / 2
+            x = lastX.toInt() - MonochromeTheme.dp(this@GestureFlowAccessibilityService, 4f)
+            y = lastY.toInt() - MonochromeTheme.dp(this@GestureFlowAccessibilityService, 4f)
         }
-        val view = FloatingDotView(this)
+        val view = VirtualCursorOverlay(this)
         try {
             windowManager?.addView(view, lp)
             cursorView = view
@@ -99,21 +88,27 @@ class GestureFlowAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun updateSystemCursor(normX: Float, normY: Float, visible: Boolean) {
+    private fun updateSystemCursor(normX: Float, normY: Float, visible: Boolean, pressed: Boolean) {
         mainHandler.post {
-            if (!visible || MonochromeTheme.hasHardwareMouse(this)) {
+            val dm = resources.displayMetrics
+            lastX = normX.coerceIn(0.01f, 0.99f) * dm.widthPixels
+            lastY = normY.coerceIn(0.01f, 0.99f) * dm.heightPixels
+            lastPressed = pressed
+
+            // Avoid double cursor if BackgroundCursorService already draws the TYPE_APPLICATION_OVERLAY arrow
+            val handledByServiceOverlay = Settings.canDrawOverlays(this) && BackgroundCursorService.isRunning
+            if (!visible || handledByServiceOverlay || MonochromeTheme.hasHardwareMouse(this)) {
                 hideCursorOverlay()
                 return@post
             }
-            val dm = resources.displayMetrics
-            lastX = normX.coerceIn(0.02f, 0.98f) * dm.widthPixels
-            lastY = normY.coerceIn(0.02f, 0.98f) * dm.heightPixels
             ensureOverlayCreated()
             val lp = cursorParams ?: return@post
             val v = cursorView ?: return@post
-            val half = lp.width / 2
-            lp.x = (lastX - half).toInt()
-            lp.y = (lastY - half).toInt()
+            val hotspot = MonochromeTheme.dp(this, 4f)
+            lp.x = (lastX - hotspot).toInt()
+            lp.y = (lastY - hotspot).toInt()
+            v.pressed = pressed
+            v.invalidate()
             try {
                 windowManager?.updateViewLayout(v, lp)
             } catch (_: Exception) {
@@ -141,16 +136,38 @@ class GestureFlowAccessibilityService : AccessibilityService() {
         dispatchGesture(desc, null, null)
     }
 
+    private fun dispatchDragStroke(x1: Float, y1: Float, x2: Float, y2: Float) {
+        val path = Path().apply {
+            moveTo(x1, y1)
+            lineTo(x2, y2)
+        }
+        val stroke = GestureDescription.StrokeDescription(path, 0L, 220L)
+        dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
+    }
+
     private fun dispatchScroll(deltaY: Float) {
         val dm = resources.displayMetrics
-        val cx = lastX.coerceIn(100f, dm.widthPixels - 100f)
+        val cx = lastX.coerceIn(80f, dm.widthPixels - 80f)
         val startY = (dm.heightPixels * 0.52f)
-        val endY = (startY - deltaY).coerceIn(dm.heightPixels * 0.16f, dm.heightPixels * 0.86f)
+        val endY = (startY - deltaY).coerceIn(dm.heightPixels * 0.14f, dm.heightPixels * 0.88f)
         val path = Path().apply {
             moveTo(cx, startY)
             lineTo(cx, endY)
         }
         val stroke = GestureDescription.StrokeDescription(path, 0L, 140L)
+        dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
+    }
+
+    private fun dispatchSwipeHorizontal(forward: Boolean) {
+        val dm = resources.displayMetrics
+        val cy = lastY.coerceIn(dm.heightPixels * 0.2f, dm.heightPixels * 0.8f)
+        val x1 = dm.widthPixels * if (forward) 0.78f else 0.22f
+        val x2 = dm.widthPixels * if (forward) 0.22f else 0.78f
+        val path = Path().apply {
+            moveTo(x1, cy)
+            lineTo(x2, cy)
+        }
+        val stroke = GestureDescription.StrokeDescription(path, 0L, 160L)
         dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
     }
 
@@ -174,13 +191,25 @@ class GestureFlowAccessibilityService : AccessibilityService() {
 
         fun isEnabled(): Boolean = instance != null
 
-        fun updatePointer(normX: Float, normY: Float, visible: Boolean) {
-            instance?.updateSystemCursor(normX, normY, visible)
+        fun updatePointer(normX: Float, normY: Float, visible: Boolean, pressed: Boolean = false) {
+            instance?.updateSystemCursor(normX, normY, visible, pressed)
         }
 
         fun tapCurrent(): Boolean {
             val svc = instance ?: return false
             svc.dispatchTap(svc.lastX, svc.lastY)
+            return true
+        }
+
+        fun dragBetween(x1Norm: Float, y1Norm: Float, x2Norm: Float, y2Norm: Float): Boolean {
+            val svc = instance ?: return false
+            val dm = svc.resources.displayMetrics
+            svc.dispatchDragStroke(
+                x1Norm.coerceIn(0.01f, 0.99f) * dm.widthPixels,
+                y1Norm.coerceIn(0.01f, 0.99f) * dm.heightPixels,
+                x2Norm.coerceIn(0.01f, 0.99f) * dm.widthPixels,
+                y2Norm.coerceIn(0.01f, 0.99f) * dm.heightPixels,
+            )
             return true
         }
 
@@ -197,7 +226,31 @@ class GestureFlowAccessibilityService : AccessibilityService() {
             return true
         }
 
+        fun swipeHorizontal(forward: Boolean): Boolean {
+            val svc = instance ?: return false
+            svc.dispatchSwipeHorizontal(forward)
+            return true
+        }
+
         fun performBack(): Boolean = instance?.performGlobalAction(GLOBAL_ACTION_BACK) == true
+
+        fun performSwitchApps(): Boolean = instance?.performGlobalAction(GLOBAL_ACTION_RECENTS) == true
+
+        fun adjustVolume(context: Context, up: Boolean) {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            am.adjustStreamVolume(
+                AudioManager.STREAM_MUSIC,
+                if (up) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER,
+                AudioManager.FLAG_SHOW_UI,
+            )
+        }
+
+        fun mediaPlayPause(context: Context) {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            val now = SystemClock.uptimeMillis()
+            am.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, 0))
+            am.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, 0))
+        }
 
         fun typeOrCopyText(text: String): Boolean {
             val svc = instance ?: return false

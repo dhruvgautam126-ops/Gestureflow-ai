@@ -5,65 +5,158 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Canvas
 import android.graphics.PixelFormat
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.camera.view.PreviewView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
 
 /**
- * 24/7 Android Foreground Service ("Shadow Sleep / Tray" + Floating Mini Bubble View)
- * mirroring Windows System Tray + Mini PiP residency.
+ * 24/7 Android Foreground Service providing:
+ * - True draggable Floating Mini PiP over EVERY app (with Live Video, Upright Skeleton,
+ *   Desktop-Style Live Captions, and Compact OpenWhispr Voice Bar + Language Selector)
+ * - System-wide Full-Screen Virtual Mouse Pointer Arrow (`TYPE_APPLICATION_OVERLAY`)
+ * - Bottom-center Desktop-Style Floating Caption Pill when hovering over other apps
+ * - 24/7 Offline Vosk Voice Wake ("arise", "mini", "open wispr", "shadow sleep")
  */
-class BackgroundCursorService : Service() {
+class BackgroundCursorService : Service(), LifecycleOwner, GestureFlowRuntime.Client {
 
+    private val lifecycleRegistry = LifecycleRegistry(this)
+    override val lifecycle: Lifecycle
+        get() = lifecycleRegistry
+
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var wakeLock: PowerManager.WakeLock? = null
     private var wm: WindowManager? = null
-    private var miniBubble: View? = null
+
+    // Draggable Mini Glass PiP Window
+    private var miniWindow: LinearLayout? = null
+    private var miniPreviewView: PreviewView? = null
+    private var miniOverlayView: CameraOverlayView? = null
+    private var miniCaptionLbl: TextView? = null
+    private var miniWisprStatusLbl: TextView? = null
+    private var miniWisprLangBtn: Button? = null
+    private var miniWisprMicBtn: Button? = null
+    private var miniCamBtn: Button? = null
+    private var miniMouseBtn: Button? = null
+
+    // Bottom-center Desktop-Style Floating Caption Pill (click-through)
+    private var floatingCaptionPill: TextView? = null
+
+    // Full-screen Virtual Mouse Cursor Arrow Overlay (glides across entire screen)
+    private var cursorArrowOverlay: CursorArrowOverlayView? = null
+    private var cursorArrowLp: WindowManager.LayoutParams? = null
+
+    private class CursorArrowOverlayView(context: Context) : View(context) {
+        private val cursorHelper = VirtualMouseCursorView(context)
+        var isPressedState: Boolean = false
+        override fun onDraw(canvas: Canvas) {
+            cursorHelper.drawArrowAt(
+                canvas,
+                MonochromeTheme.dpF(context, 4f),
+                MonochromeTheme.dpF(context, 4f),
+                isPressedState,
+            )
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            ACTION_STOP -> {
-                removeMiniBubble()
-                stopSelfCleanly()
-                return START_NOT_STICKY
-            }
-            ACTION_SHOW_MINI -> showMiniBubble()
-            ACTION_HIDE_MINI -> removeMiniBubble()
-        }
+    override fun onCreate() {
+        super.onCreate()
+        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
+        wm = getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+        GestureFlowRuntime.ensureInitialized(this)
+        GestureFlowRuntime.registerClient(this)
+    }
 
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         ensureChannel()
         acquireWakeLock()
 
         val notification = buildNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
-            )
+            val fgsType = if (Build.VERSION.SDK_INT >= 30) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC or
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            } else {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            }
+            try {
+                startForeground(NOTIFICATION_ID, notification, fgsType)
+            } catch (_: Exception) {
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            }
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
         isRunning = true
+
+        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
+        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+
+        val (_, voiceManager) = GestureFlowRuntime.ensureInitialized(this)
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            if (voiceManager.voiceEnabled) {
+                voiceManager.start()
+            }
+        }
+
+        when (intent?.action) {
+            ACTION_STOP -> {
+                GestureFlowRuntime.miniModeActive = false
+                removeMiniUiAndOverlays()
+                stopSelfCleanly()
+                return START_NOT_STICKY
+            }
+            ACTION_SHOW_MINI -> {
+                GestureFlowRuntime.miniModeActive = true
+                showMiniPipWindow()
+            }
+            ACTION_HIDE_MINI -> {
+                GestureFlowRuntime.miniModeActive = false
+                removeMiniWindow()
+                removeFloatingCaptionPill()
+            }
+        }
         return START_STICKY
     }
 
     override fun onDestroy() {
         isRunning = false
-        removeMiniBubble()
+        GestureFlowRuntime.miniModeActive = false
+        GestureFlowRuntime.unregisterClient(this)
+        removeMiniUiAndOverlays()
         releaseWakeLock()
+        try {
+            lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
+            lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+            lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
+        } catch (_: Exception) {
+        }
         super.onDestroy()
     }
 
@@ -74,79 +167,230 @@ class BackgroundCursorService : Service() {
         stopSelf()
     }
 
-    private fun showMiniBubble() {
-        if (miniBubble != null) return
-        if (!Settings.canDrawOverlays(this)) return
-        wm = getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
+    private fun dp(v: Float): Int = MonochromeTheme.dp(this, v)
 
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(
-                MonochromeTheme.dp(this@BackgroundCursorService, 14f),
-                MonochromeTheme.dp(this@BackgroundCursorService, 10f),
-                MonochromeTheme.dp(this@BackgroundCursorService, 14f),
-                MonochromeTheme.dp(this@BackgroundCursorService, 10f),
-            )
+    private fun showMiniPipWindow() {
+        if (!Settings.canDrawOverlays(this) || wm == null) return
+        if (miniWindow != null) {
+            refreshMiniControls()
+            miniPreviewView?.let { pv -> GestureFlowRuntime.bindCameraTo(this, pv) }
+            return
+        }
+
+        val (gestureEngine, voiceManager) = GestureFlowRuntime.ensureInitialized(this)
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8f), dp(7f), dp(8f), dp(7f))
             background = MonochromeTheme.glassCardDrawable(
                 this@BackgroundCursorService,
-                bgColor = 0xEE0B1320.toInt(),
+                bgColor = 0xF00B1320.toInt(),
                 borderColor = MonochromeTheme.CYAN_ACCENT,
-                radiusDp = 999f,
-                strokeDp = 1.4f,
+                radiusDp = 16f,
+                strokeDp = 1.3f,
             )
         }
-        val title = TextView(this).apply {
-            text = "● GestureFlow Mini  ·  Tap to Arise"
-            setTextColor(MonochromeTheme.INK_PRIMARY)
-            textSize = 12.5f
-            paint.isFakeBoldText = true
+
+        fun makeMiniBtn(label: String, textColor: Int = MonochromeTheme.INK_PRIMARY, fill: Int = MonochromeTheme.BG_CARD_ALT, onClick: () -> Unit): Button =
+            Button(this).apply {
+                text = label
+                isAllCaps = false
+                setTextColor(textColor)
+                textSize = 10f
+                minHeight = 0
+                minimumHeight = 0
+                minWidth = 0
+                minimumWidth = 0
+                setPadding(dp(7f), dp(3f), dp(7f), dp(3f))
+                background = MonochromeTheme.pillDrawable(this@BackgroundCursorService, fillColor = fill)
+                setOnClickListener { onClick() }
+            }
+
+        // Row 1: Draggable Header (Mini + Expand + Sleep/Close)
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
         }
-        container.addView(title)
+        val titleLbl = TextView(this).apply {
+            text = "● GestureFlow Mini"
+            setTextColor(MonochromeTheme.INK_PRIMARY)
+            textSize = 11f
+            paint.isFakeBoldText = true
+            isSingleLine = true
+        }
+        headerRow.addView(titleLbl, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        headerRow.addView(
+            makeMiniBtn("⤢ Expand", MonochromeTheme.BG_OBSIDIAN, MonochromeTheme.CYAN_ACCENT) {
+                GestureFlowRuntime.miniModeActive = false
+                removeMiniWindow()
+                removeFloatingCaptionPill()
+                val arise = Intent(this, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    putExtra("arise", true)
+                }
+                startActivity(arise)
+            },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(24f)).apply { rightMargin = dp(4f) },
+        )
+        headerRow.addView(
+            makeMiniBtn("—", MonochromeTheme.INK_SECONDARY) {
+                GestureFlowRuntime.miniModeActive = false
+                removeMiniWindow()
+                removeFloatingCaptionPill()
+            },
+            LinearLayout.LayoutParams(dp(26f), dp(24f)),
+        )
+        card.addView(headerRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(5f) })
+
+        // Row 2: Live Video Output + Upright 21-Landmark Skeleton Preview
+        val videoBox = FrameLayout(this).apply {
+            background = MonochromeTheme.glassCardDrawable(
+                this@BackgroundCursorService,
+                bgColor = 0xFF04070D.toInt(),
+                radiusDp = 12f,
+            )
+            clipToOutline = true
+        }
+        val preview = PreviewView(this).apply {
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+            scaleType = PreviewView.ScaleType.FILL_CENTER
+        }
+        val overlay = CameraOverlayView(this)
+        videoBox.addView(preview, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        videoBox.addView(overlay, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        miniPreviewView = preview
+        miniOverlayView = overlay
+        card.addView(videoBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(136f)).apply { bottomMargin = dp(5f) })
+
+        // Row 3: Compact Desktop-Style Live Caption Strip
+        val capLbl = TextView(this).apply {
+            text = "${GestureFlowRuntime.latestCaptionPrimary} · ${GestureFlowRuntime.latestCaptionSecondary}"
+            setTextColor(MonochromeTheme.CYAN_ACCENT)
+            textSize = 10.5f
+            paint.isFakeBoldText = true
+            isSingleLine = true
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(dp(8f), dp(4f), dp(8f), dp(4f))
+            background = MonochromeTheme.pillDrawable(this@BackgroundCursorService, fillColor = 0xCC0D1726.toInt())
+        }
+        miniCaptionLbl = capLbl
+        card.addView(capLbl, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(5f) })
+
+        // Row 4: Small OpenWhispr Bar (Language Pill + Mic Toggle + Compact Text Readout)
+        val wisprRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val langBtn = makeMiniBtn(shortLangTag(voiceManager.dictationLanguageMode)) {
+            val next = when (voiceManager.dictationLanguageMode) {
+                "hinglish" -> "en"
+                "en" -> "hi"
+                else -> "hinglish"
+            }
+            voiceManager.setDictationLanguageMode(next)
+            getSharedPreferences("gestureflow_prefs", Context.MODE_PRIVATE).edit().putString("wisprLanguageMode", next).apply()
+            refreshMiniControls()
+        }
+        miniWisprLangBtn = langBtn
+        wisprRow.addView(langBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(24f)).apply { rightMargin = dp(4f) })
+
+        val wMicBtn = makeMiniBtn("Wispr") {
+            voiceManager.toggleWispr()
+            refreshMiniControls()
+        }
+        miniWisprMicBtn = wMicBtn
+        wisprRow.addView(wMicBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(24f)).apply { rightMargin = dp(4f) })
+
+        val wTextLbl = TextView(this).apply {
+            val latest = GestureFlowRuntime.latestWisprText
+            text = if (latest.isBlank()) "OpenWhispr…" else latest
+            setTextColor(MonochromeTheme.INK_PRIMARY)
+            textSize = 10f
+            isSingleLine = true
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(dp(7f), dp(3f), dp(7f), dp(3f))
+            background = MonochromeTheme.pillDrawable(this@BackgroundCursorService)
+            setOnClickListener {
+                val clipTxt = GestureFlowRuntime.latestWisprText
+                if (clipTxt.isNotBlank()) {
+                    val clip = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    clip?.setPrimaryClip(ClipData.newPlainText("OpenWhispr", clipTxt))
+                    text = "Copied: $clipTxt"
+                }
+            }
+        }
+        miniWisprStatusLbl = wTextLbl
+        wisprRow.addView(wTextLbl, LinearLayout.LayoutParams(0, dp(24f), 1f))
+        card.addView(wisprRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(5f) })
+
+        // Row 5: Quick Camera / Virtual Mouse / Exit Controls
+        val ctrlRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val camBtn = makeMiniBtn(if (gestureEngine.isCameraRunning()) "Cam ON" else "Cam OFF") {
+            if (gestureEngine.isCameraRunning()) {
+                gestureEngine.stopCamera()
+            } else {
+                miniPreviewView?.let { pv -> GestureFlowRuntime.bindCameraTo(this@BackgroundCursorService, pv) }
+            }
+            refreshMiniControls()
+        }
+        miniCamBtn = camBtn
+        ctrlRow.addView(camBtn, LinearLayout.LayoutParams(0, dp(24f), 1f).apply { rightMargin = dp(4f) })
+
+        val mouseBtn = makeMiniBtn(if (gestureEngine.mouseEnabled) "Mouse ON" else "Mouse OFF") {
+            gestureEngine.mouseEnabled = !gestureEngine.mouseEnabled
+            if (!gestureEngine.mouseEnabled) updateFloatingVirtualMouse(0.5f, 0.5f, false, false)
+            refreshMiniControls()
+        }
+        miniMouseBtn = mouseBtn
+        ctrlRow.addView(mouseBtn, LinearLayout.LayoutParams(0, dp(24f), 1f).apply { rightMargin = dp(4f) })
+
+        ctrlRow.addView(
+            makeMiniBtn("Exit", MonochromeTheme.CORAL) {
+                GestureFlowRuntime.gestureEngine?.close()
+                GestureFlowRuntime.voiceManager?.stop()
+                GestureFlowRuntime.miniModeActive = false
+                removeMiniUiAndOverlays()
+                stopSelfCleanly()
+            },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(24f)),
+        )
+        card.addView(ctrlRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         val lp = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            dp(208f),
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.END
-            x = MonochromeTheme.dp(this@BackgroundCursorService, 18f)
-            y = MonochromeTheme.dp(this@BackgroundCursorService, 90f)
+            x = dp(12f)
+            y = dp(68f)
         }
 
+        // Make header cleanly draggable across any app
         var downX = 0f
         var downY = 0f
         var startX = 0
         var startY = 0
-        var moved = false
-        container.setOnTouchListener { _, ev ->
+        headerRow.setOnTouchListener { _, ev ->
             when (ev.action) {
                 MotionEvent.ACTION_DOWN -> {
-                    downX = ev.rawX; downY = ev.rawY
-                    startX = lp.x; startY = lp.y
-                    moved = false
+                    downX = ev.rawX
+                    downY = ev.rawY
+                    startX = lp.x
+                    startY = lp.y
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = (ev.rawX - downX).toInt()
                     val dy = (ev.rawY - downY).toInt()
-                    if (kotlin.math.abs(dx) > 10 || kotlin.math.abs(dy) > 10) moved = true
-                    lp.x = startX - dx
-                    lp.y = startY + dy
-                    try { wm?.updateViewLayout(container, lp) } catch (_: Exception) {}
-                    true
-                }
-                MotionEvent.ACTION_UP -> {
-                    if (!moved) {
-                        removeMiniBubble()
-                        val open = Intent(this, MainActivity::class.java).apply {
-                            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                            putExtra("arise", true)
-                        }
-                        startActivity(open)
-                    }
+                    lp.x = (startX - dx).coerceAtLeast(0)
+                    lp.y = (startY + dy).coerceAtLeast(0)
+                    try { wm?.updateViewLayout(card, lp) } catch (_: Exception) {}
                     true
                 }
                 else -> false
@@ -154,17 +398,287 @@ class BackgroundCursorService : Service() {
         }
 
         try {
-            wm?.addView(container, lp)
-            miniBubble = container
+            wm?.addView(card, lp)
+            miniWindow = card
+            showFloatingCaptionPill()
+            refreshMiniControls()
+            GestureFlowRuntime.bindCameraTo(this, preview)
         } catch (_: Exception) {
         }
     }
 
-    private fun removeMiniBubble() {
-        miniBubble?.let { v ->
-            try { wm?.removeView(v) } catch (_: Exception) {}
+    private fun shortLangTag(mode: String): String = when (VoiceCommandManager.normalizeLanguageMode(mode)) {
+        "en" -> "EN"
+        "hi" -> "हिन्दी"
+        else -> "Hinglish"
+    }
+
+    private fun refreshMiniControls() {
+        val ge = GestureFlowRuntime.gestureEngine ?: return
+        val vm = GestureFlowRuntime.voiceManager ?: return
+        miniCamBtn?.text = if (ge.isCameraRunning()) "Cam ON" else "Cam OFF"
+        miniMouseBtn?.apply {
+            text = if (ge.mouseEnabled) "Mouse ON" else "Mouse OFF"
+            background = MonochromeTheme.pillDrawable(
+                this@BackgroundCursorService,
+                fillColor = if (ge.mouseEnabled) MonochromeTheme.WHITE else MonochromeTheme.BG_CARD_ALT,
+            )
+            setTextColor(if (ge.mouseEnabled) MonochromeTheme.BG_OBSIDIAN else MonochromeTheme.INK_PRIMARY)
         }
-        miniBubble = null
+        miniWisprLangBtn?.text = shortLangTag(vm.dictationLanguageMode)
+        miniWisprMicBtn?.apply {
+            text = if (vm.dictationActive) "Stop" else "Wispr"
+            background = MonochromeTheme.pillDrawable(
+                this@BackgroundCursorService,
+                fillColor = if (vm.dictationActive) MonochromeTheme.CORAL else MonochromeTheme.CYAN_ACCENT,
+            )
+            setTextColor(MonochromeTheme.BG_OBSIDIAN)
+        }
+    }
+
+    private fun showFloatingCaptionPill() {
+        if (!Settings.canDrawOverlays(this) || wm == null || floatingCaptionPill != null) return
+        val pill = TextView(this).apply {
+            text = "● ${GestureFlowRuntime.latestCaptionPrimary}  |  ${GestureFlowRuntime.latestCaptionSecondary}"
+            setTextColor(MonochromeTheme.INK_PRIMARY)
+            textSize = 11.5f
+            paint.isFakeBoldText = true
+            isSingleLine = true
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(dp(14f), dp(7f), dp(14f), dp(7f))
+            background = MonochromeTheme.glassCardDrawable(
+                this@BackgroundCursorService,
+                bgColor = 0xE60B1320.toInt(),
+                borderColor = MonochromeTheme.BORDER_BRIGHT,
+                radiusDp = 999f,
+                strokeDp = 1.1f,
+            )
+        }
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            y = dp(24f)
+        }
+        try {
+            wm?.addView(pill, lp)
+            floatingCaptionPill = pill
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun updateFloatingVirtualMouse(normX: Float, normY: Float, visible: Boolean, pressed: Boolean) {
+        if (!visible || !Settings.canDrawOverlays(this) || wm == null || MonochromeTheme.hasHardwareMouse(this)) {
+            removeCursorArrowOverlay()
+            return
+        }
+        val dm = resources.displayMetrics
+        val px = normX.coerceIn(0.005f, 0.995f) * dm.widthPixels
+        val py = normY.coerceIn(0.005f, 0.995f) * dm.heightPixels
+        val hotspot = dp(4f)
+
+        if (cursorArrowOverlay == null) {
+            val sizePx = dp(38f)
+            val lp = WindowManager.LayoutParams(
+                sizePx,
+                sizePx,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT,
+            ).apply {
+                gravity = Gravity.TOP or Gravity.START
+                x = (px - hotspot).toInt()
+                y = (py - hotspot).toInt()
+            }
+            val view = CursorArrowOverlayView(this).apply { isPressedState = pressed }
+            try {
+                wm?.addView(view, lp)
+                cursorArrowOverlay = view
+                cursorArrowLp = lp
+            } catch (_: Exception) {
+            }
+        } else {
+            val lp = cursorArrowLp ?: return
+            val view = cursorArrowOverlay ?: return
+            lp.x = (px - hotspot).toInt()
+            lp.y = (py - hotspot).toInt()
+            view.isPressedState = pressed
+            view.invalidate()
+            try {
+                wm?.updateViewLayout(view, lp)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun removeMiniWindow() {
+        miniWindow?.let { v -> try { wm?.removeView(v) } catch (_: Exception) {} }
+        miniWindow = null
+        miniPreviewView = null
+        miniOverlayView = null
+        miniCaptionLbl = null
+        miniWisprStatusLbl = null
+        miniWisprLangBtn = null
+        miniWisprMicBtn = null
+        miniCamBtn = null
+        miniMouseBtn = null
+    }
+
+    private fun removeFloatingCaptionPill() {
+        floatingCaptionPill?.let { v -> try { wm?.removeView(v) } catch (_: Exception) {} }
+        floatingCaptionPill = null
+    }
+
+    private fun removeCursorArrowOverlay() {
+        cursorArrowOverlay?.let { v -> try { wm?.removeView(v) } catch (_: Exception) {} }
+        cursorArrowOverlay = null
+        cursorArrowLp = null
+    }
+
+    private fun removeMiniUiAndOverlays() {
+        removeMiniWindow()
+        removeFloatingCaptionPill()
+        removeCursorArrowOverlay()
+    }
+
+    // --- GestureFlowRuntime.Client ---
+    override fun onRuntimeCameraState(active: Boolean, label: String, error: String?) {
+        refreshMiniControls()
+    }
+
+    override fun onRuntimeGestureFrame(
+        hands: List<CameraOverlayView.HandRenderState>,
+        primaryGesture: String,
+        actionLabel: String,
+        cursorNormX: Float,
+        cursorNormY: Float,
+        isPinching: Boolean,
+        leftClickEvent: Boolean,
+        rightClickEvent: Boolean,
+        doubleClickEvent: Boolean,
+        dragEvent: FloatArray?,
+        scrollDeltaY: Float,
+        extraAction: String?,
+        aiLatencyMs: Int,
+        fps: Float,
+        frameWidth: Int,
+        frameHeight: Int,
+    ) {
+        val ge = GestureFlowRuntime.gestureEngine ?: return
+        val showOverlayCursor = ge.mouseEnabled && hands.isNotEmpty() && Settings.canDrawOverlays(this)
+        updateFloatingVirtualMouse(cursorNormX, cursorNormY, showOverlayCursor, isPinching)
+        GestureFlowAccessibilityService.updatePointer(cursorNormX, cursorNormY, ge.mouseEnabled && hands.isNotEmpty(), isPinching)
+
+        if (miniWindow != null) {
+            val mirrorHoriz = ge.isFrontCamera() && ge.mirrorPreview
+            val wantScaleX = if (ge.isFrontCamera() && !ge.mirrorPreview) -1f else 1f
+            miniPreviewView?.let { pv -> if (pv.scaleX != wantScaleX) pv.scaleX = wantScaleX }
+            val badge = if (hands.isEmpty()) actionLabel else "$primaryGesture · $actionLabel"
+            val accent = if (hands.isEmpty()) MonochromeTheme.INK_MUTED else MonochromeTheme.CYAN_ACCENT
+            miniOverlayView?.updateFrame(hands, badge, accent, mirrorHoriz, frameWidth, frameHeight)
+            miniCaptionLbl?.apply {
+                text = badge
+                setTextColor(if (GestureFlowRuntime.latestCaptionPicked) MonochromeTheme.EMERALD else accent)
+            }
+            floatingCaptionPill?.text = if (hands.isEmpty()) "○ STANDBY  |  Hold hand in Mini frame" else "● $primaryGesture  |  $actionLabel"
+        }
+
+        // Dispatch global gestures when in Mini / Background mode over other apps!
+        if (GestureFlowRuntime.miniModeActive || !MainActivity.isForegroundActive) {
+            if (leftClickEvent) GestureFlowAccessibilityService.tapCurrent()
+            if (dragEvent != null && dragEvent.size >= 4) {
+                GestureFlowAccessibilityService.dragBetween(dragEvent[0], dragEvent[1], dragEvent[2], dragEvent[3])
+            }
+            if (doubleClickEvent) GestureFlowAccessibilityService.doubleTapCurrent()
+            if (rightClickEvent) GestureFlowAccessibilityService.performBack()
+            if (kotlin.math.abs(scrollDeltaY) > 12f) GestureFlowAccessibilityService.scrollBy(scrollDeltaY)
+            when (extraAction) {
+                "VOLUME_UP" -> GestureFlowAccessibilityService.adjustVolume(this, true)
+                "VOLUME_DOWN" -> GestureFlowAccessibilityService.adjustVolume(this, false)
+                "MEDIA_PLAY_PAUSE" -> GestureFlowAccessibilityService.mediaPlayPause(this)
+                "SWIPE_PREV" -> GestureFlowAccessibilityService.swipeHorizontal(false)
+                "SWIPE_NEXT" -> GestureFlowAccessibilityService.swipeHorizontal(true)
+                "SWITCH_APP" -> GestureFlowAccessibilityService.performSwitchApps()
+            }
+        }
+    }
+
+    override fun onRuntimeVoiceStatus(engineLabel: String, listening: Boolean) {
+        refreshMiniControls()
+    }
+
+    override fun onRuntimeVoiceCommand(action: String, spokenPhrase: String) {
+        val ge = GestureFlowRuntime.gestureEngine
+        val vm = GestureFlowRuntime.voiceManager
+        if (MainActivity.isForegroundActive) return
+        when {
+            action == "show" -> {
+                GestureFlowRuntime.miniModeActive = false
+                removeMiniWindow()
+                removeFloatingCaptionPill()
+                val arise = Intent(this, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    putExtra("arise", true)
+                }
+                startActivity(arise)
+            }
+            action == "mini" -> {
+                GestureFlowRuntime.miniModeActive = true
+                showMiniPipWindow()
+            }
+            action == "hide" -> {
+                GestureFlowRuntime.miniModeActive = false
+                removeMiniWindow()
+                removeFloatingCaptionPill()
+            }
+            action == "exit" -> {
+                ge?.close()
+                vm?.stop()
+                removeMiniUiAndOverlays()
+                stopSelfCleanly()
+            }
+            action == "mouse_on" -> ge?.mouseEnabled = true
+            action == "mouse_off" -> {
+                ge?.mouseEnabled = false
+                updateFloatingVirtualMouse(0.5f, 0.5f, false, false)
+            }
+            action == "mouse_toggle" && ge != null -> {
+                ge.mouseEnabled = !ge.mouseEnabled
+                if (!ge.mouseEnabled) updateFloatingVirtualMouse(0.5f, 0.5f, false, false)
+            }
+            action == "ai_on" -> ge?.aiEnabled = true
+            action == "ai_off" -> ge?.aiEnabled = false
+            action == "ai_toggle" && ge != null -> ge.aiEnabled = !ge.aiEnabled
+        }
+        refreshMiniControls()
+    }
+
+    override fun onRuntimeWisprState(open: Boolean, partialText: String, rmsLevel: Float) {
+        refreshMiniControls()
+        if (partialText.isNotBlank()) {
+            miniWisprStatusLbl?.text = partialText
+            floatingCaptionPill?.text = "● WISPR  |  $partialText"
+        }
+    }
+
+    override fun onRuntimeWisprCommit(cleanedText: String, stoppedByCommand: Boolean) {
+        refreshMiniControls()
+        if (cleanedText.isNotBlank()) {
+            val clip = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            clip?.setPrimaryClip(ClipData.newPlainText("OpenWhispr", cleanedText))
+            GestureFlowAccessibilityService.typeOrCopyText(cleanedText)
+            miniWisprStatusLbl?.text = cleanedText
+            floatingCaptionPill?.text = "● TYPED  |  $cleanedText"
+        }
     }
 
     private fun ensureChannel() {
@@ -175,7 +689,7 @@ class BackgroundCursorService : Service() {
             "GestureFlow AI 24/7 Service",
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
-            description = "Keeps offline voice commands, Share Drop receiver, and floating Mini View active."
+            description = "Keeps offline voice commands, Virtual Mouse Cursor, OpenWhispr, and Mini Video active."
         }
         manager.createNotificationChannel(channel)
     }
@@ -206,8 +720,8 @@ class BackgroundCursorService : Service() {
         )
 
         return Notification.Builder(this, CHANNEL_ID)
-            .setContentTitle("GestureFlow AI Active in Background")
-            .setContentText("Shadow Sleep · Tap to Arise, Mini View, or Stop.")
+            .setContentTitle("GestureFlow AI Active")
+            .setContentText("Voice Wake & Virtual Mouse ready · Tap Arise, Mini, or Stop.")
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentIntent(arisePending)
             .addAction(Notification.Action.Builder(android.R.drawable.ic_menu_view, "Arise", arisePending).build())

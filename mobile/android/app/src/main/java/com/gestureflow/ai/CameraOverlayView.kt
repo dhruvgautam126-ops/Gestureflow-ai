@@ -26,10 +26,6 @@ class CameraOverlayView(context: Context) : View(context) {
     private var mirrorX: Boolean = true
     private var srcWidth: Float = 480f
     private var srcHeight: Float = 640f
-    private var cursorNormX: Float = 0.5f
-    private var cursorNormY: Float = 0.5f
-    private var cursorVisible: Boolean = false
-    private var cursorPressed: Boolean = false
 
     private val bonePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = MonochromeTheme.CYAN_ACCENT
@@ -66,22 +62,6 @@ class CameraOverlayView(context: Context) : View(context) {
         isFakeBoldText = true
     }
 
-    private val dotHaloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(85, 255, 255, 255)
-        style = Paint.Style.FILL
-    }
-
-    private val dotCorePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = MonochromeTheme.WHITE
-        style = Paint.Style.FILL
-    }
-
-    private val dotBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(210, 15, 23, 42)
-        style = Paint.Style.STROKE
-        strokeWidth = MonochromeTheme.dpF(context, 1.6f)
-    }
-
     private val connections = arrayOf(
         0 to 1, 1 to 2, 2 to 3, 3 to 4,
         0 to 5, 5 to 6, 6 to 7, 7 to 8,
@@ -106,14 +86,6 @@ class CameraOverlayView(context: Context) : View(context) {
             this.srcWidth = frameWidth.toFloat()
             this.srcHeight = frameHeight.toFloat()
         }
-        postInvalidateOnAnimation()
-    }
-
-    fun updateCursor(normX: Float, normY: Float, visible: Boolean, pressed: Boolean) {
-        this.cursorNormX = normX.coerceIn(0.01f, 0.99f)
-        this.cursorNormY = normY.coerceIn(0.01f, 0.99f)
-        this.cursorVisible = visible
-        this.cursorPressed = pressed
         postInvalidateOnAnimation()
     }
 
@@ -165,16 +137,5 @@ class CameraOverlayView(context: Context) : View(context) {
         canvas.drawRoundRect(rect, radius, radius, pillBorderPaint)
         val textY = rect.centerY() - (pillTextPaint.descent() + pillTextPaint.ascent()) / 2f
         canvas.drawText(badgeText, rect.left + padH * 0.9f, textY, pillTextPaint)
-
-        // Touchless white floating cursor dot inside app preview (only shown when no mouse attached)
-        if (cursorVisible) {
-            val cx = cursorNormX * w
-            val cy = cursorNormY * h
-            val coreR = MonochromeTheme.dpF(context, if (cursorPressed) 8.5f else 10.5f)
-            val haloR = MonochromeTheme.dpF(context, if (cursorPressed) 19f else 16f)
-            canvas.drawCircle(cx, cy, haloR, dotHaloPaint)
-            canvas.drawCircle(cx, cy, coreR, dotCorePaint)
-            canvas.drawCircle(cx, cy, coreR, dotBorderPaint)
-        }
     }
 }

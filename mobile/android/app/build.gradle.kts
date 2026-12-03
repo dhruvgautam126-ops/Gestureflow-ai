@@ -11,8 +11,8 @@ android {
         applicationId = "com.gestureflow.ai"
         minSdk = 26
         targetSdk = 34
-        versionCode = 13
-        versionName = "2.0.13"
+        versionCode = 14
+        versionName = "2.0.14"
     }
 
     buildTypes {

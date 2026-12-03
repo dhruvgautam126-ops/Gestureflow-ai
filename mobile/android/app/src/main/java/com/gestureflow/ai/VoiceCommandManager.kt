@@ -307,13 +307,23 @@ class VoiceCommandManager(
                 AudioFormat.ENCODING_PCM_16BIT,
             ).coerceAtLeast(3200)
 
-            val recorder = AudioRecord(
-                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+            var recorder = AudioRecord(
+                MediaRecorder.AudioSource.MIC,
                 16000,
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT,
                 minBuf * 2,
             )
+            if (recorder.state != AudioRecord.STATE_INITIALIZED) {
+                try { recorder.release() } catch (_: Exception) {}
+                recorder = AudioRecord(
+                    MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                    16000,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    minBuf * 2,
+                )
+            }
             if (recorder.state != AudioRecord.STATE_INITIALIZED) {
                 mainHandler.post { startAndroidSpeechFallback() }
                 return
@@ -380,8 +390,8 @@ class VoiceCommandManager(
                     continue
                 }
 
-                // Gentle soft-mic gain normalization without clipping
-                val rms = computeNormalizedRms(shortBuf, read)
+                // Gentle soft-mic gain normalization so normal speaking volume reaches Vosk cleanly
+                val rms = normalizeAndBoostMic(shortBuf, read)
                 lastRmsLevel = rms
 
                 val now = SystemClock.uptimeMillis()
@@ -460,13 +470,14 @@ class VoiceCommandManager(
                     avgConf = c
                     cmdLastPartial = ""
                 } else {
-                    val ptxt = extractPlainPartial(cmdRec.partialResult)
+                    val rawPartial = JSONObject(cmdRec.partialResult ?: "{}").optString("partial", "")
+                    val ptxt = rawPartial.replace("[unk]", " ").replace(Regex("\\s+"), " ").trim()
                     if (ptxt.isNotBlank()) {
                         if (ptxt != cmdLastPartial) {
                             cmdLastPartial = ptxt
                             cmdPartialChangedAt = now
                         } else if (!incompletePrefixes.contains(ptxt)) {
-                            val holdMs = if (ambiguousCompletePrefixes.contains(ptxt)) 400L else 180L
+                            val holdMs = if (ambiguousCompletePrefixes.contains(ptxt)) 260L else 120L
                             if ((now - cmdPartialChangedAt) >= holdMs) {
                                 val (t, c) = extractResultAndConf(cmdRec.finalResult, ptxt)
                                 spokenClean = t
@@ -475,7 +486,7 @@ class VoiceCommandManager(
                                 isFinal = true
                             }
                         }
-                    } else if (cmdLastPartial.isNotEmpty() && (now - cmdPartialChangedAt) >= 1400L) {
+                    } else if (cmdLastPartial.isNotEmpty() && (now - cmdPartialChangedAt) >= 1200L) {
                         cmdRec.reset()
                         cmdLastPartial = ""
                     }
@@ -489,10 +500,11 @@ class VoiceCommandManager(
 
                 val wordCount = spokenClean.split(" ").size
                 val minConf = when {
-                    highConfSingleWords.contains(spokenClean) -> 0.78f
-                    ambiguousCompletePrefixes.contains(spokenClean) -> 0.62f
-                    wordCount == 1 -> 0.52f
-                    else -> 0.45f
+                    spokenClean == "exit" || spokenClean == "quit" -> 0.55f
+                    highConfSingleWords.contains(spokenClean) -> 0.45f
+                    ambiguousCompletePrefixes.contains(spokenClean) -> 0.34f
+                    wordCount == 1 -> 0.32f
+                    else -> 0.24f
                 }
 
                 val action = parseVoicePhrase(spokenClean, avgConf, minConf)
@@ -500,28 +512,37 @@ class VoiceCommandManager(
                 if (action == null) continue
 
                 if (action.startsWith("wispr_lang:")) {
-                    if ((now - lastActionAt) < 450L) continue
+                    if ((now - lastActionAt) < 400L) continue
                     lastActionAt = now
                     val mode = action.substringAfter(":")
                     setDictationLanguageMode(mode)
-                    mainHandler.post { listener.onVoiceCommand(action, spokenClean) }
+                    mainHandler.post {
+                        listener.onVoiceStatus("Voice · \"$spokenClean\"", voiceEnabled)
+                        listener.onVoiceCommand(action, spokenClean)
+                    }
                     continue
                 }
 
                 if (action == "wispr_open" || action.startsWith("wispr_open:")) {
-                    if ((now - lastActionAt) < 450L) continue
+                    if ((now - lastActionAt) < 400L) continue
                     lastActionAt = now
                     val langOverride = if (action.contains(":")) action.substringAfter(":") else null
-                    mainHandler.post { listener.onVoiceCommand(action, spokenClean) }
+                    mainHandler.post {
+                        listener.onVoiceStatus("Voice · \"$spokenClean\"", voiceEnabled)
+                        listener.onVoiceCommand(action, spokenClean)
+                    }
                     openWispr(langOverride)
                     continue
                 }
                 if (action == "wispr_close") continue
 
-                val cooldown = if (action == "show" || action == "hide") 500L else 1100L
+                val cooldown = if (action == "show" || action == "hide") 450L else 950L
                 if ((now - lastActionAt) < cooldown) continue
                 lastActionAt = now
-                mainHandler.post { listener.onVoiceCommand(action, spokenClean) }
+                mainHandler.post {
+                    listener.onVoiceStatus("Voice · \"$spokenClean\"", voiceEnabled)
+                    listener.onVoiceCommand(action, spokenClean)
+                }
             }
 
             try {
@@ -769,14 +790,28 @@ class VoiceCommandManager(
         }
     }
 
-    private fun computeNormalizedRms(samples: ShortArray, len: Int): Float {
+    private fun normalizeAndBoostMic(samples: ShortArray, len: Int): Float {
+        var peak = 0
         var sumSq = 0.0
         for (i in 0 until len) {
-            val norm = samples[i] / 32768.0
+            val v = kotlin.math.abs(samples[i].toInt())
+            if (v > peak) peak = v
+        }
+        // Gently amplify quiet Android phone/tablet mic frames before Vosk sees them
+        val gain = if (peak in 180..4499) (5200f / peak).coerceAtMost(3.2f) else 1f
+        for (i in 0 until len) {
+            val raw = if (gain > 1.05f) {
+                (samples[i] * gain).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).also {
+                    samples[i] = it.toShort()
+                }
+            } else {
+                samples[i].toInt()
+            }
+            val norm = raw / 32768.0
             sumSq += norm * norm
         }
         val rms = sqrt(sumSq / len.coerceAtLeast(1))
-        if (rms < 0.0025) return 0f
+        if (rms < 0.002f) return 0f
         return min(1f, (rms.toFloat() * 8f).pow(0.75f))
     }
 
