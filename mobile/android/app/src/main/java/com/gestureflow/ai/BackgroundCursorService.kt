@@ -676,7 +676,7 @@ class BackgroundCursorService : Service(), LifecycleOwner, GestureFlowRuntime.Cl
         val vm = GestureFlowRuntime.voiceManager
         if (MainActivity.isForegroundActive) return
         when {
-            action == "show" -> {
+            action == "show" || action == "expand" || action == "fullscreen_on" -> {
                 GestureFlowRuntime.miniModeActive = false
                 removeMiniWindow()
                 removeFloatingCaptionPill()
@@ -685,6 +685,32 @@ class BackgroundCursorService : Service(), LifecycleOwner, GestureFlowRuntime.Cl
                     putExtra("arise", true)
                 }
                 startActivity(arise)
+            }
+            action == "guide_open" -> {
+                GestureFlowRuntime.miniModeActive = false
+                removeMiniWindow()
+                removeFloatingCaptionPill()
+                startActivity(Intent(this, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    putExtra("arise", true)
+                    putExtra("openGuide", true)
+                })
+            }
+            action == "repo_open" -> {
+                startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/dhruvgautam126-ops/Gestureflow-ai")).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                })
+            }
+            action.startsWith("tab_") -> {
+                val tabKey = action.removePrefix("tab_")
+                GestureFlowRuntime.miniModeActive = false
+                removeMiniWindow()
+                removeFloatingCaptionPill()
+                startActivity(Intent(this, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    putExtra("arise", true)
+                    putExtra("openTab", tabKey)
+                })
             }
             action == "mini" -> {
                 GestureFlowRuntime.miniModeActive = true
@@ -727,8 +753,27 @@ class BackgroundCursorService : Service(), LifecycleOwner, GestureFlowRuntime.Cl
                 if (!ge.mouseEnabled) updateFloatingVirtualMouse(0.5f, 0.5f, false, false)
             }
             action == "ai_on" -> ge?.aiEnabled = true
-            action == "ai_off" -> ge?.aiEnabled = false
-            action == "ai_toggle" && ge != null -> ge.aiEnabled = !ge.aiEnabled
+            action == "ai_off" -> {
+                ge?.aiEnabled = false
+                miniOverlayView?.updateFrame(emptyList(), "AI Paused", MonochromeTheme.INK_MUTED, false)
+                updateFloatingVirtualMouse(0.5f, 0.5f, false, false)
+                GestureFlowAccessibilityService.updatePointer(0.5f, 0.5f, false, false)
+            }
+            action == "ai_toggle" && ge != null -> {
+                ge.aiEnabled = !ge.aiEnabled
+                if (!ge.aiEnabled) {
+                    miniOverlayView?.updateFrame(emptyList(), "AI Paused", MonochromeTheme.INK_MUTED, false)
+                    updateFloatingVirtualMouse(0.5f, 0.5f, false, false)
+                    GestureFlowAccessibilityService.updatePointer(0.5f, 0.5f, false, false)
+                }
+            }
+            action == "wispr_open" || action.startsWith("wispr_open:") -> {
+                if (action.contains(":")) {
+                    val mode = action.substringAfter(":")
+                    getSharedPreferences("gestureflow_prefs", Context.MODE_PRIVATE).edit().putString("wisprLanguageMode", mode).apply()
+                }
+                miniWisprStatusLbl?.text = "Listening (${shortLangTag(vm?.dictationLanguageMode ?: "hinglish")})…"
+            }
             action.startsWith("wispr_lang:") -> {
                 val mode = action.substringAfter(":")
                 getSharedPreferences("gestureflow_prefs", Context.MODE_PRIVATE).edit().putString("wisprLanguageMode", mode).apply()

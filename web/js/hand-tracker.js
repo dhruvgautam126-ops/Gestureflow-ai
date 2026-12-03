@@ -37,6 +37,8 @@ class HandTracker {
     this.cameras = [];
     this.onResultsCallback = null;
     this.onDevicesUpdated = null;
+    this.mediapipeBaseUrl = null;
+    this._mpInitPromise = null;
 
     this.connections = [
       [0, 1], [1, 2], [2, 3], [3, 4],
@@ -52,13 +54,26 @@ class HandTracker {
       this.video.addEventListener("resize", () => this.updateResolutionLabel());
     }
 
-    this.initMediaPipe();
+    this._mpInitPromise = this.resolveMediaPipeBaseUrl().then(() => this.initMediaPipe());
     this.populateCameraDevices();
     if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) {
       navigator.mediaDevices.addEventListener("devicechange", () => {
         this.populateCameraDevices();
       });
     }
+  }
+
+  async resolveMediaPipeBaseUrl() {
+    if (this.mediapipeBaseUrl) return this.mediapipeBaseUrl;
+    try {
+      const resp = await fetch("./mediapipe/hands/hands_solution_wasm_bin.js", { method: "HEAD" });
+      if (resp && resp.ok) {
+        this.mediapipeBaseUrl = "./mediapipe/hands";
+        return this.mediapipeBaseUrl;
+      }
+    } catch (_) {}
+    this.mediapipeBaseUrl = "https://cdn.jsdelivr.net/npm/@mediapipe/hands";
+    return this.mediapipeBaseUrl;
   }
 
   initMediaPipe() {
@@ -69,7 +84,7 @@ class HandTracker {
 
     try {
       this.hands = new window.Hands({
-        locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`,
+        locateFile: (file) => `${this.mediapipeBaseUrl || "https://cdn.jsdelivr.net/npm/@mediapipe/hands"}/${file}`,
       });
 
       this.hands.setOptions({
@@ -172,6 +187,11 @@ class HandTracker {
       return false;
     }
 
+    if (this._mpInitPromise) {
+      await this._mpInitPromise;
+    } else {
+      await this.resolveMediaPipeBaseUrl();
+    }
     if (!this.hands && window.Hands) {
       this.initMediaPipe();
     }

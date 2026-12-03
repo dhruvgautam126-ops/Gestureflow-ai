@@ -90,7 +90,8 @@ class VoiceCommandManager(
         "select camera zero", "select camera one", "select camera two",
         "select camera number zero", "select camera number one", "select camera number two",
         "select the camera number zero", "select the camera number one", "select the camera number two",
-        "camera zero", "camera one", "camera two",
+        "camera zero", "camera one", "camera two", "camera three",
+        "open camera zero", "open camera one", "open camera two",
         "camera number zero", "camera number one", "camera number two",
         "activate camera", "activate the camera", "open camera", "open the camera", "camera on",
         "close camera", "close the camera", "deactivate camera", "camera off",
@@ -235,8 +236,9 @@ class VoiceCommandManager(
         dictationStartedAt = SystemClock.uptimeMillis()
         speechRetryCount = 0
         lastSpeechDictPartial = ""
-        val canUseGoogle = SpeechRecognizer.isRecognitionAvailable(context) &&
-            (dictationLanguageMode == "hinglish" || !BackgroundCursorService.isRunning)
+        val canUseGoogle = MainActivity.isForegroundActive &&
+            SpeechRecognizer.isRecognitionAvailable(context) &&
+            dictationLanguageMode == "hinglish"
         if (canUseGoogle) {
             speechDictationActive = true
             if (running && !speechFallbackActive) {
@@ -537,8 +539,8 @@ class VoiceCommandManager(
                         if (ptxt != cmdLastPartial) {
                             cmdLastPartial = ptxt
                             cmdPartialChangedAt = now
-                        } else if (!incompletePrefixes.contains(ptxt)) {
-                            val holdMs = if (ambiguousCompletePrefixes.contains(ptxt)) 700L else 180L
+                        } else if (!incompletePrefixes.contains(ptxt) && parseVoicePhrase(ptxt, 1.0f, 0.1f) != null) {
+                            val holdMs = if (ambiguousCompletePrefixes.contains(ptxt)) 650L else 220L
                             if ((now - cmdPartialChangedAt) >= holdMs) {
                                 val (t, c) = extractResultAndConf(cmdRec.finalResult, ptxt)
                                 spokenClean = t
@@ -878,7 +880,7 @@ class VoiceCommandManager(
             if (v > peak) peak = v
         }
         // Gently amplify quiet Android phone/tablet mic frames before Vosk sees them
-        val gain = if (peak in 80..5800) (6200f / peak).coerceAtMost(4.2f) else 1f
+        val gain = if (peak in 40..5800) (6600f / peak).coerceAtMost(5.5f) else 1f
         for (i in 0 until len) {
             val raw = if (gain > 1.05f) {
                 (samples[i] * gain).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).also {

@@ -273,14 +273,29 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
 
     private func startNativeVoice() {
         SFSpeechRecognizer.requestAuthorization { [weak self] authStatus in
-            guard authStatus == .authorized else { return }
+            guard authStatus == .authorized else {
+                self?.notifyVoiceStatus("Allow Speech Recognition in iOS Settings", listening: false)
+                return
+            }
             AVAudioSession.sharedInstance().requestRecordPermission { [weak self] allowed in
-                guard allowed else { return }
+                guard allowed else {
+                    self?.notifyVoiceStatus("Allow Microphone in iOS Settings", listening: false)
+                    return
+                }
                 DispatchQueue.main.async {
                     self?.voiceLoopActive = true
                     self?.beginRecognitionPass()
                 }
             }
+        }
+    }
+
+    private func notifyVoiceStatus(_ message: String, listening: Bool) {
+        guard let data = try? JSONSerialization.data(withJSONObject: ["msg": message]),
+              let json = String(data: data, encoding: .utf8) else { return }
+        let script = "if (window.gestureFlowVoice) { window.gestureFlowVoice.listening = \(listening ? "true" : "false"); window.gestureFlowVoice.handlers?.onStatus?.((\(json)).msg, \(listening ? "true" : "false")); }"
+        DispatchQueue.main.async { [weak self] in
+            self?.webView?.evaluateJavaScript(script, completionHandler: nil)
         }
     }
 
@@ -299,7 +314,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
 
         let inputNode = audioEngine.inputNode
         let format = inputNode.outputFormat(forBus: 0)
-        guard format.sampleRate > 0 else { return }
+        guard format.sampleRate > 0 && format.channelCount > 0 else { return }
 
         inputNode.removeTap(onBus: 0)
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in

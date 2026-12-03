@@ -737,6 +737,13 @@ document.addEventListener("DOMContentLoaded", () => {
   if (mobileVoice) {
     window.gestureFlowVoice = mobileVoice;
     syncMiniWisprUI();
+    const isNativeShell = Boolean(
+      (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.gestureFlowiOS) ||
+      (window.GestureFlowAndroid && typeof window.GestureFlowAndroid.startVoice === "function")
+    );
+    if (isNativeShell) {
+      mobileVoice.start();
+    }
   }
   if (miniWisprLangBtn && mobileVoice) {
     miniWisprLangBtn.addEventListener("click", () => {

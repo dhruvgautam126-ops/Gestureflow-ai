@@ -168,11 +168,14 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
         super.onNewIntent(intent)
         if (intent.getBooleanExtra("arise", false)) {
             GestureFlowRuntime.miniModeActive = false
-            BackgroundCursorService.start(this, showMini = false)
-            if (hasPerm(Manifest.permission.CAMERA)) {
-                gestureEngine.startCamera(this, previewView)
-            }
             setNotice("GestureFlow AI Arisen.")
+        }
+        val tabReq = intent.getStringExtra("openTab")
+        if (!tabReq.isNullOrBlank()) {
+            selectTab(tabReq)
+        }
+        if (intent.getBooleanExtra("openGuide", false)) {
+            showDisplayGuideDialog()
         }
     }
 

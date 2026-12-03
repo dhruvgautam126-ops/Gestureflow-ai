@@ -874,6 +874,15 @@ class GestureCaptionOverlay:
             self._window.overrideredirect(True)
             self._window.configure(bg="#0b1628")
             self._window.attributes("-topmost", True)
+            self._canvas = tk.Canvas(
+                self._window,
+                width=self.WIDTH,
+                height=self.HEIGHT,
+                bg="#0b1628",
+                highlightthickness=0,
+            )
+            self._canvas.pack(fill="both", expand=True)
+            self._photo = None
             self._window.withdraw()
 
         self._fonts = _caption_fonts()
@@ -1096,6 +1105,16 @@ class GestureCaptionOverlay:
                     primary, secondary, border_rgb, dot_rgb, picked_fresh, flow_bucket
                 )
                 self._blit_native(img, pos_x, pos_y)
+            elif self._window is not None and self._canvas is not None:
+                try:
+                    img = self._render_capsule_rgba(
+                        primary, secondary, border_rgb, dot_rgb, picked_fresh, flow_bucket
+                    )
+                    self._photo = ImageTk.PhotoImage(img)
+                    self._canvas.delete("all")
+                    self._canvas.create_image(0, 0, anchor="nw", image=self._photo)
+                except tk.TclError:
+                    pass
 
         if not self.visible or (now - self._last_topmost_at) >= 0.45:
             was_visible = self.visible

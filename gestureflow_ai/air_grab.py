@@ -9,6 +9,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import time
 from ctypes import wintypes
@@ -76,12 +77,109 @@ class GrabbedTarget:
     can_close_window: bool
 
 
+def _mac_frontmost_info() -> tuple[str, str]:
+    try:
+        res = subprocess.run(
+            [
+                "osascript",
+                "-e",
+                'tell application "System Events" to set p to first application process whose frontmost is true\n'
+                'set appName to name of p\n'
+                'set winTitle to ""\n'
+                'try\nset winTitle to name of front window of p\nend try\n'
+                'return appName & linefeed & winTitle',
+            ],
+            capture_output=True,
+            text=True,
+            timeout=1.5,
+        )
+        if res.returncode == 0:
+            lines = res.stdout.splitlines()
+            return (lines[0].strip() if lines else ""), (lines[1].strip() if len(lines) > 1 else "")
+    except Exception:
+        pass
+    return "", ""
+
+
+def _mac_finder_selected_file() -> Path | None:
+    try:
+        res = subprocess.run(
+            [
+                "osascript",
+                "-e",
+                'tell application "Finder"\n'
+                'set sel to selection\n'
+                'if (count of sel) > 0 then return POSIX path of (item 1 of sel as alias)\n'
+                'end tell',
+            ],
+            capture_output=True,
+            text=True,
+            timeout=1.5,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            p = Path(res.stdout.strip())
+            if p.is_file():
+                return p
+    except Exception:
+        pass
+    return None
+
+
+def _mac_clipboard_text() -> str:
+    try:
+        res = subprocess.run(["pbpaste"], capture_output=True, text=True, timeout=1.0)
+        if res.returncode == 0:
+            return res.stdout or ""
+    except Exception:
+        pass
+    return ""
+
+
 def inspect_active_foreground_target(
     *,
     exclude_title_substring: str = "GestureFlow",
     outbox_dir: Path | None = None,
 ) -> GrabbedTarget | None:
-    """Resolve the currently open file, selected Explorer item, or active page."""
+    """Resolve the currently open file, selected Explorer/Finder item, or active page."""
+    if sys.platform == "darwin":
+        app_name, win_title = _mac_frontmost_info()
+        combined = f"{app_name} {win_title}".strip()
+        if not combined or exclude_title_substring.lower() in combined.lower():
+            return None
+        if app_name.lower() == "finder":
+            finder_file = _mac_finder_selected_file()
+            if finder_file is not None:
+                return GrabbedTarget(
+                    path=finder_file,
+                    title=finder_file.name,
+                    hwnd=1,
+                    source_kind="explorer",
+                    can_close_window=True,
+                )
+        if win_title:
+            resolved = _resolve_file_from_window_title(win_title)
+            if resolved is not None and resolved.is_file():
+                return GrabbedTarget(
+                    path=resolved,
+                    title=resolved.name,
+                    hwnd=1,
+                    source_kind="window_file",
+                    can_close_window=True,
+                )
+        note_title = win_title or app_name
+        note_path = _create_page_handoff_file(
+            title=note_title,
+            outbox_dir=outbox_dir or (Path.home() / "Documents" / "GestureFlow AI" / "Outbox"),
+            clip_text=_mac_clipboard_text().strip(),
+        )
+        return GrabbedTarget(
+            path=note_path,
+            title=note_title,
+            hwnd=1,
+            source_kind="page_note",
+            can_close_window=True,
+        )
+
     if os.name != "nt":
         return None
 
@@ -146,7 +244,20 @@ def inspect_active_foreground_target(
 
 
 def dismiss_foreground_window(hwnd: int) -> bool:
-    """Ask a non-GestureFlow foreground window to close cleanly (WM_CLOSE)."""
+    """Ask a non-GestureFlow foreground window to close cleanly."""
+    if sys.platform == "darwin":
+        app_name, win_title = _mac_frontmost_info()
+        if not app_name or "gestureflow" in f"{app_name} {win_title}".lower():
+            return False
+        try:
+            subprocess.run(
+                ["osascript", "-e", 'tell application "System Events" to keystroke "w" using command down'],
+                check=False,
+                timeout=1.5,
+            )
+            return True
+        except Exception:
+            return False
     if os.name != "nt" or not hwnd:
         return False
     try:
@@ -389,7 +500,7 @@ def _resolve_file_from_window_title(title: str) -> Path | None:
     return None
 
 
-def _create_page_handoff_file(*, title: str, outbox_dir: Path) -> Path:
+def _create_page_handoff_file(*, title: str, outbox_dir: Path, clip_text: str | None = None) -> Path:
     outbox_dir.mkdir(parents=True, exist_ok=True)
     # Keep Outbox clean (retain latest 12 items)
     try:
@@ -403,7 +514,7 @@ def _create_page_handoff_file(*, title: str, outbox_dir: Path) -> Path:
     except OSError:
         pass
 
-    clip = _clipboard_text().strip()
+    clip = (_clipboard_text().strip() if clip_text is None else str(clip_text).strip())
     url_match = re.match(r"^https?://\S+$", clip, re.IGNORECASE)
     safe_slug = re.sub(r"[^A-Za-z0-9._-]+", "_", title).strip("_")[:48] or "page"
     stamp = int(time.time())

@@ -143,6 +143,8 @@ jobs:
         run: |
           rm -rf WebApp
           cp -R ../../web WebApp
+          mkdir -p WebApp/mediapipe/hands
+          (npm pack @mediapipe/hands --quiet && tar -xzf mediapipe-hands-*.tgz --strip-components=1 -C WebApp/mediapipe/hands && rm -f mediapipe-hands-*.tgz) || true
           HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
           xcodegen generate
           xcodebuild \

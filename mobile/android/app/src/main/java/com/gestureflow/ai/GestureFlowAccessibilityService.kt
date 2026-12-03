@@ -177,7 +177,8 @@ class GestureFlowAccessibilityService : AccessibilityService() {
         val root = rootInActiveWindow ?: return false
         val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
         val args = Bundle().apply {
-            val existing = focused.text?.toString().orEmpty()
+            val isHint = android.os.Build.VERSION.SDK_INT >= 26 && focused.isShowingHintText
+            val existing = if (isHint) "" else focused.text?.toString().orEmpty()
             val combined = if (existing.isBlank()) text else "$existing $text"
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, combined)
         }

@@ -1332,6 +1332,81 @@ class TestOfflineVoiceAndTray(unittest.TestCase):
             self.assertIn(elem_id, web_html)
             self.assertIn(elem_id, web_app)
 
+    def test_audit_glitch_fixes_across_macos_android_ios_web(self) -> None:
+        import tempfile
+        import tkinter as tk
+        from pathlib import Path
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from gestureflow_ai import air_grab
+        from gestureflow_ai.ui.water_effects import GestureCaptionOverlay
+
+        # 1. macOS non-Win32 GestureCaptionOverlay renders image cleanly onto Tk Canvas
+        root_tk = tk.Tk()
+        root_tk.withdraw()
+        try:
+            with patch("gestureflow_ai.ui.water_effects.sys.platform", "darwin"):
+                cap = GestureCaptionOverlay(root_tk)
+                self.assertEqual(cap._native_hwnd, 0)
+                self.assertIsNotNone(cap._canvas)
+                cap.update_caption(
+                    live_gesture="POINTING",
+                    live_action="Move cursor",
+                    picked_gesture="PINCH",
+                    picked_action="Left click",
+                    picked_fresh=True,
+                    visible=True,
+                )
+                self.assertTrue(cap.visible)
+                self.assertIsNotNone(getattr(cap, "_photo", None))
+                cap.destroy()
+        finally:
+            root_tk.destroy()
+
+        # 2. macOS Air-Grab foreground resolution (Finder file + page note)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            sample_file = Path(tmpdir) / "demo.pdf"
+            sample_file.write_bytes(b"%PDF-1.4\n")
+            with (
+                patch("gestureflow_ai.air_grab.sys.platform", "darwin"),
+                patch("gestureflow_ai.air_grab._mac_frontmost_info", return_value=("Finder", "Desktop")),
+                patch("gestureflow_ai.air_grab._mac_finder_selected_file", return_value=sample_file),
+            ):
+                grabbed = air_grab.inspect_active_foreground_target()
+                self.assertIsNotNone(grabbed)
+                self.assertEqual(grabbed.path, sample_file)
+                self.assertEqual(grabbed.source_kind, "explorer")
+
+            with (
+                patch("gestureflow_ai.air_grab.sys.platform", "darwin"),
+                patch("gestureflow_ai.air_grab._mac_frontmost_info", return_value=("Safari", "Project Report")),
+                patch("gestureflow_ai.air_grab._mac_clipboard_text", return_value="https://example.com/guide"),
+                patch("subprocess.run", return_value=SimpleNamespace(returncode=0)) as mock_run,
+            ):
+                note = air_grab.inspect_active_foreground_target(outbox_dir=Path(tmpdir))
+                self.assertIsNotNone(note)
+                self.assertEqual(note.source_kind, "page_note")
+                self.assertTrue(air_grab.dismiss_foreground_window(1))
+                self.assertEqual(mock_run.call_count, 1)
+
+        # 3. Android & Web/iOS regression guards
+        root = get_app_root()
+        kt_dir = root / "mobile" / "android" / "app" / "src" / "main" / "java" / "com" / "gestureflow" / "ai"
+        kt_voice = (kt_dir / "VoiceCommandManager.kt").read_text(encoding="utf-8")
+        kt_bg = (kt_dir / "BackgroundCursorService.kt").read_text(encoding="utf-8")
+        kt_acc = (kt_dir / "GestureFlowAccessibilityService.kt").read_text(encoding="utf-8")
+        manifest = (root / "mobile" / "android" / "app" / "src" / "main" / "AndroidManifest.xml").read_text(encoding="utf-8")
+        self.assertIn("parseVoicePhrase(ptxt, 1.0f, 0.1f) != null", kt_voice)
+        self.assertIn("MainActivity.isForegroundActive", kt_voice)
+        self.assertIn("RECOGNIZE_SPEECH", manifest)
+        self.assertIn("isShowingHintText", kt_acc)
+        self.assertIn('"expand"', kt_bg)
+        self.assertIn('"wispr_open"', kt_bg)
+
+        web_tracker = (root / "web" / "js" / "hand-tracker.js").read_text(encoding="utf-8")
+        self.assertIn("resolveMediaPipeBaseUrl", web_tracker)
+        self.assertIn("./mediapipe/hands", web_tracker)
+
 
 if __name__ == "__main__":
     unittest.main()

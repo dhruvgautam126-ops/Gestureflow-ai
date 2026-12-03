@@ -1228,7 +1228,7 @@ class LiquidGlassWindow(DetectionWindow):
             self._configure_cached(
                 "gesture_badge",
                 self.gesture_badge,
-                text="Desktop mouse requires Windows",
+                text="Allow Accessibility cursor permission in System Settings",
                 foreground=CORAL,
             )
 

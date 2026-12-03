@@ -27,6 +27,11 @@ jobs:
       - name: Setup Pages
         uses: actions/configure-pages@v5
 
+      - name: Bundle offline MediaPipe Hands assets
+        run: |
+          mkdir -p web/mediapipe/hands
+          (npm pack @mediapipe/hands --quiet && tar -xzf mediapipe-hands-*.tgz --strip-components=1 -C web/mediapipe/hands && rm -f mediapipe-hands-*.tgz) || true
+
       - name: Upload website
         uses: actions/upload-pages-artifact@v3
         with:
