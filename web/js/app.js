@@ -208,6 +208,11 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     priEl.textContent = primary;
     secEl.textContent = secondary;
+    const miniCapEl = document.getElementById("mini-caption-strip");
+    if (miniCapEl) {
+      miniCapEl.textContent = primary;
+      miniCapEl.style.color = isPickedFresh ? "#34d399" : "#38bdf8";
+    }
   }
 
   function updateGestureHUD(name, desc, icon, pinchRatio, activeChipName = name) {
@@ -588,6 +593,24 @@ document.addEventListener("DOMContentLoaded", () => {
   const btnVoiceLabel = document.getElementById("btn-voice-label");
   const wisprPillEl = document.getElementById("mobile-wispr-pill");
   const wisprTextEl = document.getElementById("mobile-wispr-text");
+  const miniWisprLangBtn = document.getElementById("btn-mini-wispr-lang");
+  const miniWisprMicBtn = document.getElementById("btn-mini-wispr-mic");
+  const miniWisprOutEl = document.getElementById("mini-wispr-output");
+
+  function shortLangLabel(mode) {
+    if (mode === "en") return "EN (IN)";
+    if (mode === "hi") return "हिन्दी";
+    return "Hinglish";
+  }
+
+  function syncMiniWisprUI() {
+    if (!mobileVoice) return;
+    if (miniWisprLangBtn) miniWisprLangBtn.textContent = shortLangLabel(mobileVoice.languageMode);
+    if (miniWisprMicBtn) {
+      miniWisprMicBtn.textContent = mobileVoice.wisprOpen ? "Stop" : "Wispr";
+      miniWisprMicBtn.classList.toggle("active", Boolean(mobileVoice.wisprOpen));
+    }
+  }
 
   function openExternalDestination(url) {
     if (window.GestureFlowAndroid && typeof window.GestureFlowAndroid.openExternalUrl === "function") {
@@ -611,11 +634,15 @@ document.addEventListener("DOMContentLoaded", () => {
           updateBottomCaption("VOICE", text, true);
         },
         onWisprState: (open, text) => {
+          syncMiniWisprUI();
+          if (miniWisprOutEl && text) miniWisprOutEl.textContent = text;
           if (!wisprPillEl) return;
           wisprPillEl.classList.toggle("hidden", !open);
           if (wisprTextEl) wisprTextEl.textContent = text || "OpenWhispr listening…";
         },
         onWisprCommit: (spokenText) => {
+          syncMiniWisprUI();
+          if (miniWisprOutEl && spokenText) miniWisprOutEl.textContent = spokenText;
           const active = document.activeElement;
           if (active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA")) {
             const cur = active.value || "";
@@ -632,6 +659,7 @@ document.addEventListener("DOMContentLoaded", () => {
             if (mobileVoice && typeof mobileVoice.setLanguageMode === "function") {
               mobileVoice.setLanguageMode(mode);
             }
+            syncMiniWisprUI();
             updateBottomCaption("WISPR", `OpenWhispr: ${mode.toUpperCase()}`, true);
           } else if (action === "camera_find") {
             await tracker.populateCameraDevices(true);
@@ -658,7 +686,7 @@ document.addEventListener("DOMContentLoaded", () => {
           } else if (action === "mouse_on" || action === "mouse_off" || action === "mouse_toggle") {
             isMouseEnabled = action === "mouse_toggle" ? !isMouseEnabled : action === "mouse_on";
             cursor.setEnabled(isMouseEnabled);
-            updateBottomCaption("MOUSE", isMouseEnabled ? "White dot cursor ON" : "White dot cursor OFF", true);
+            updateBottomCaption("MOUSE", isMouseEnabled ? "Virtual mouse arrow ON" : "Virtual mouse arrow OFF", true);
           } else if (action === "fullscreen_on") {
             document.body.classList.add("app-expanded");
             if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
@@ -704,6 +732,32 @@ document.addEventListener("DOMContentLoaded", () => {
 
   if (mobileVoice) {
     window.gestureFlowVoice = mobileVoice;
+    syncMiniWisprUI();
+  }
+  if (miniWisprLangBtn && mobileVoice) {
+    miniWisprLangBtn.addEventListener("click", () => {
+      const order = ["hinglish", "en", "hi"];
+      const next = order[(order.indexOf(mobileVoice.languageMode) + 1) % order.length];
+      mobileVoice.setLanguageMode(next);
+      syncMiniWisprUI();
+      updateBottomCaption("WISPR", `OpenWhispr: ${shortLangLabel(next)}`, true);
+    });
+  }
+  if (miniWisprMicBtn && mobileVoice) {
+    miniWisprMicBtn.addEventListener("click", () => {
+      if (mobileVoice.wisprOpen) mobileVoice.closeWispr(true);
+      else mobileVoice.openWispr();
+      syncMiniWisprUI();
+    });
+  }
+  if (miniWisprOutEl) {
+    miniWisprOutEl.addEventListener("click", () => {
+      const txt = miniWisprOutEl.textContent || "";
+      if (txt && !txt.startsWith("OpenWhispr") && navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(txt).catch(() => {});
+        updateBottomCaption("COPIED", txt, true);
+      }
+    });
   }
   if (btnToggleVoice && mobileVoice) {
     btnToggleVoice.addEventListener("click", () => {
@@ -835,7 +889,7 @@ document.addEventListener("DOMContentLoaded", () => {
     let offsetWinX = 0;
     let offsetWinY = 0;
 
-    camHandle.addEventListener("mousedown", (e) => {
+    camHandle.addEventListener("pointerdown", (e) => {
       if (e.target.closest("button, select")) return;
       isDraggingWin = true;
       const rect = camWin.getBoundingClientRect();
@@ -847,18 +901,18 @@ document.addEventListener("DOMContentLoaded", () => {
       camWin.style.top = `${rect.top}px`;
     });
 
-    window.addEventListener("mousemove", (e) => {
+    window.addEventListener("pointermove", (e) => {
       if (!isDraggingWin) return;
       const rect = camWin.getBoundingClientRect();
-      const maxX = Math.max(12, window.innerWidth - rect.width - 12);
-      const maxY = Math.max(84, window.innerHeight - rect.height - 12);
-      const nextX = Math.max(12, Math.min(maxX, e.clientX - offsetWinX));
-      const nextY = Math.max(84, Math.min(maxY, e.clientY - offsetWinY));
+      const maxX = Math.max(8, window.innerWidth - rect.width - 8);
+      const maxY = Math.max(64, window.innerHeight - rect.height - 8);
+      const nextX = Math.max(8, Math.min(maxX, e.clientX - offsetWinX));
+      const nextY = Math.max(64, Math.min(maxY, e.clientY - offsetWinY));
       camWin.style.left = `${nextX}px`;
       camWin.style.top = `${nextY}px`;
     });
 
-    window.addEventListener("mouseup", () => {
+    window.addEventListener("pointerup", () => {
       isDraggingWin = false;
     });
   }

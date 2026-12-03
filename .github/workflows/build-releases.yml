@@ -75,15 +75,17 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
-      - name: Bundle offline Vosk EN-US speech model into Android APK assets
+      - name: Bundle offline Vosk EN-US, Indian EN, and Hindi speech models into Android APK assets
         run: |
           mkdir -p mobile/android/app/src/main/assets
           rm -f mobile/android/app/src/main/assets/gesture_recognizer.task
-          rm -rf mobile/android/app/src/main/assets/model-en-us
-          curl -fsSL --max-time 90 "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip" -o vosk-android.zip
-          unzip -q vosk-android.zip -d mobile/android/app/src/main/assets
+          rm -rf mobile/android/app/src/main/assets/model-en-us mobile/android/app/src/main/assets/model-en-in mobile/android/app/src/main/assets/model-hi
+          curl -fsSL --max-time 90 "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip" -o vosk-us.zip
+          unzip -q vosk-us.zip -d mobile/android/app/src/main/assets
           mv mobile/android/app/src/main/assets/vosk-model-small-en-us-0.15 mobile/android/app/src/main/assets/model-en-us
-          rm -f vosk-android.zip
+          rm -f vosk-us.zip
+          curl -fsSL --max-time 90 "https://alphacephei.com/vosk/models/vosk-model-small-en-in-0.4.zip" -o vosk-in.zip && unzip -q vosk-in.zip -d mobile/android/app/src/main/assets && mv mobile/android/app/src/main/assets/vosk-model-small-en-in-0.4 mobile/android/app/src/main/assets/model-en-in && rm -f vosk-in.zip || true
+          curl -fsSL --max-time 90 "https://alphacephei.com/vosk/models/vosk-model-small-hi-0.22.zip" -o vosk-hi.zip && unzip -q vosk-hi.zip -d mobile/android/app/src/main/assets && mv mobile/android/app/src/main/assets/vosk-model-small-hi-0.22 mobile/android/app/src/main/assets/model-hi && rm -f vosk-hi.zip || true
       - name: Build Android APK (Mobile & Tablet)
         working-directory: mobile/android
         run: |
@@ -139,6 +141,8 @@ jobs:
       - name: Install XcodeGen & build universal iOS Mobile/iPad IPA
         working-directory: mobile/ios
         run: |
+          rm -rf WebApp
+          cp -R ../../web WebApp
           HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
           xcodegen generate
           xcodebuild \
@@ -154,6 +158,7 @@ jobs:
           mkdir -p Payload
           cp -R build_ios/Build/Products/Release-iphoneos/GestureFlowAI.app Payload/
           zip -qry ../../GestureFlowAI-iOS-Mobile-and-Tablet.ipa Payload
+          unzip -l ../../GestureFlowAI-iOS-Mobile-and-Tablet.ipa | grep -q "WebApp/index.html"
       - uses: actions/upload-artifact@v4
         with:
           name: GestureFlowAI-macOS-Desktop

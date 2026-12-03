@@ -11,6 +11,7 @@ class HandTracker {
     this.video = document.getElementById("webcam-video");
     this.canvas = document.getElementById("landmark-canvas");
     this.cameraWindow = document.getElementById("camera-window");
+    this.cameraBody = document.getElementById("camera-body");
     this.cameraPlaceholder = document.getElementById("camera-placeholder");
     this.placeholderTitle = document.getElementById("cam-placeholder-title");
     this.placeholderDesc = document.getElementById("cam-placeholder-desc");
@@ -301,7 +302,9 @@ class HandTracker {
     if (this.resolutionEl) {
       this.resolutionEl.textContent = `📐 ${w}×${h}`;
     }
-    if (this.cameraWindow && w > 0 && h > 0) {
+    if (this.cameraBody && w > 0 && h > 0) {
+      this.cameraBody.style.aspectRatio = `${w} / ${h}`;
+    } else if (this.cameraWindow && w > 0 && h > 0) {
       this.cameraWindow.style.aspectRatio = `${w} / ${h}`;
     }
     if (this.canvas) {

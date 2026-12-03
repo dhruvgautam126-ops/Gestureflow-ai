@@ -68,6 +68,12 @@ object GestureFlowRuntime : GestureEngine.Listener, VoiceCommandManager.Listener
                 smoothing = prefs.getFloat("smoothing", 0.55f)
                 clickHoldMs = prefs.getLong("clickHoldMs", 160L)
                 scrollSpeed = prefs.getFloat("scrollSpeed", 1.25f)
+                val defaultMouse = !MonochromeTheme.hasHardwareMouse(appCtx)
+                mouseEnabled = if (prefs.contains("mouseEnabled")) {
+                    prefs.getBoolean("mouseEnabled", defaultMouse)
+                } else {
+                    defaultMouse
+                }
             }.also { gestureEngine = it }
         }
         val vm = voiceManager ?: synchronized(this) {

@@ -146,14 +146,22 @@ VOICE_CONTROL_PHRASES: tuple[str, ...] = (
     "turn off the camera",
     "switch on the ai",
     "switch off the ai",
+    "ai on",
+    "ai off",
+    "switch on the mouse",
+    "switch off the mouse",
+    "mouse on",
+    "mouse off",
+    "camera on",
+    "camera off",
+    "voice on",
+    "voice off",
     "turn on the ai",
     "turn off the ai",
     "enable the ai",
     "disable the ai",
     "switch on and off the ai",
     "switch on and switch off the ai",
-    "switch on the mouse",
-    "switch off the mouse",
     "switch on and switch off the mouse",
     "enable the mouse",
     "enable mouse",
@@ -188,12 +196,18 @@ VOICE_CONTROL_PHRASES: tuple[str, ...] = (
     "open whisper english",
     "open whisper hindi",
     "open whisper hindi english",
+    "hinglish",
+    "hinglish mode",
+    "use hinglish",
     "english mode",
     "hindi mode",
     "hindi english mode",
     "bilingual mode",
     "use english",
     "use proper hindi",
+    "mini mode",
+    "go mini",
+    "open mini",
     "repository",
     "repositories",
     "open repositories",
@@ -1401,7 +1415,7 @@ class TrayVoiceController:
                                     cmd_last_partial = ptxt_clean
                                     cmd_partial_changed_at = now
                                 elif ptxt_clean not in _incomplete_prefixes:
-                                    hold_sec = 0.42 if ptxt_clean in _ambiguous_complete_prefixes else 0.18
+                                    hold_sec = 0.62 if ptxt_clean in _ambiguous_complete_prefixes else 0.18
                                     if (now - cmd_partial_changed_at) >= hold_sec:
                                         fin_res = json.loads(cmd_rec.FinalResult() or "{}")
                                         spoken_clean, avg_conf = _extract_result_text_and_conf(fin_res, fallback_text=ptxt_clean)

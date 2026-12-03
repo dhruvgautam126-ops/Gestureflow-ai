@@ -1,16 +1,121 @@
 import AVFoundation
+import Network
 import Speech
 import UIKit
 import WebKit
 
+/// Minimal loopback static server so bundled offline WebApp assets load under
+/// `http://127.0.0.1:<port>/` (guaranteed secure context for iOS camera & mic).
+final class LocalWebAppServer {
+    private let rootURL: URL
+    private let queue = DispatchQueue(label: "com.gestureflow.localweb", qos: .userInitiated)
+    private var listener: NWListener?
+    private(set) var port: UInt16 = 0
+
+    init?(bundleSubdirectory: String = "WebApp") {
+        guard let url = Bundle.main.resourceURL?.appendingPathComponent(bundleSubdirectory),
+              FileManager.default.fileExists(atPath: url.appendingPathComponent("index.html").path) else {
+            return nil
+        }
+        self.rootURL = url
+    }
+
+    func start(completion: @escaping (URL?) -> Void) {
+        do {
+            let params = NWParameters.tcp
+            params.requiredInterfaceType = .loopback
+            let l = try NWListener(using: params, on: .any)
+            self.listener = l
+            var didNotify = false
+            l.stateUpdateHandler = { [weak self] state in
+                guard let self, !didNotify else { return }
+                switch state {
+                case .ready:
+                    if let assigned = l.port?.rawValue, assigned > 0 {
+                        didNotify = true
+                        self.port = assigned
+                        completion(URL(string: "http://127.0.0.1:\(assigned)/index.html"))
+                    }
+                case .failed:
+                    didNotify = true
+                    completion(nil)
+                default:
+                    break
+                }
+            }
+            l.newConnectionHandler = { [weak self] conn in
+                self?.handle(connection: conn)
+            }
+            l.start(queue: queue)
+        } catch {
+            completion(nil)
+        }
+    }
+
+    func stop() {
+        listener?.cancel()
+        listener = nil
+    }
+
+    private func handle(connection: NWConnection) {
+        connection.start(queue: queue)
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 16384) { [weak self] data, _, _, _ in
+            guard let self else {
+                connection.cancel()
+                return
+            }
+            let reqText = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+            let firstLine = reqText.split(separator: "\r\n").first ?? ""
+            let parts = firstLine.split(separator: " ")
+            var rawPath = parts.count >= 2 ? String(parts[1]) : "/index.html"
+            if let qIdx = rawPath.firstIndex(of: "?") {
+                rawPath = String(rawPath[..<qIdx])
+            }
+            if rawPath == "/" || rawPath.isEmpty {
+                rawPath = "/index.html"
+            }
+            let relPath = rawPath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            let resolved = self.rootURL.appendingPathComponent(relPath).standardizedFileURL
+            let baseStd = self.rootURL.standardizedFileURL.path
+            guard resolved.path.hasPrefix(baseStd),
+                  let body = try? Data(contentsOf: resolved) else {
+                let notFound = Data("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8)
+                connection.send(content: notFound, completion: .contentProcessed { _ in connection.cancel() })
+                return
+            }
+            let mime = Self.mimeType(for: resolved.pathExtension.lowercased())
+            let header = "HTTP/1.1 200 OK\r\nContent-Type: \(mime)\r\nContent-Length: \(body.count)\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n"
+            var payload = Data(header.utf8)
+            payload.append(body)
+            connection.send(content: payload, completion: .contentProcessed { _ in connection.cancel() })
+        }
+    }
+
+    private static func mimeType(for ext: String) -> String {
+        switch ext {
+        case "html": return "text/html; charset=utf-8"
+        case "js": return "application/javascript; charset=utf-8"
+        case "css": return "text/css; charset=utf-8"
+        case "png": return "image/png"
+        case "jpg", "jpeg": return "image/jpeg"
+        case "svg": return "image/svg+xml"
+        case "webmanifest", "json": return "application/json; charset=utf-8"
+        case "wasm": return "application/wasm"
+        default: return "application/octet-stream"
+        }
+    }
+}
+
 /// Fullscreen iOS WKWebView host for GestureFlow AI with:
-/// - Matching 20px white AUX-dot cursor & 12 hand gestures
+/// - Offline bundled WebApp served over localhost loopback (works without internet or public GitHub Pages)
+/// - Virtual Mouse Arrow Pointer & all 12+ hand gestures
 /// - Camera & microphone WebView capture permissions (iOS 15+)
 /// - Native Speech framework voice commands ("Find", "Camera", "AI", "Mouse", "Open Wispr", etc.)
 /// - Background keep-awake & audio session support when permitted in Settings
 final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
 
     private var webView: WKWebView!
+    private var localServer: LocalWebAppServer?
     private let appURL = URL(string: "https://dhruvgautam126-ops.github.io/Gestureflow-ai/")!
 
     private var speechLocaleId: String = "en-IN"
@@ -43,11 +148,23 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         webView.uiDelegate = self
         view.addSubview(webView)
 
-        webView.load(URLRequest(url: appURL))
+        if let srv = LocalWebAppServer(bundleSubdirectory: "WebApp") {
+            self.localServer = srv
+            srv.start { [weak self] url in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    let target = url ?? self.appURL
+                    self.webView.load(URLRequest(url: target))
+                }
+            }
+        } else {
+            webView.load(URLRequest(url: appURL))
+        }
     }
 
     deinit {
         stopNativeVoice()
+        localServer?.stop()
         webView?.configuration.userContentController.removeScriptMessageHandler(forName: "gestureFlowiOS")
     }
 

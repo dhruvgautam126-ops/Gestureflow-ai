@@ -60,7 +60,7 @@
       if (clean.includes("english")) return "wispr_open:en";
       return "wispr_open";
     }
-    if (/\b(?:hindi english mode|bilingual mode|switch to hindi english|use hindi english)\b/.test(clean)) {
+    if (/\b(?:hindi english|hindi english mode|bilingual mode|switch to hindi english|use hindi english|open hindi english)\b/.test(clean)) {
       return "wispr_lang:hinglish";
     }
     if (/\b(?:hindi mode|switch to hindi|use proper hindi|use hindi|proper hindi)\b/.test(clean)) {

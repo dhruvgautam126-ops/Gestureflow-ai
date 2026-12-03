@@ -62,15 +62,20 @@ class VoiceCommandManager(
     private var speechRecognizer: SpeechRecognizer? = null
     private var speechFallbackActive: Boolean = false
     private var voskModel: Model? = null
+    private var enInModel: Model? = null
+    private var hiModel: Model? = null
     private var lastActionAt: Long = 0L
     private var lastRmsLevel: Float = 0f
+    @Volatile private var dictationStartedAt: Long = 0L
+    private var speechRetryCount: Int = 0
 
     private val commandPhrases: List<String> = listOf(
         "open whisper", "whisper open", "start whisper",
-        "close whisper", "whisper close", "stop whisper",
+        "close whisper", "whisper close", "stop whisper", "stop listening",
         "open whisper english", "open whisper hindi", "open whisper hindi english",
+        "hinglish", "hinglish mode", "use hinglish", "open hinglish",
         "english mode", "hindi mode", "hindi english mode", "bilingual mode",
-        "use english", "use proper hindi",
+        "use english", "use proper hindi", "use hindi", "use hindi english",
         "arise", "arise now", "open", "open app",
         "gesture flow arise", "arise gesture flow", "gesture flow open", "open gesture flow", "show gesture flow",
         "wake up", "wake up gesture flow",
@@ -78,28 +83,33 @@ class VoiceCommandManager(
         "hide app", "hide window", "go to tray",
         "gesture flow shadow sleep", "gesture flow sleep", "gesture flow close",
         "close gesture flow", "close the gesture flow", "hide gesture flow", "gesture flow hide",
-        "mini", "mini view", "gesture flow mini", "gesture flow mini view", "mini view gesture flow",
+        "mini", "mini view", "mini mode", "go mini", "open mini",
+        "gesture flow mini", "gesture flow mini view", "mini view gesture flow",
         "minimize", "minimize window", "minimize gesture flow",
-        "find", "find camera", "find cameras", "search camera",
+        "find", "find camera", "find cameras", "search camera", "scan camera",
         "select camera zero", "select camera one", "select camera two",
         "select camera number zero", "select camera number one", "select camera number two",
         "select the camera number zero", "select the camera number one", "select the camera number two",
         "camera zero", "camera one", "camera two",
         "camera number zero", "camera number one", "camera number two",
-        "activate camera", "activate the camera", "open camera", "open the camera",
-        "close camera", "close the camera", "deactivate camera",
+        "activate camera", "activate the camera", "open camera", "open the camera", "camera on",
+        "close camera", "close the camera", "deactivate camera", "camera off",
         "turn on camera", "turn on the camera", "turn off camera", "turn off the camera",
         "switch on the ai", "switch off the ai", "turn on the ai", "turn off the ai",
+        "ai on", "ai off", "pause ai", "resume ai",
         "enable the ai", "disable the ai", "switch on and off the ai", "switch on and switch off the ai",
         "switch on the mouse", "switch off the mouse", "switch on and switch off the mouse",
-        "enable the mouse", "enable mouse", "turn on the mouse",
-        "close the mouse", "close mouse", "disable the mouse", "turn off the mouse",
+        "mouse on", "mouse off", "mouse enable", "mouse disable",
+        "enable the mouse", "enable mouse", "turn on the mouse", "turn on mouse",
+        "close the mouse", "close mouse", "disable the mouse", "turn off the mouse", "turn off mouse",
+        "voice on", "voice off", "turn on voice", "turn off voice", "mute", "unmute",
+        "mirror on", "mirror off", "toggle mirror", "switch mirror",
         "full to full screen", "full screen", "go full screen", "enter full screen",
         "exit full screen", "exit from full screen", "leave full screen", "close full screen", "normal screen",
         "expand", "expand window", "expand the window", "maximize", "maximize window",
         "display", "open display", "display guide", "show guide", "open guide",
         "repository", "repositories", "open repositories", "open repository",
-        "open gestures", "open share drop", "open tune", "open settings", "open specs",
+        "open gestures", "show gestures", "open share drop", "open share", "open tune", "open settings", "open specs",
         "exit", "exit gesture flow", "exit app", "quit gesture flow",
         "[unk]",
     )
@@ -161,9 +171,13 @@ class VoiceCommandManager(
         }
         try {
             voskModel?.close()
+            enInModel?.close()
+            hiModel?.close()
         } catch (_: Exception) {
         }
         voskModel = null
+        enInModel = null
+        hiModel = null
     }
 
     fun setVoiceWakeEnabled(enabled: Boolean) {
@@ -218,8 +232,12 @@ class VoiceCommandManager(
         }
         val label = languageDisplayName(dictationLanguageMode)
         dictationActive = true
+        dictationStartedAt = SystemClock.uptimeMillis()
+        speechRetryCount = 0
         lastSpeechDictPartial = ""
-        if (SpeechRecognizer.isRecognitionAvailable(context)) {
+        val canUseGoogle = SpeechRecognizer.isRecognitionAvailable(context) &&
+            (dictationLanguageMode == "hinglish" || !BackgroundCursorService.isRunning)
+        if (canUseGoogle) {
             speechDictationActive = true
             if (running && !speechFallbackActive) {
                 pauseAudioForSpeech = true
@@ -254,15 +272,18 @@ class VoiceCommandManager(
         dictationActive = false
     }
 
-    private fun prepareBundledVoskModel(): File? {
+    private fun prepareBundledVoskModel(): File? =
+        prepareAssetModel("model-en-us") ?: prepareAssetModel("model-en-in")
+
+    private fun prepareAssetModel(assetName: String): File? {
         return try {
-            val entries = context.assets.list("model-en-us") ?: emptyArray()
+            val entries = context.assets.list(assetName) ?: emptyArray()
             if (entries.isEmpty()) return null
-            val outDir = File(context.filesDir, "vosk-model-en-us")
+            val outDir = File(context.filesDir, "vosk-$assetName")
             val marker = File(outDir, ".ready_v2")
             if (!marker.isFile) {
                 outDir.deleteRecursively()
-                copyAssetFolder("model-en-us", outDir)
+                copyAssetFolder(assetName, outDir)
                 marker.writeText("ok")
             }
             outDir
@@ -300,6 +321,41 @@ class VoiceCommandManager(
             ).toString()
             val closeRec = Recognizer(model, 16000f, wisprCloseJson).apply { setWords(true) }
             val dictRec = Recognizer(model, 16000f)
+            var enInRec: Recognizer? = null
+            var hiRec: Recognizer? = null
+            var lastDictRec: Recognizer = dictRec
+
+            fun selectDictRecognizer(): Recognizer {
+                return when (dictationLanguageMode) {
+                    "hi" -> {
+                        if (hiRec == null) {
+                            val dir = prepareAssetModel("model-hi")
+                            if (dir != null) {
+                                try {
+                                    hiModel = Model(dir.absolutePath)
+                                    hiRec = Recognizer(hiModel!!, 16000f)
+                                } catch (_: Exception) {
+                                }
+                            }
+                        }
+                        hiRec ?: dictRec
+                    }
+                    "en" -> {
+                        if (enInRec == null) {
+                            val dir = prepareAssetModel("model-en-in")
+                            if (dir != null) {
+                                try {
+                                    enInModel = Model(dir.absolutePath)
+                                    enInRec = Recognizer(enInModel!!, 16000f)
+                                } catch (_: Exception) {
+                                }
+                            }
+                        }
+                        enInRec ?: dictRec
+                    }
+                    else -> enInRec ?: dictRec
+                }
+            }
 
             val minBuf = AudioRecord.getMinBufferSize(
                 16000,
@@ -395,6 +451,11 @@ class VoiceCommandManager(
                 lastRmsLevel = rms
 
                 val now = SystemClock.uptimeMillis()
+                val activeDictRec = if (dictationActive) selectDictRecognizer() else lastDictRec
+                if (activeDictRec !== lastDictRec && dictationActive) {
+                    activeDictRec.reset()
+                    lastDictRec = activeDictRec
+                }
                 if (dictationActive && !dictActivePrev) {
                     dictActivePrev = true
                     dictationParts.clear()
@@ -402,12 +463,12 @@ class VoiceCommandManager(
                     dictLastActivity = now
                     cmdRec.reset()
                     closeRec.reset()
-                    dictRec.reset()
+                    activeDictRec.reset()
                 } else if (!dictationActive && dictActivePrev) {
                     dictActivePrev = false
-                    val tail = extractPlainText(dictRec.finalResult)
+                    val tail = extractPlainText(activeDictRec.finalResult)
                     commitDictation(dictationParts, tail.ifBlank { lastDictPartial }, reason = false)
-                    dictRec.reset()
+                    activeDictRec.reset()
                     closeRec.reset()
                     cmdRec.reset()
                     continue
@@ -415,8 +476,8 @@ class VoiceCommandManager(
 
                 if (dictationActive) {
                     if (rms >= 0.02f) dictLastActivity = now
-                    if (dictRec.acceptWaveForm(shortBuf, read)) {
-                        val seg = extractPlainText(dictRec.result)
+                    if (activeDictRec.acceptWaveForm(shortBuf, read)) {
+                        val seg = extractPlainText(activeDictRec.result)
                         if (seg.isNotBlank()) {
                             dictLastActivity = now
                             lastDictPartial = ""
@@ -427,14 +488,14 @@ class VoiceCommandManager(
                             dictationParts.add(seg)
                         }
                     } else {
-                        val ptxt = extractPlainPartial(dictRec.partialResult)
+                        val ptxt = extractPlainPartial(activeDictRec.partialResult)
                         if (ptxt.isNotBlank()) {
                             if (ptxt != lastDictPartial) {
                                 lastDictPartial = ptxt
                                 dictLastActivity = now
                             }
                             if (hasCloseWisprSuffix(ptxt)) {
-                                val tail = extractPlainText(dictRec.finalResult)
+                                val tail = extractPlainText(activeDictRec.finalResult)
                                 commitDictation(dictationParts, tail.ifBlank { ptxt }, reason = true)
                                 continue
                             }
@@ -447,13 +508,13 @@ class VoiceCommandManager(
                     val closeFinal = closeRec.acceptWaveForm(shortBuf, read)
                     val closeTxt = if (closeFinal) extractPlainText(closeRec.result) else extractPlainPartial(closeRec.partialResult)
                     if (closeTxt.isNotBlank() && parseVoicePhrase(closeTxt, 0.95f, 0.22f) == "wispr_close") {
-                        val tail = extractPlainText(dictRec.finalResult)
+                        val tail = extractPlainText(activeDictRec.finalResult)
                         commitDictation(dictationParts, tail.ifBlank { lastDictPartial }, reason = true)
                         continue
                     }
 
                     if ((now - dictLastActivity) >= 6000L) {
-                        val tail = extractPlainText(dictRec.finalResult)
+                        val tail = extractPlainText(activeDictRec.finalResult)
                         commitDictation(dictationParts, tail.ifBlank { lastDictPartial }, reason = false)
                     }
                     continue
@@ -477,7 +538,7 @@ class VoiceCommandManager(
                             cmdLastPartial = ptxt
                             cmdPartialChangedAt = now
                         } else if (!incompletePrefixes.contains(ptxt)) {
-                            val holdMs = if (ambiguousCompletePrefixes.contains(ptxt)) 260L else 120L
+                            val holdMs = if (ambiguousCompletePrefixes.contains(ptxt)) 700L else 180L
                             if ((now - cmdPartialChangedAt) >= holdMs) {
                                 val (t, c) = extractResultAndConf(cmdRec.finalResult, ptxt)
                                 spokenClean = t
@@ -486,7 +547,7 @@ class VoiceCommandManager(
                                 isFinal = true
                             }
                         }
-                    } else if (cmdLastPartial.isNotEmpty() && (now - cmdPartialChangedAt) >= 1200L) {
+                    } else if (cmdLastPartial.isNotEmpty() && (now - cmdPartialChangedAt) >= 1400L) {
                         cmdRec.reset()
                         cmdLastPartial = ""
                     }
@@ -498,16 +559,21 @@ class VoiceCommandManager(
                     continue
                 }
 
+                // Ignore bare single-word "open" / "show" while MainActivity is already open
+                // so multi-word commands like "open camera" / "open whisper" never get swallowed.
                 val wordCount = spokenClean.split(" ").size
                 val minConf = when {
-                    spokenClean == "exit" || spokenClean == "quit" -> 0.55f
-                    highConfSingleWords.contains(spokenClean) -> 0.45f
-                    ambiguousCompletePrefixes.contains(spokenClean) -> 0.34f
-                    wordCount == 1 -> 0.32f
-                    else -> 0.24f
+                    spokenClean == "exit" || spokenClean == "quit" -> 0.50f
+                    highConfSingleWords.contains(spokenClean) -> 0.42f
+                    ambiguousCompletePrefixes.contains(spokenClean) -> 0.36f
+                    wordCount == 1 -> 0.30f
+                    else -> 0.22f
                 }
 
-                val action = parseVoicePhrase(spokenClean, avgConf, minConf)
+                var action = parseVoicePhrase(spokenClean, avgConf, minConf)
+                if (action == "show" && MainActivity.isForegroundActive && spokenClean == "open") {
+                    action = null
+                }
                 cmdRec.reset()
                 if (action == null) continue
 
@@ -553,6 +619,8 @@ class VoiceCommandManager(
             cmdRec.close()
             closeRec.close()
             dictRec.close()
+            try { enInRec?.close() } catch (_: Exception) {}
+            try { hiRec?.close() } catch (_: Exception) {}
         } catch (_: Exception) {
             if (running) {
                 mainHandler.post { startAndroidSpeechFallback() }
@@ -586,15 +654,21 @@ class VoiceCommandManager(
                 override fun onEndOfSpeech() {}
                 override fun onError(error: Int) {
                     if (speechDictationActive) {
-                        val isOfflineOrAudioErr =
-                            error == SpeechRecognizer.ERROR_NETWORK ||
-                                error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT ||
-                                error == SpeechRecognizer.ERROR_SERVER ||
-                                error == SpeechRecognizer.ERROR_AUDIO
-                        if (isOfflineOrAudioErr && !speechFallbackActive) {
+                        val elapsed = SystemClock.uptimeMillis() - dictationStartedAt
+                        val isTransient =
+                            error == SpeechRecognizer.ERROR_NO_MATCH ||
+                                error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
+                                error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
+                                error == SpeechRecognizer.ERROR_CLIENT
+                        if (isTransient && elapsed < 5200L && speechRetryCount < 3 && lastSpeechDictPartial.isBlank()) {
+                            speechRetryCount += 1
+                            mainHandler.postDelayed({ if (running && speechDictationActive) launchSpeechPass() }, 180L)
+                            return
+                        }
+                        if (!speechFallbackActive && voskModel != null && error != SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS && lastSpeechDictPartial.isBlank()) {
                             speechDictationActive = false
                             pauseAudioForSpeech = false
-                            listener.onWisprState(true, "Listening Offline (Vosk)…", 0f)
+                            listener.onWisprState(true, "Listening Offline (Vosk · ${languageDisplayName(dictationLanguageMode)})…", 0f)
                             return
                         }
                         val partial = lastSpeechDictPartial.trim()
@@ -791,14 +865,20 @@ class VoiceCommandManager(
     }
 
     private fun normalizeAndBoostMic(samples: ShortArray, len: Int): Float {
+        if (len <= 0) return 0f
+        var meanSum = 0L
+        for (i in 0 until len) meanSum += samples[i].toInt()
+        val dcOffset = (meanSum / len).toInt()
         var peak = 0
         var sumSq = 0.0
         for (i in 0 until len) {
-            val v = kotlin.math.abs(samples[i].toInt())
+            val centered = (samples[i].toInt() - dcOffset).coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+            samples[i] = centered.toShort()
+            val v = kotlin.math.abs(centered)
             if (v > peak) peak = v
         }
         // Gently amplify quiet Android phone/tablet mic frames before Vosk sees them
-        val gain = if (peak in 180..4499) (5200f / peak).coerceAtMost(3.2f) else 1f
+        val gain = if (peak in 80..5800) (6200f / peak).coerceAtMost(4.2f) else 1f
         for (i in 0 until len) {
             val raw = if (gain > 1.05f) {
                 (samples[i] * gain).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).also {
@@ -811,7 +891,7 @@ class VoiceCommandManager(
             sumSq += norm * norm
         }
         val rms = sqrt(sumSq / len.coerceAtLeast(1))
-        if (rms < 0.002f) return 0f
+        if (rms < 0.0018f) return 0f
         return min(1f, (rms.toFloat() * 8f).pow(0.75f))
     }
 
@@ -867,7 +947,7 @@ class VoiceCommandManager(
                 }
             }
 
-            if (norm == "hindi english mode" || norm == "bilingual mode" || norm == "switch to hindi english" || norm == "use hindi english") {
+            if (norm == "hindi english" || norm == "hindi english mode" || norm == "bilingual mode" || norm == "switch to hindi english" || norm == "use hindi english" || norm == "open hindi english") {
                 return "wispr_lang:hinglish"
             }
             if (norm == "hindi mode" || norm == "switch to hindi" || norm == "use proper hindi" || norm == "use hindi") {
@@ -875,6 +955,23 @@ class VoiceCommandManager(
             }
             if (norm == "english mode" || norm == "switch to english" || norm == "use english" || norm == "indian english") {
                 return "wispr_lang:en"
+            }
+
+            if (words.contains("voice")) {
+                val on = words.any { it in setOf("on", "enable", "start", "activate", "unmute") }
+                val off = words.any { it in setOf("off", "disable", "stop", "mute") }
+                if (on) return "voice_on"
+                if (off) return "voice_off"
+            }
+            if (norm == "mute" || norm == "unmute") {
+                return if (norm == "mute") "voice_off" else "voice_on"
+            }
+            if (words.contains("mirror")) {
+                val on = words.any { it in setOf("on", "enable") }
+                val off = words.any { it in setOf("off", "disable") }
+                if (on) return "mirror_on"
+                if (off) return "mirror_off"
+                return "mirror_toggle"
             }
 
             if (words.contains("camera")) {
@@ -892,8 +989,8 @@ class VoiceCommandManager(
             if (norm.contains("search camera") || norm.contains("scan camera")) return "camera_find"
 
             if (words.contains("ai")) {
-                val on = words.any { it in setOf("on", "enable", "start", "activate") }
-                val off = words.any { it in setOf("off", "disable", "stop", "deactivate") }
+                val on = words.any { it in setOf("on", "enable", "start", "activate", "resume") }
+                val off = words.any { it in setOf("off", "disable", "stop", "deactivate", "pause") }
                 if ((on && off) || words.contains("toggle")) return "ai_toggle"
                 if (on) return "ai_on"
                 if (off) return "ai_off"
@@ -918,10 +1015,11 @@ class VoiceCommandManager(
 
             if (words.contains("display") || words.contains("guide")) return "guide_open"
             if (words.any { it in setOf("repository", "repositories", "repo") }) return "repo_open"
-            if (words.contains("open") && words.contains("gestures")) return "tab_gestures"
-            if (words.contains("open") && words.contains("share")) return "tab_share"
-            if (words.contains("open") && words.contains("tune")) return "tab_tune"
-            if (words.contains("open") && (words.contains("settings") || words.contains("specs"))) return "tab_specs"
+            val hasOpenOrShow = words.contains("open") || words.contains("show")
+            if (hasOpenOrShow && words.contains("gestures")) return "tab_gestures"
+            if (hasOpenOrShow && words.contains("share")) return "tab_share"
+            if (hasOpenOrShow && words.contains("tune")) return "tab_tune"
+            if (hasOpenOrShow && (words.contains("settings") || words.contains("specs"))) return "tab_specs"
 
             if (words.any { it in setOf("mini", "minimize") }) return "mini"
             if (words.contains("exit") || (words.contains("quit") && (words.contains("gestureflow") || words.size <= 2))) return "exit"

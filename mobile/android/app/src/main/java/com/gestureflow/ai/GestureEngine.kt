@@ -6,8 +6,12 @@ import android.graphics.Canvas
 import android.graphics.Matrix
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.hardware.display.DisplayManager
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.Surface
+import android.view.WindowManager
 import androidx.camera.core.AspectRatio
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
@@ -79,6 +83,21 @@ class GestureEngine(
     @Volatile var scrollSpeed: Float = 1.25f     // 0.5 .. 3.0
 
     private var cameraProvider: ProcessCameraProvider? = null
+    private var boundPreview: Preview? = null
+    private var boundAnalysis: ImageAnalysis? = null
+    private var lastPreviewRef: java.lang.ref.WeakReference<PreviewView>? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var displayManager: DisplayManager? = null
+    private var displayListenerRegistered: Boolean = false
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) {}
+        override fun onDisplayRemoved(displayId: Int) {}
+        override fun onDisplayChanged(displayId: Int) {
+            if (cameraRunning) {
+                mainHandler.post { updateTargetRotation() }
+            }
+        }
+    }
     private var recognizer: GestureRecognizer? = null
     private val analysisExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private var reusableBitmap: Bitmap? = null
@@ -102,6 +121,7 @@ class GestureEngine(
     private var dragStartY: Float = 0.5f
     private var lastRightClickAt: Long = 0L
     private var lastDoubleClickAt: Long = 0L
+    private var lastThumbTapAt: Long = 0L
     private var lastExtraActionAt: Long = 0L
     private var lastPalmY: Float? = null
     private var smoothedLandmarks: MutableList<Pair<Float, Float>>? = null
@@ -172,7 +192,32 @@ class GestureEngine(
         }
     }
 
+    @Suppress("DEPRECATION")
+    private fun resolveDisplayRotation(previewView: PreviewView?): Int {
+        previewView?.display?.rotation?.let { return it }
+        val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+        return wm?.defaultDisplay?.rotation ?: Surface.ROTATION_0
+    }
+
+    fun updateTargetRotation(explicitRotation: Int? = null) {
+        val rot = explicitRotation ?: resolveDisplayRotation(lastPreviewRef?.get())
+        try {
+            boundPreview?.targetRotation = rot
+            boundAnalysis?.targetRotation = rot
+        } catch (_: Exception) {
+        }
+    }
+
     fun startCamera(lifecycleOwner: LifecycleOwner, previewView: PreviewView) {
+        lastPreviewRef = java.lang.ref.WeakReference(previewView)
+        if (!displayListenerRegistered) {
+            displayManager = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+            try {
+                displayManager?.registerDisplayListener(displayListener, mainHandler)
+                displayListenerRegistered = true
+            } catch (_: Exception) {
+            }
+        }
         val future = ProcessCameraProvider.getInstance(context)
         future.addListener({
             try {
@@ -181,8 +226,7 @@ class GestureEngine(
                 if (aiEnabled) {
                     ensureRecognizer()
                 }
-                @Suppress("DEPRECATION")
-                val targetRot = previewView.display?.rotation ?: Surface.ROTATION_0
+                val targetRot = resolveDisplayRotation(previewView)
                 @Suppress("DEPRECATION")
                 val preview = Preview.Builder()
                     .setTargetAspectRatio(AspectRatio.RATIO_4_3)
@@ -211,6 +255,8 @@ class GestureEngine(
                 lastSelectedIsFront = (currentCamera.lensFacing == CameraCharacteristics.LENS_FACING_FRONT)
 
                 provider.unbindAll()
+                boundPreview = preview
+                boundAnalysis = analysis
                 provider.bindToLifecycle(lifecycleOwner, selector, preview, analysis)
                 cameraRunning = true
                 fpsFrameCount = 0
@@ -225,6 +271,8 @@ class GestureEngine(
 
     fun stopCamera() {
         cameraRunning = false
+        boundPreview = null
+        boundAnalysis = null
         try {
             cameraProvider?.unbindAll()
         } catch (_: Exception) {
@@ -237,6 +285,13 @@ class GestureEngine(
 
     fun close() {
         stopCamera()
+        if (displayListenerRegistered) {
+            try {
+                displayManager?.unregisterDisplayListener(displayListener)
+            } catch (_: Exception) {
+            }
+            displayListenerRegistered = false
+        }
         try {
             recognizer?.close()
         } catch (_: Exception) {
@@ -369,7 +424,7 @@ class GestureEngine(
             if (hIdx == 0) {
                 primaryGesture = gesture
                 primaryLabel = actionText
-                isPinchingNow = (gesture == "PINCH" || pinchRatio < 0.052f)
+                isPinchingNow = (gesture == "PINCH")
 
                 val smoothed = applySmoothing(pts)
                 val tipXRaw = smoothed[8].first
@@ -380,7 +435,7 @@ class GestureEngine(
                 val mappedX = (0.5f + (rawX - 0.5f) * (sensitivity * 1.45f)).coerceIn(0.008f, 0.992f)
                 val mappedY = (0.5f + (tipYRaw - 0.45f) * (sensitivity * 1.55f)).coerceIn(0.008f, 0.992f)
                 val alpha = (1f - smoothing).coerceIn(0.14f, 0.90f)
-                if (gesture != "FIST") {
+                if (gesture !in setOf("FIST", "OPEN_PALM", "FIVE", "THUMBS_UP", "THUMBS_DOWN", "ROCK", "CALL_ME")) {
                     smoothCursorX += (mappedX - smoothCursorX) * alpha
                     smoothCursorY += (mappedY - smoothCursorY) * alpha
                 }
@@ -411,6 +466,10 @@ class GestureEngine(
                         pinchClickSent = false
                     }
 
+                    if (gesture == "THUMB_TAP" && (now - lastThumbTapAt) > 620L) {
+                        leftClick = true
+                        lastThumbTapAt = now
+                    }
                     if (gesture == "OK_SIGN" && (now - lastDoubleClickAt) > 650L) {
                         doubleClick = true
                         lastDoubleClickAt = now
@@ -471,7 +530,7 @@ class GestureEngine(
                     points = if (hIdx == 0 && smoothedLandmarks != null) smoothedLandmarks!! else pts,
                     gesture = gesture,
                     actionLabel = actionText,
-                    isPinching = pinchRatio < 0.052f,
+                    isPinching = pinchRatio < 0.23f,
                 )
             )
         }
@@ -520,10 +579,13 @@ class GestureEngine(
         val ringUp = lms[16].y() < lms[14].y() - 0.02f
         val pinkyUp = lms[20].y() < lms[18].y() - 0.02f
         val thumbIndexDist = hypot(lms[4].x() - lms[8].x(), lms[4].y() - lms[8].y())
+        val thumbIndexPipDist = hypot(lms[4].x() - lms[6].x(), lms[4].y() - lms[6].y())
         val palmScale = hypot(lms[0].x() - lms[9].x(), lms[0].y() - lms[9].y()).coerceAtLeast(0.08f)
         val normPinch = thumbIndexDist / (palmScale * 2.2f)
         val thumbTucked = hypot(lms[4].x() - lms[9].x(), lms[4].y() - lms[9].y()) < palmScale * 0.58f
+        val countUp = listOf(indexUp, middleUp, ringUp, pinkyUp).count { it }
 
+        // Check exact multi-finger & thumb geometries FIRST so generic canned labels never shadow THREE/FOUR/CALL_ME/ROCK/THUMB_TAP
         if (normPinch < 0.22f && middleUp && ringUp && pinkyUp) {
             return Triple("OK_SIGN", "Double Click / Open", normPinch)
         }
@@ -533,9 +595,25 @@ class GestureEngine(
         if (indexUp && !middleUp && !ringUp && pinkyUp) {
             return Triple("ROCK", "Play / Pause Media", normPinch)
         }
-        if (indexUp && middleUp && ringUp && pinkyUp && thumbTucked) {
-            return Triple("FOUR", "Next Page / Swipe", normPinch)
+        if (!indexUp && !middleUp && !ringUp && pinkyUp) {
+            return Triple("CALL_ME", "Switch App", normPinch)
         }
+        if (indexUp && middleUp && ringUp && !pinkyUp) {
+            return Triple("THREE", "Swipe Prev / Back", normPinch)
+        }
+        if (indexUp && middleUp && ringUp && pinkyUp && thumbTucked) {
+            return Triple("FOUR", "Swipe Next / Tab", normPinch)
+        }
+        if (indexUp && !middleUp && !ringUp && !pinkyUp && thumbIndexPipDist < palmScale * 0.45f) {
+            return Triple("THUMB_TAP", "Left Click", normPinch)
+        }
+        if (countUp == 0 && lms[4].y() < lms[3].y() - 0.032f && lms[4].y() < lms[5].y() - 0.015f) {
+            return Triple("THUMBS_UP", "Volume +", normPinch)
+        }
+        if (countUp == 0 && lms[4].y() > lms[3].y() + 0.032f && lms[4].y() > lms[5].y() + 0.015f) {
+            return Triple("THUMBS_DOWN", "Volume -", normPinch)
+        }
+
         val mappedCanned = when (cannedName) {
             "Closed_Fist" -> "FIST" to "Pause Cursor"
             "Open_Palm" -> "OPEN_PALM" to "Scroll Page"
@@ -550,16 +628,11 @@ class GestureEngine(
             return Triple(mappedCanned.first, mappedCanned.second, normPinch)
         }
 
-        val countUp = listOf(indexUp, middleUp, ringUp, pinkyUp).count { it }
         return when {
             indexUp && !middleUp && !ringUp && !pinkyUp -> Triple("INDEX_POINT", "Move Virtual Mouse", normPinch)
             indexUp && middleUp && !ringUp && !pinkyUp -> Triple("TWO_FINGER", "Right Click / Back", normPinch)
-            indexUp && middleUp && ringUp && !pinkyUp -> Triple("THREE", "Previous / Back", normPinch)
             indexUp && middleUp && ringUp && pinkyUp -> Triple("OPEN_PALM", "Scroll Page", normPinch)
-            countUp == 0 && lms[4].y() < lms[3].y() - 0.025f -> Triple("THUMBS_UP", "Volume +", normPinch)
-            countUp == 0 && lms[4].y() > lms[3].y() + 0.025f -> Triple("THUMBS_DOWN", "Volume -", normPinch)
             countUp == 0 -> Triple("FIST", "Pause Cursor", normPinch)
-            !indexUp && !middleUp && !ringUp && pinkyUp -> Triple("CALL_ME", "Switch App", normPinch)
             else -> Triple("FIVE", "Open Hand Scroll", normPinch)
         }
     }

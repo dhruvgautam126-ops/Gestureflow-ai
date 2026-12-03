@@ -9,6 +9,8 @@ targets:
     platform: iOS
     sources:
       - GestureFlowAI
+      - path: WebApp
+        type: folder
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.gestureflow.ai

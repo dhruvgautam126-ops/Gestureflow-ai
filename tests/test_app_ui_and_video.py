@@ -1178,6 +1178,34 @@ class TestOfflineVoiceAndTray(unittest.TestCase):
         engine = WhisperDictationEngine()
         self.assertTrue(engine.is_available())
 
+    def test_cross_platform_voice_grammar_virtual_mouse_and_mini_pip_parity(self) -> None:
+        from pathlib import Path
+        from gestureflow_ai.tray_and_voice import build_vosk_command_grammar
+
+        grammar = set(build_vosk_command_grammar())
+        for phrase in ("mouse on", "mouse off", "ai on", "ai off", "camera on", "camera off", "hinglish", "hinglish mode", "mini mode"):
+            self.assertIn(phrase, grammar)
+        self.assertEqual(parse_voice_phrase("mouse on", 0.90), "mouse_on")
+        self.assertEqual(parse_voice_phrase("mouse off", 0.90), "mouse_off")
+        self.assertEqual(parse_voice_phrase("ai on", 0.90), "ai_on")
+        self.assertEqual(parse_voice_phrase("ai off", 0.90), "ai_off")
+        self.assertEqual(parse_voice_phrase("hinglish mode", 0.90), "wispr_lang:hinglish")
+        self.assertEqual(parse_voice_phrase("mini mode", 0.90), "mini")
+
+        root = get_app_root()
+        web_html = (root / "web" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("cursor-arrow-svg", web_html)
+        self.assertIn("mini-wispr-bar", web_html)
+        self.assertIn("mini-caption-strip", web_html)
+        ios_vc = (root / "mobile" / "ios" / "GestureFlowAI" / "ViewController.swift").read_text(encoding="utf-8")
+        self.assertIn("LocalWebAppServer", ios_vc)
+        kt_dir = root / "mobile" / "android" / "app" / "src" / "main" / "java" / "com" / "gestureflow" / "ai"
+        self.assertTrue((kt_dir / "VirtualMouseCursorView.kt").is_file())
+        self.assertTrue((kt_dir / "GestureFlowRuntime.kt").is_file())
+        kt_voice = (kt_dir / "VoiceCommandManager.kt").read_text(encoding="utf-8")
+        self.assertIn("model-hi", kt_voice)
+        self.assertIn("model-en-in", kt_voice)
+
 
 if __name__ == "__main__":
     unittest.main()

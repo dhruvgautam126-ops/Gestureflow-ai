@@ -7,10 +7,13 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.database.Cursor
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.provider.Settings
@@ -97,6 +100,8 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
     private var latestLatencyMs: Int = 0
     private var latestFps: Float = 0f
     private var currentVoiceStatus: String = "Initializing Voice…"
+    private var lastIsTabletWide: Boolean = false
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private val prefs by lazy { getSharedPreferences("gestureflow_prefs", Context.MODE_PRIVATE) }
 
@@ -133,10 +138,29 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
         GestureFlowRuntime.registerClient(this)
 
         setContentView(buildRootWorkspace())
+        lastIsTabletWide = resources.configuration.screenWidthDp >= 680
         refreshCameraSpinner()
         selectTab("tune")
         updateButtonStates()
         requestNeededPermissions()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        gestureEngine.updateTargetRotation()
+        val nowWide = newConfig.screenWidthDp >= 680
+        if (nowWide != lastIsTabletWide) {
+            lastIsTabletWide = nowWide
+            val prevTab = activeTabKey
+            setContentView(buildRootWorkspace())
+            refreshCameraSpinner()
+            selectTab(prevTab)
+            updateButtonStates()
+            updateSpecsAndBadges()
+            if (hasPerm(Manifest.permission.CAMERA) && gestureEngine.isCameraRunning()) {
+                gestureEngine.startCamera(this, previewView)
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -601,7 +625,7 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
             prefs.edit().putFloat("scrollSpeed", gestureEngine.scrollSpeed).apply()
         }
 
-        accessStatusBtn = makePillButton("Enable System-Wide White Cursor (Accessibility)") {
+        accessStatusBtn = makePillButton("Enable System-Wide Virtual Mouse (Accessibility)") {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
         col.addView(accessStatusBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40f)).apply { topMargin = dp(8f) })
@@ -633,17 +657,17 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
         val scroll = ScrollView(this)
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val items = listOf(
-            "INDEX_POINT (1 Finger)" to "Move the floating white cursor dot seamlessly",
-            "PINCH (Thumb + Index)" to "Left Click & Hold Drag anywhere on screen",
+            "INDEX_POINT (1 Finger)" to "Move the Virtual Mouse Arrow pointer freely across the screen",
+            "PINCH / THUMB_TAP" to "Left Click & Hold Drag anywhere on screen",
             "TWO_FINGER / PEACE (2 Fingers)" to "Right Click / Android System Back navigation",
             "OK_SIGN (Circle + 3 Fingers)" to "Double-Click / Open item",
             "OPEN_PALM (5 Fingers)" to "Move palm smoothly Up/Down to Scroll pages",
             "FIST (Closed Hand)" to "Pause cursor movement immediately",
-            "THUMBS_UP / THUMBS_DOWN" to "Approve / Undo or Next / Previous",
-            "THREE / CALL_ME / ROCK" to "Swipe, Switch App, or Play / Pause Media",
+            "THUMBS_UP / THUMBS_DOWN" to "Volume + / Volume -",
+            "THREE / FOUR / CALL_ME / ROCK" to "Swipe Prev / Swipe Next / Switch App / Play-Pause Media",
             "VOICE WAKE ('arise', 'open')" to "Bring GestureFlow AI to front from Shadow Sleep",
             "VOICE SLEEP ('shadow sleep', 'close')" to "Hide to 24/7 Background Service (voice stays ON)",
-            "VOICE CONTROLS" to "'find', 'camera 0/1', 'activate camera', 'enable the mouse', 'close the mouse', 'switch on/off the ai', 'full screen', 'exit full screen', 'expand', 'open wispr', 'close wispr'",
+            "VOICE CONTROLS" to "'find', 'camera 0/1', 'activate camera', 'mouse on/off', 'ai on/off', 'mirror on/off', 'voice on/off', 'full screen', 'exit full screen', 'expand', 'mini', 'open wispr', 'hinglish / hindi / english mode', 'close wispr'",
         )
         for ((title, desc) in items) {
             val row = LinearLayout(this).apply {
@@ -751,7 +775,7 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
                 
                 • 100% On-Device Vision: Bundles Google MediaPipe gesture_recognizer.task right inside this APK (no internet required).
                 • Offline Voice + OpenWhispr: Understands full desktop wake, window, camera, AI, mouse, fullscreen, and OpenWhispr dictation commands natively.
-                • Smart Touchless White Cursor Dot: Automatically shown on mobile & tablet screens and hidden if a hardware mouse is attached.
+                • Virtual Mouse Arrow Pointer: Full-screen Android Virtual Mouse arrow moves freely outside the video box across apps (auto-hidden when a physical mouse is attached).
                 • Cross-Device Air-Grab Share Drop: Transfers files between your Android Phone/Tablet and Windows/Mac laptop directly over Wi-Fi.
             """.trimIndent()
             setTextColor(MonochromeTheme.INK_PRIMARY)
@@ -850,6 +874,7 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
             }
         }
         gestureEngine.mouseEnabled = enable
+        prefs.edit().putBoolean("mouseEnabled", enable).apply()
         if (enable) {
             if (Settings.canDrawOverlays(this)) {
                 BackgroundCursorService.start(this, showMini = false)
@@ -876,8 +901,12 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
         if (Settings.canDrawOverlays(this)) {
             GestureFlowRuntime.miniModeActive = true
             BackgroundCursorService.start(this, showMini = true)
-            moveTaskToBack(true)
             setNotice("Floating Mini Video + OpenWhispr + Captions active over other apps.")
+            mainHandler.postDelayed({
+                if (!isFinishing && !isDestroyed && GestureFlowRuntime.miniModeActive) {
+                    moveTaskToBack(true)
+                }
+            }, 90L)
         } else {
             AlertDialog.Builder(this)
                 .setTitle("Enable Floating Over-App Overlay")
@@ -1005,7 +1034,7 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
         val overlayOn = Settings.canDrawOverlays(this)
         val bgOn = BackgroundCursorService.isRunning
 
-        accessStatusBtn?.text = if (accessOn) "Accessibility System Cursor: ON" else "Enable System-Wide White Cursor (Accessibility)"
+        accessStatusBtn?.text = if (accessOn) "Accessibility System Cursor: ON" else "Enable System-Wide Virtual Mouse (Accessibility)"
         overlayStatusBtn?.text = if (overlayOn) "Floating Mini Bubble Overlay: ON" else "Enable Floating Mini Bubble Overlay"
         bgToggleBtn?.text = if (bgOn) "Stop 24/7 Background Service" else "Start 24/7 Background Service"
 
@@ -1014,7 +1043,7 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
             • Camera Input: ${gestureEngine.currentCameraLabel()} (${if (gestureEngine.isCameraRunning()) "Streaming" else "Off"})
             • Camera FPS: ${String.format(Locale.US, "%.1f", latestFps)} FPS  ·  AI Latency: ${latestLatencyMs} ms
             • Voice AI Engine: $currentVoiceStatus
-            • Hardware Mouse Connected: ${if (hwMouse) "YES (White dot auto-hidden)" else "NO (Touchscreen -> White cursor dot active)"}
+            • Hardware Mouse Connected: ${if (hwMouse) "YES (Virtual cursor auto-hidden)" else "NO (Touchscreen -> Virtual Mouse Arrow active)"}
             • System Accessibility Control: ${if (accessOn) "CONNECTED (Whole-phone tap/scroll active)" else "Off (Tap button in Tune & Live to enable)"}
             • Floating Mini Bubble: ${if (overlayOn) "PERMITTED" else "Off"}
             • LAN Wi-Fi IP: ${airGrabManager.localWifiIp()}:${LanAirGrabManager.SHARE_PORT}
@@ -1146,7 +1175,9 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
         }
         if (kotlin.math.abs(scrollDeltaY) > 12f) {
             if (!GestureFlowAccessibilityService.scrollBy(scrollDeltaY)) {
-                mainScrollView?.smoothScrollBy(0, -scrollDeltaY.toInt() / 3)
+                val dyPx = -scrollDeltaY.toInt() / 3
+                mainScrollView?.smoothScrollBy(0, dyPx)
+                (tabPanels[activeTabKey] as? ScrollView)?.smoothScrollBy(0, dyPx)
             }
         }
         when (extraAction) {
@@ -1164,14 +1195,14 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
             }
             "SWIPE_PREV" -> {
                 if (!GestureFlowAccessibilityService.swipeHorizontal(false)) {
-                    val keys = listOf("tune", "gestures", "share", "specs")
+                    val keys = listOf("tune", "gestures", "share", "specs", "expo")
                     val idx = (keys.indexOf(activeTabKey) - 1 + keys.size) % keys.size
                     selectTab(keys[idx])
                 }
             }
             "SWIPE_NEXT" -> {
                 if (!GestureFlowAccessibilityService.swipeHorizontal(true)) {
-                    val keys = listOf("tune", "gestures", "share", "specs")
+                    val keys = listOf("tune", "gestures", "share", "specs", "expo")
                     val idx = (keys.indexOf(activeTabKey) + 1) % keys.size
                     selectTab(keys[idx])
                 }
@@ -1229,6 +1260,26 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
             }
             action == "camera_on" -> toggleCamera(true)
             action == "camera_off" -> toggleCamera(false)
+            action == "voice_on" -> {
+                voiceManager.setVoiceWakeEnabled(true)
+                updateButtonStates()
+            }
+            action == "voice_off" -> {
+                voiceManager.setVoiceWakeEnabled(false)
+                updateButtonStates()
+            }
+            action == "mirror_on" -> {
+                gestureEngine.mirrorPreview = true
+                updateButtonStates()
+            }
+            action == "mirror_off" -> {
+                gestureEngine.mirrorPreview = false
+                updateButtonStates()
+            }
+            action == "mirror_toggle" -> {
+                gestureEngine.mirrorPreview = !gestureEngine.mirrorPreview
+                updateButtonStates()
+            }
             action == "ai_on" -> toggleAi(true)
             action == "ai_off" -> toggleAi(false)
             action == "ai_toggle" -> toggleAi(!gestureEngine.aiEnabled)
