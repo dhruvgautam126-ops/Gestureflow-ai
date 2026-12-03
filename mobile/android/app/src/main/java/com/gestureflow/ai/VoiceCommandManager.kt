@@ -1057,6 +1057,7 @@ class VoiceCommandManager(
             s = s.replace(closePattern, "").trim()
             if (mode == "en" || mode == "hinglish") {
                 s = s.replace(Regex("\\b(?:drove\\s+them|dhruv\\s+gotham|dhruv\\s+gautham|drew\\s+gotham|dhruv\\s+got\\s+them)\\b", RegexOption.IGNORE_CASE), "Dhruv Gautam")
+                    .replace(Regex("\\b(?:vansh\\s+chaudhary|once\\s+chaudhary|vansh\\s+choudhary|vansh\\s+chaudhry)\\b", RegexOption.IGNORE_CASE), "Vansh Chaudhary")
                     .replace(Regex("\\b(?:or|of)\\s+(?:just\\s+airflow|jest\\s+airflow|chest\\s+airflow|just\\s+air\\s+flow|gesture\\s*flow)(?:\\s+(?:ai|a\\s+i|a\\s+clause|a))?\\b", RegexOption.IGNORE_CASE), "of GestureFlow AI")
                     .replace(Regex("\\b(?:just\\s+airflow|jest\\s+airflow|chest\\s+airflow|just\\s+air\\s+flow|gesture\\s*flow)(?:\\s+(?:ai|a\\s+i|a\\s+clause))?\\b", RegexOption.IGNORE_CASE), "GestureFlow AI")
                     .replace(Regex("\\b(?:open\\s+(?:wispr|whisper|vesper|with\\s+spear))\\b", RegexOption.IGNORE_CASE), "OpenWhispr")

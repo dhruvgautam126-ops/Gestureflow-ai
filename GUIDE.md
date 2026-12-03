@@ -1,6 +1,7 @@
 # GestureFlow AI — Guide
 
-> Looking for the full school exhibition dossier (merging earlier **HomeGuardAI** engineering stages with **GestureFlow AI**)? See [`EXHIBITION_PROJECT.md`](EXHIBITION_PROJECT.md).
+> **Creators & Team Contributors (CBSE Expo, Meerut):** **Dhruv Gautam** (`@dhruvgautam126-ops`) & **Vansh Chaudhary** (`@VANSH-MONSTER`, classmate & team contributor who helped build GestureFlow AI and present it at the **CBSE Expo, Meerut**).  
+> Looking for the full school exhibition dossier (merging earlier **HomeGuardAI** engineering stages with **GestureFlow AI**)? See [`EXHIBITION_PROJECT.md`](EXHIBITION_PROJECT.md) and [`CONTRIBUTORS.md`](CONTRIBUTORS.md).
 
 ## What It Has
 

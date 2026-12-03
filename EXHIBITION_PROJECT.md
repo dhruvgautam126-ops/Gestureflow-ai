@@ -1,5 +1,8 @@
 # HomeGuardAI -> GestureFlow AI: Unified Exhibition Project Work
 
+> **Team Contributors & Creators (CBSE Expo, Meerut):**  
+> Built and presented by **Dhruv Gautam** (`@dhruvgautam126-ops`) & **Vansh Chaudhary** (`@VANSH-MONSTER`, classmate, team contributor, and key teammate who helped build GestureFlow AI and present Dhruv Gautam and GestureFlow AI at the **CBSE Expo, Meerut**). See [`CONTRIBUTORS.md`](CONTRIBUTORS.md).
+
 > **Project Lineage & Scope Note:**  
 > This document unifies all engineering milestones from our earlier **HomeGuardAI** computer-vision & security architecture archive (`HomeGuardAI — Complete Project History & Evidence Archive`, reconstructed 24 Nov 2026) with our current live **GestureFlow AI** desktop + web platform in `D:\GESTURE_FLOW.AI_ORG`.  
 > - **Historical Archive Modules (`HomeGuardAI`):** Phase 1–3 architecture modules under `app/...` and Stage 1 isolated OpenCV **YuNet + SFace** face recognition worker (`face_detection_yunet_2023mar.onnx`, `face_recognition_sface_2021dec.onnx`, 11/11 archive unit tests) are preserved from the documented project history archive; `D:\HomeGuardAI` and the `.onnx` face model files are not bundled in this repository.  

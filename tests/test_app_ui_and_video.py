@@ -1407,6 +1407,32 @@ class TestOfflineVoiceAndTray(unittest.TestCase):
         self.assertIn("resolveMediaPipeBaseUrl", web_tracker)
         self.assertIn("./mediapipe/hands", web_tracker)
 
+    def test_vansh_chaudhary_team_and_cbse_expo_meerut_credits(self) -> None:
+        from gestureflow_ai.voice_dictation import clean_dictation_transcript
+
+        root = get_app_root()
+        for rel in (
+            "CONTRIBUTORS.md",
+            "README.md",
+            "EXHIBITION_PROJECT.md",
+            "GUIDE.md",
+            "web/index.html",
+            "gestureflow_ai/ui/liquid_glass_window.py",
+            "mobile/android/app/src/main/java/com/gestureflow/ai/MainActivity.kt",
+        ):
+            txt = (root / rel).read_text(encoding="utf-8")
+            self.assertIn("Vansh Chaudhary", txt, msg=rel)
+            self.assertIn("VANSH-MONSTER", txt, msg=rel)
+            self.assertIn("CBSE Expo, Meerut", txt, msg=rel)
+
+        cleaned_vc, _ = clean_dictation_transcript(
+            "once chaudhary and drove them built gestureflow ai",
+            apply_grammar=True,
+            language_mode="en",
+        )
+        self.assertIn("Vansh Chaudhary", cleaned_vc)
+        self.assertIn("Dhruv Gautam", cleaned_vc)
+
 
 if __name__ == "__main__":
     unittest.main()

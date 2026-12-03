@@ -275,6 +275,14 @@ def polish_dictation_grammar(text: str, *, language_mode: str = "hinglish") -> s
     cleaned = re.sub(r"\bdhruv\b", "Dhruv", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"\bgautam\b", "Gautam", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(
+        r"\b(?:vansh\s+chaudhary|once\s+chaudhary|vansh\s+choudhary|vansh\s+chaudhry)\b",
+        "Vansh Chaudhary",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(r"\bvansh\b", "Vansh", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\bchaudhary\b", "Chaudhary", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(
         r"\b(?:or\s+just\s+airflow(?:\s+a)?|of\s+just\s+airflow)\b",
         "of GestureFlow AI",
         cleaned,
@@ -528,7 +536,7 @@ class WhisperDictationEngine:
             no_repeat_ngram_size=3,
             compression_ratio_threshold=2.0,
             no_speech_threshold=0.55,
-            hotwords="Dhruv Gautam, GestureFlow AI, OpenWhispr",
+            hotwords="Dhruv Gautam, Vansh Chaudhary, GestureFlow AI, OpenWhispr",
         )
 
         with self._lock:

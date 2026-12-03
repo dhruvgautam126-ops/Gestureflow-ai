@@ -23,6 +23,7 @@ datas = [
     (str(project_root / "LICENSES"), "LICENSES"),
     (str(project_root / "README.md"), "."),
     (str(project_root / "GUIDE.md"), "."),
+    (str(project_root / "CONTRIBUTORS.md"), "."),
 ] + mp_datas + cv2_datas + vosk_datas + fw_datas + ct2_datas
 if vosk_model_dir.is_dir():
     datas.append((str(vosk_model_dir), "models/vosk/model"))
@@ -89,7 +90,8 @@ if sys.platform == "darwin":
         bundle_identifier="com.gestureflow.ai",
         info_plist={
             "CFBundleDisplayName": "GestureFlow AI",
-            "CFBundleShortVersionString": "2.0.18",
+            "CFBundleShortVersionString": "2.0.19",
+            "NSHumanReadableCopyright": "Copyright © 2026 Dhruv Gautam & Vansh Chaudhary (@VANSH-MONSTER) · CBSE Expo, Meerut",
             "NSHighResolutionCapable": True,
             "NSCameraUsageDescription": "GestureFlow AI uses your Mac camera for hand-gesture control and Air-Grab.",
             "NSMicrophoneUsageDescription": "GestureFlow AI uses microphone audio for voice commands and OpenWhispr.",

@@ -819,8 +819,10 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val card = TextView(this).apply {
             text = """
-                GESTUREFLOW AI · CBSE EXHIBITION FLAGSHIP
-                Creator: Dhruv Gautam
+                GESTUREFLOW AI · CBSE EXPO, MEERUT FLAGSHIP
+                Co-Creators & Team Contributors:
+                • Dhruv Gautam (@dhruvgautam126-ops)
+                • Vansh Chaudhary (@VANSH-MONSTER) — Classmate, Team Contributor & Presentation Co-Lead who helped build GestureFlow AI and present Dhruv Gautam & GestureFlow AI at the CBSE Expo, Meerut.
                 
                 Most Successful Project — Built as a unified, privacy-first touchless Human-Computer Interaction suite running natively across Windows, macOS, Android Phones & Tablets, iOS, and Web.
                 

@@ -1118,6 +1118,7 @@ class LiquidGlassWindow(DetectionWindow):
             ("input", "Video", "1280×720 · 448px AI"),
             ("share", "Handoff", "Wi-Fi LAN · Consent-gated"),
             ("privacy", "Offline", "100% offline CPU & voice"),
+            ("team", "Team · Expo", "Dhruv Gautam & Vansh Chaudhary (@VANSH-MONSTER) · CBSE Expo, Meerut"),
         )
         for row_idx, (key, title, initial) in enumerate(spec_rows):
             ttk.Label(specs_tab, text=title, style="InnerMuted.TLabel").grid(
@@ -1753,6 +1754,11 @@ class LiquidGlassWindow(DetectionWindow):
         ).grid(row=0, column=0, sticky="w", pady=(0, 8))
 
         sections = (
+            (
+                "Creators & Team Contributors (CBSE Expo, Meerut)",
+                "• Co-Creators: Dhruv Gautam (@dhruvgautam126-ops) & Vansh Chaudhary (@VANSH-MONSTER).\n"
+                "• Team Contribution: Vansh Chaudhary (classmate) helped build GestureFlow AI from the ground up and helped present Dhruv Gautam and GestureFlow AI at the CBSE Expo, Meerut.",
+            ),
             (
                 "Project Evolution (HomeGuardAI -> GestureFlow AI)",
                 "• Evolved from our multi-phase HomeGuardAI architecture (async camera capture, FrameCoordinator, human-body association, persistent hand Track IDs, and volatile memory security principles) into GestureFlow AI.\n"

@@ -161,6 +161,7 @@
     if (languageMode === "en" || languageMode === "hinglish") {
       text = text
         .replace(/\b(?:drove\s+them|dhruv\s+gotham|dhruv\s+gautham|drew\s+gotham|dhruv\s+got\s+them)\b/gi, "Dhruv Gautam")
+        .replace(/\b(?:vansh\s+chaudhary|once\s+chaudhary|vansh\s+choudhary|vansh\s+chaudhry)\b/gi, "Vansh Chaudhary")
         .replace(/\b(?:or|of)\s+(?:just\s+airflow|jest\s+airflow|chest\s+airflow|just\s+air\s+flow|gesture\s*flow)(?:\s+(?:ai|a\s+i|a\s+clause|a))?\b/gi, "of GestureFlow AI")
         .replace(/\b(?:just\s+airflow|jest\s+airflow|chest\s+airflow|just\s+air\s+flow|gesture\s*flow)(?:\s+(?:ai|a\s+i|a\s+clause))?\b/gi, "GestureFlow AI")
         .replace(/\b(?:open\s+(?:wispr|whisper|vesper|with\s+spear))\b/gi, "OpenWhispr")

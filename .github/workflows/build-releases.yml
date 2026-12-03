@@ -46,7 +46,7 @@ jobs:
         shell: pwsh
         run: |
           python -m PyInstaller --noconfirm --distpath dist --workpath build scripts/GestureFlowAI.spec
-          Copy-Item "Run_GestureFlow_AI.bat", "Run_Desktop_Bridge.bat", "Install_GestureFlow_AI.bat", "GUIDE.md", "README.md" -Destination "dist/GestureFlowAI/" -Force
+          Copy-Item "Run_GestureFlow_AI.bat", "Run_Desktop_Bridge.bat", "Install_GestureFlow_AI.bat", "GUIDE.md", "README.md", "CONTRIBUTORS.md" -Destination "dist/GestureFlowAI/" -Force
           Compress-Archive -Path "dist/GestureFlowAI/*" -DestinationPath "GestureFlowAI-Windows-Desktop.zip" -Force
       - uses: actions/upload-artifact@v4
         with:
@@ -136,7 +136,7 @@ jobs:
           python -m PyInstaller --noconfirm --distpath dist --workpath build scripts/GestureFlowAI.spec
           mkdir -p dist/mac_pkg
           cp -R "dist/GestureFlow AI.app" dist/mac_pkg/
-          cp README.md GUIDE.md Install_GestureFlow_AI_macOS.command dist/mac_pkg/
+          cp README.md GUIDE.md CONTRIBUTORS.md Install_GestureFlow_AI_macOS.command dist/mac_pkg/
           ditto -c -k --keepParent dist/mac_pkg GestureFlowAI-macOS-Desktop.zip
       - name: Install XcodeGen & build universal iOS Mobile/iPad IPA
         working-directory: mobile/ios
