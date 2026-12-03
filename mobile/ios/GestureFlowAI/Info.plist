@@ -17,9 +17,9 @@
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>2.0.16</string>
+  <string>2.0.17</string>
   <key>CFBundleVersion</key>
-  <string>16</string>
+  <string>17</string>
   <key>ITSAppUsesNonExemptEncryption</key>
   <false/>
   <key>LSRequiresIPhoneOS</key>
@@ -37,7 +37,7 @@
     <string>UIInterfaceOrientationLandscapeRight</string>
   </array>
   <key>NSCameraUsageDescription</key>
-  <string>GestureFlow AI uses the camera for local hand-gesture tracking and the 20px white AUX-dot cursor.</string>
+  <string>GestureFlow AI uses the camera for local hand-gesture tracking and the Virtual Mouse arrow pointer.</string>
   <key>NSMicrophoneUsageDescription</key>
   <string>GestureFlow AI listens for voice commands (Find, Camera, AI, Mouse, Display, Open Wispr).</string>
   <key>NSSpeechRecognitionUsageDescription</key>

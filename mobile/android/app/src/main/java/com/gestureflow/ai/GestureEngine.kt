@@ -81,6 +81,8 @@ class GestureEngine(
     @Volatile var smoothing: Float = 0.55f       // 0.15 .. 0.85 (higher = smoother)
     @Volatile var clickHoldMs: Long = 160L       // 60 .. 380 ms
     @Volatile var scrollSpeed: Float = 1.25f     // 0.5 .. 3.0
+    @Volatile var scrollMode: String = "page"    // "page" (1-Slide step) or "smooth"
+    @Volatile var dwellEnabled: Boolean = true   // 1.1s steady hold click on INDEX_POINT
 
     private var cameraProvider: ProcessCameraProvider? = null
     private var boundPreview: Preview? = null
@@ -124,6 +126,12 @@ class GestureEngine(
     private var lastThumbTapAt: Long = 0L
     private var lastExtraActionAt: Long = 0L
     private var lastPalmY: Float? = null
+    private var pageScrollAccum: Float = 0f
+    private var lastPageScrollAt: Long = 0L
+    private var dwellAnchorX: Float = 0.5f
+    private var dwellAnchorY: Float = 0.5f
+    private var dwellStartedAt: Long = 0L
+    private var dwellFired: Boolean = false
     private var smoothedLandmarks: MutableList<Pair<Float, Float>>? = null
     private var fpsFrameCount: Int = 0
     private var fpsWindowStart: Long = SystemClock.uptimeMillis()
@@ -474,9 +482,26 @@ class GestureEngine(
                         doubleClick = true
                         lastDoubleClickAt = now
                     }
+                    if (dwellEnabled && gesture == "INDEX_POINT" && !isPinchingNow) {
+                        val moved = hypot(smoothCursorX - dwellAnchorX, smoothCursorY - dwellAnchorY)
+                        if (moved > 0.022f || dwellStartedAt == 0L) {
+                            dwellAnchorX = smoothCursorX
+                            dwellAnchorY = smoothCursorY
+                            dwellStartedAt = now
+                            dwellFired = false
+                        } else if (!dwellFired && (now - dwellStartedAt) >= 1100L) {
+                            leftClick = true
+                            dwellFired = true
+                        }
+                    } else {
+                        dwellStartedAt = 0L
+                        dwellFired = false
+                    }
                 } else {
                     wasPinching = false
                     pinchClickSent = false
+                    dwellStartedAt = 0L
+                    dwellFired = false
                 }
 
                 // Device & media gestures work seamlessly whenever AI detection is ON
@@ -488,13 +513,23 @@ class GestureEngine(
                     val palmY = smoothed[9].second
                     lastPalmY?.let { prev ->
                         val dy = (palmY - prev)
-                        if (abs(dy) > 0.011f) {
+                        if (scrollMode == "page") {
+                            if (abs(dy) > 0.004f) {
+                                pageScrollAccum += dy
+                                if (abs(pageScrollAccum) >= (0.055f / scrollSpeed) && (now - lastPageScrollAt) >= 480L) {
+                                    scrollY = if (pageScrollAccum > 0f) 460f else -460f
+                                    pageScrollAccum = 0f
+                                    lastPageScrollAt = now
+                                }
+                            }
+                        } else if (abs(dy) > 0.011f) {
                             scrollY = dy * scrollSpeed * 1250f
                         }
                     }
                     lastPalmY = palmY
                 } else {
                     lastPalmY = null
+                    pageScrollAccum = 0f
                 }
                 if ((now - lastExtraActionAt) > 750L) {
                     when (gesture) {

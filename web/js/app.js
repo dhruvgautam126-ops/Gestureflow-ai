@@ -682,10 +682,14 @@ document.addEventListener("DOMContentLoaded", () => {
             if (tracker.isActive) await handleCamToggle();
           } else if (action === "ai_on" || action === "ai_off" || action === "ai_toggle") {
             isAiEnabled = action === "ai_toggle" ? !isAiEnabled : action === "ai_on";
+            const elAi = document.getElementById("setting-ai-enabled");
+            if (elAi) elAi.checked = isAiEnabled;
             updateBottomCaption("AI", isAiEnabled ? "AI detection ON" : "AI detection OFF", true);
           } else if (action === "mouse_on" || action === "mouse_off" || action === "mouse_toggle") {
             isMouseEnabled = action === "mouse_toggle" ? !isMouseEnabled : action === "mouse_on";
             cursor.setEnabled(isMouseEnabled);
+            const elMouse = document.getElementById("setting-mouse-enabled");
+            if (elMouse) elMouse.checked = isMouseEnabled;
             updateBottomCaption("MOUSE", isMouseEnabled ? "Virtual mouse arrow ON" : "Virtual mouse arrow OFF", true);
           } else if (action === "fullscreen_on") {
             document.body.classList.add("app-expanded");
@@ -778,6 +782,51 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
   syncBackgroundUI();
+
+  // Cross-platform Settings parity toggles (AI, Virtual Mouse Arrow, 1.1s Dwell Click, 1-Slide Scroll)
+  const chkAiEnabled = document.getElementById("setting-ai-enabled");
+  const chkMouseEnabled = document.getElementById("setting-mouse-enabled");
+  const chkDwellEnabled = document.getElementById("setting-dwell-enabled");
+  const chkScrollPage = document.getElementById("setting-scroll-page");
+
+  try {
+    const savedDwell = localStorage.getItem("gestureflow_dwell_enabled");
+    if (savedDwell !== null) gestures.dwellEnabled = savedDwell !== "0";
+    const savedScroll = localStorage.getItem("gestureflow_scroll_mode");
+    if (savedScroll === "page" || savedScroll === "smooth") gestures.scrollMode = savedScroll;
+  } catch (_) {}
+
+  if (chkAiEnabled) {
+    chkAiEnabled.checked = isAiEnabled;
+    chkAiEnabled.addEventListener("change", () => {
+      isAiEnabled = Boolean(chkAiEnabled.checked);
+      updateBottomCaption("AI", isAiEnabled ? "AI detection ON" : "AI detection OFF", true);
+    });
+  }
+  if (chkMouseEnabled) {
+    chkMouseEnabled.checked = isMouseEnabled;
+    chkMouseEnabled.addEventListener("change", () => {
+      isMouseEnabled = Boolean(chkMouseEnabled.checked);
+      cursor.setEnabled(isMouseEnabled);
+      updateBottomCaption("MOUSE", isMouseEnabled ? "Virtual mouse arrow ON" : "Virtual mouse arrow OFF", true);
+    });
+  }
+  if (chkDwellEnabled) {
+    chkDwellEnabled.checked = gestures.dwellEnabled;
+    chkDwellEnabled.addEventListener("change", () => {
+      gestures.dwellEnabled = Boolean(chkDwellEnabled.checked);
+      try { localStorage.setItem("gestureflow_dwell_enabled", gestures.dwellEnabled ? "1" : "0"); } catch (_) {}
+      updateBottomCaption("DWELL", gestures.dwellEnabled ? "Dwell 1.1s ON" : "Dwell OFF", true);
+    });
+  }
+  if (chkScrollPage) {
+    chkScrollPage.checked = gestures.scrollMode === "page";
+    chkScrollPage.addEventListener("change", () => {
+      gestures.scrollMode = chkScrollPage.checked ? "page" : "smooth";
+      try { localStorage.setItem("gestureflow_scroll_mode", gestures.scrollMode); } catch (_) {}
+      updateBottomCaption("SCROLL", gestures.scrollMode === "page" ? "Scroll: 1-Slide Page" : "Scroll: Smooth", true);
+    });
+  }
 
   // Desktop & Mobile Backend Bridge Modal Wiring
   if (bridge && desktopModalCtrl) {

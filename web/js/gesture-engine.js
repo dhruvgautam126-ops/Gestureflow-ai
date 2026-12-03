@@ -40,6 +40,9 @@ class GestureEngine {
     this.dwellProgress = 0.0;
     this.dwellEnabled = true;
 
+    this.scrollMode = "page";
+    this.pageScrollAccum = 0.0;
+    this.lastPageScrollAt = 0;
     this.prevScrollY = null;
 
     this.onGestureDetected = null;
@@ -218,20 +221,35 @@ class GestureEngine {
       this.appSwitchAnchorX = null;
     }
 
-    // Open-hand vertical palm scroll (clamped to prevent jumps)
+    // Open-hand vertical palm scroll (1-Slide page step OR smooth continuous)
     if (this.stableGesture === "OPEN HAND" && rawGesture !== "APP SWITCH") {
       const palmY = palmAnchor.y;
       if (this.prevScrollY !== null) {
-        const rawDelta = (palmY - this.prevScrollY) * window.innerHeight * 2.0;
-        const deltaY = Math.max(-110, Math.min(110, rawDelta));
-        if (Math.abs(deltaY) > 3.5 && this.onScrollAction) {
-          this.onScrollAction(deltaY);
-          this._emitPicked("OPEN HAND", deltaY < 0 ? "Scroll Up" : "Scroll Down");
+        const dyNorm = palmY - this.prevScrollY;
+        if (this.scrollMode === "page") {
+          this.pageScrollAccum += dyNorm;
+          if (Math.abs(this.pageScrollAccum) >= 0.048 && now - this.lastPageScrollAt >= 260) {
+            const stepY = Math.round(window.innerHeight * 0.72) * (this.pageScrollAccum < 0 ? -1 : 1);
+            this.pageScrollAccum = 0.0;
+            this.lastPageScrollAt = now;
+            if (this.onScrollAction) {
+              this.onScrollAction(stepY);
+              this._emitPicked("OPEN HAND", stepY < 0 ? "Scroll Up (1 Slide)" : "Scroll Down (1 Slide)");
+            }
+          }
+        } else {
+          const rawDelta = dyNorm * window.innerHeight * 2.0;
+          const deltaY = Math.max(-110, Math.min(110, rawDelta));
+          if (Math.abs(deltaY) > 3.5 && this.onScrollAction) {
+            this.onScrollAction(deltaY);
+            this._emitPicked("OPEN HAND", deltaY < 0 ? "Scroll Up" : "Scroll Down");
+          }
         }
       }
       this.prevScrollY = palmY;
     } else {
       this.prevScrollY = null;
+      this.pageScrollAccum = 0.0;
     }
 
     // Discrete anti-overlap click & action state machine
@@ -328,6 +346,7 @@ class GestureEngine {
     this.appSwitchHits = 0;
     this.appSwitchAnchorX = null;
     this.prevScrollY = null;
+    this.pageScrollAccum = 0.0;
   }
 
   palmCenter(lm) {

@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
@@ -66,6 +67,12 @@ class LanAirGrabManager(
         private set
     @Volatile var port: Int = SHARE_PORT
         private set
+    @Volatile var bridgeConnected: Boolean = false
+        private set
+    private var bridgeBaseUrl: String = ""
+    private var bridgeToken: String = ""
+    @Volatile private var bridgeInFlight: Boolean = false
+    private var bridgeSeq: Int = 0
 
     private var serverSocket: ServerSocket? = null
     private var udpSocket: DatagramSocket? = null
@@ -323,6 +330,118 @@ class LanAirGrabManager(
                 mainHandler.post { listener.onTransferStatus(msg.ifBlank { "Sent ($codeResp)" }) }
             } catch (exc: Exception) {
                 mainHandler.post { listener.onTransferStatus("Transfer failed: ${exc.message}") }
+            }
+        }
+    }
+
+    fun connectDesktopBridge(host: String, targetPort: Int, token: String, onState: (Boolean, String) -> Unit) {
+        val cleanHost = host.trim().removePrefix("http://").removePrefix("https://").trimEnd('/')
+        val cleanToken = token.trim()
+        if (cleanHost.isBlank() || cleanToken.isBlank()) {
+            mainHandler.post { onState(false, "Enter Laptop/Mac IP and Session Token first.") }
+            return
+        }
+        val base = "http://$cleanHost:$targetPort"
+        thread(name = "GestureFlowBridgeConnect", isDaemon = true) {
+            try {
+                val healthConn = (URL("$base/v1/health").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 5000
+                    readTimeout = 5000
+                }
+                val hCode = healthConn.responseCode
+                if (hCode !in 200..299) {
+                    mainHandler.post { onState(false, "Bridge offline on $base (HTTP $hCode)") }
+                    return@thread
+                }
+                val relConn = (URL("$base/v1/release").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    doOutput = true
+                    connectTimeout = 5000
+                    readTimeout = 5000
+                    setRequestProperty("Content-Type", "application/json")
+                    setRequestProperty("X-GestureFlow-Token", cleanToken)
+                }
+                relConn.outputStream.use { it.write("{}".toByteArray(Charsets.UTF_8)) }
+                val rCode = relConn.responseCode
+                if (rCode == 401) {
+                    mainHandler.post { onState(false, "Invalid Desktop Bridge Session Token") }
+                    return@thread
+                }
+                if (rCode !in 200..299) {
+                    mainHandler.post { onState(false, "Bridge error HTTP $rCode") }
+                    return@thread
+                }
+                bridgeBaseUrl = base
+                bridgeToken = cleanToken
+                bridgeConnected = true
+                mainHandler.post { onState(true, "Connected to Laptop Bridge ($base) · Driving PC/Mac cursor") }
+            } catch (exc: Exception) {
+                bridgeConnected = false
+                mainHandler.post { onState(false, "Could not reach $base: ${exc.message}") }
+            }
+        }
+    }
+
+    fun disconnectDesktopBridge(onState: ((Boolean, String) -> Unit)? = null) {
+        val prevBase = bridgeBaseUrl
+        val prevTok = bridgeToken
+        bridgeConnected = false
+        if (prevBase.isNotBlank() && prevTok.isNotBlank()) {
+            thread(isDaemon = true) {
+                try {
+                    val conn = (URL("$prevBase/v1/stop").openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        doOutput = true
+                        connectTimeout = 3000
+                        readTimeout = 3000
+                        setRequestProperty("Content-Type", "application/json")
+                        setRequestProperty("X-GestureFlow-Token", prevTok)
+                    }
+                    conn.outputStream.use { it.write("{}".toByteArray(Charsets.UTF_8)) }
+                    conn.responseCode
+                } catch (_: Exception) {
+                }
+            }
+        }
+        mainHandler.post { onState?.invoke(false, "Laptop Bridge Disconnected") }
+    }
+
+    fun sendBridgeLandmarks(points: List<Pair<Float, Float>>, gesture: String, isMirrored: Boolean) {
+        if (!bridgeConnected || bridgeInFlight || points.size < 21 || bridgeBaseUrl.isBlank()) return
+        bridgeInFlight = true
+        bridgeSeq += 1
+        val seqNow = bridgeSeq
+        val arr = JSONArray()
+        for (p in points) {
+            arr.put(JSONObject().apply {
+                put("x", p.first.toDouble())
+                put("y", p.second.toDouble())
+                put("z", 0.0)
+            })
+        }
+        val body = JSONObject().apply {
+            put("landmarks", arr)
+            put("gesture", gesture.replace("_", " "))
+            put("handedness", "Right")
+            put("mirror", isMirrored)
+            put("seq", seqNow)
+        }.toString().toByteArray(Charsets.UTF_8)
+        thread(isDaemon = true) {
+            try {
+                val conn = (URL("$bridgeBaseUrl/v1/landmarks").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    doOutput = true
+                    connectTimeout = 2000
+                    readTimeout = 2000
+                    setRequestProperty("Content-Type", "application/json")
+                    setRequestProperty("X-GestureFlow-Token", bridgeToken)
+                }
+                conn.outputStream.use { it.write(body) }
+                conn.responseCode
+            } catch (_: Exception) {
+            } finally {
+                bridgeInFlight = false
             }
         }
     }

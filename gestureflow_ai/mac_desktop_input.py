@@ -31,10 +31,13 @@ class MacDesktopInput:
     _LEFT_UP = 2
     _RIGHT_DOWN = 3
     _RIGHT_UP = 4
+    _OTHER_DOWN = 25
+    _OTHER_UP = 26
     _SCROLL_EVENT = 22
     _SCROLL_UNIT_LINE = 1
     _MOUSE_BUTTON_LEFT = 0
     _MOUSE_BUTTON_RIGHT = 1
+    _MOUSE_BUTTON_CENTER = 2
     _MAX_DISPLAYS = 32
 
     def __init__(self) -> None:
@@ -127,8 +130,11 @@ class MacDesktopInput:
     def move_cursor(self, x: int, y: int) -> None:
         self._post_mouse(self._MOUSE_MOVED, x, y, self._MOUSE_BUTTON_LEFT)
 
-    def mouse_button(self, *, down: bool, left: bool = True) -> None:
-        if left:
+    def mouse_button(self, *, down: bool, left: bool = True, middle: bool = False) -> None:
+        if middle:
+            event_type = self._OTHER_DOWN if down else self._OTHER_UP
+            button = self._MOUSE_BUTTON_CENTER
+        elif left:
             event_type = self._LEFT_DOWN if down else self._LEFT_UP
             button = self._MOUSE_BUTTON_LEFT
         else:
@@ -136,9 +142,9 @@ class MacDesktopInput:
             button = self._MOUSE_BUTTON_RIGHT
         self._post_mouse(event_type, button=button)
 
-    def click(self, *, left: bool) -> None:
-        self.mouse_button(down=True, left=left)
-        self.mouse_button(down=False, left=left)
+    def click(self, *, left: bool = True, middle: bool = False) -> None:
+        self.mouse_button(down=True, left=left, middle=middle)
+        self.mouse_button(down=False, left=left, middle=middle)
 
     def scroll(self, lines: int) -> None:
         if not lines:

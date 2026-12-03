@@ -315,7 +315,7 @@ class MiniVideoWindow(tk.Toplevel):
     """Draggable always-on-top Mini PiP video window shown when main app is closed."""
 
     WIDTH = 368
-    HEIGHT = 258
+    HEIGHT = 308
 
     def __init__(
         self,
@@ -326,6 +326,8 @@ class MiniVideoWindow(tk.Toplevel):
         on_toggle_camera,
         on_toggle_mouse,
         on_toggle_mirror,
+        on_toggle_wispr=None,
+        on_cycle_wispr_lang=None,
     ) -> None:
         super().__init__(parent)
         self.overrideredirect(True)
@@ -397,9 +399,63 @@ class MiniVideoWindow(tk.Toplevel):
         self.preview_label = ttk.Label(shell, text="", anchor="center", style="Preview.TLabel")
         self.preview_label.grid(row=1, column=0, sticky="nsew")
 
+        # Compact desktop-style live caption strip inside Mini PiP
+        self.caption_label = tk.Label(
+            shell,
+            text="STANDBY  ·  Hold hand in camera",
+            bg=PILL_BG,
+            fg=SKY,
+            font=("Segoe UI", 8, "bold"),
+            anchor="w",
+            padx=8,
+            pady=3,
+        )
+        self.caption_label.grid(row=2, column=0, sticky="ew", pady=(5, 0))
+
+        # Small OpenWhispr bar (language cycle + mic toggle + live transcript)
+        wispr_bar = tk.Frame(shell, bg=SURFACE_CARD)
+        wispr_bar.grid(row=3, column=0, sticky="ew", pady=(5, 0))
+        wispr_bar.columnconfigure(2, weight=1)
+
+        self.wispr_lang_button = PillButton(
+            wispr_bar,
+            text="Hinglish",
+            command=on_cycle_wispr_lang or (lambda: None),
+            variant="secondary",
+            surface_bg=SURFACE_CARD,
+            width=64,
+            height=22,
+            font=("Segoe UI", 7, "bold"),
+        )
+        self.wispr_lang_button.grid(row=0, column=0, padx=(0, 4))
+
+        self.wispr_button = PillButton(
+            wispr_bar,
+            text="Wispr",
+            command=on_toggle_wispr or (lambda: None),
+            variant="primary",
+            surface_bg=SURFACE_CARD,
+            width=56,
+            height=22,
+            font=("Segoe UI", 7, "bold"),
+        )
+        self.wispr_button.grid(row=0, column=1, padx=(0, 6))
+
+        self.wispr_text_label = tk.Label(
+            wispr_bar,
+            text="OpenWhispr ready…",
+            bg=PILL_BG,
+            fg=MUTED,
+            font=("Segoe UI", 8),
+            anchor="w",
+            padx=7,
+            pady=2,
+        )
+        self.wispr_text_label.grid(row=0, column=2, sticky="ew")
+
         # Bottom quick controls
         controls = tk.Frame(shell, bg=SURFACE_CARD)
-        controls.grid(row=2, column=0, sticky="ew", pady=(6, 0))
+        controls.grid(row=4, column=0, sticky="ew", pady=(6, 0))
         controls.columnconfigure(1, weight=1)
 
         self.cam_button = PillButton(
@@ -451,9 +507,16 @@ class MiniVideoWindow(tk.Toplevel):
         mouse_on: bool,
         mirror_on: bool,
         gesture_text: str,
+        wispr_open: bool = False,
+        wispr_lang: str = "hinglish",
+        wispr_text: str = "",
     ) -> None:
         short_label = gesture_text.split("·")[0].strip() if gesture_text else "Standby"
-        sync_key = (cam_on, mouse_on, mirror_on, short_label)
+        lang_tag = {"en": "EN (IN)", "hi": "हिन्दी"}.get(wispr_lang, "Hinglish")
+        snippet = (wispr_text or ("Listening…" if wispr_open else "OpenWhispr ready…")).strip()
+        if len(snippet) > 36:
+            snippet = snippet[-36:]
+        sync_key = (cam_on, mouse_on, mirror_on, short_label, gesture_text, wispr_open, lang_tag, snippet)
         if getattr(self, "_last_sync", None) == sync_key:
             return
         self._last_sync = sync_key
@@ -463,6 +526,16 @@ class MiniVideoWindow(tk.Toplevel):
         self.mouse_switch.set(mouse_on)
         self.mirror_switch.set(mirror_on)
         self._title_lbl.configure(text=f"Mini · {short_label}")
+        self.caption_label.configure(
+            text=gesture_text or "STANDBY  ·  Hold hand in camera",
+            fg=MINT if gesture_text.startswith("Picked:") else SKY,
+        )
+        self.wispr_lang_button.configure(text=lang_tag)
+        self.wispr_button.configure(text="Stop" if wispr_open else "Wispr")
+        self.wispr_text_label.configure(
+            text=snippet,
+            fg=TEXT if (wispr_open or wispr_text) else MUTED,
+        )
 
 
 class LiquidGlassWindow(DetectionWindow):
@@ -1191,6 +1264,8 @@ class LiquidGlassWindow(DetectionWindow):
                 on_toggle_camera=self._toggle_camera,
                 on_toggle_mouse=self._toggle_gesture_control,
                 on_toggle_mirror=self._toggle_mirror_preview,
+                on_toggle_wispr=self._toggle_wispr_dictation,
+                on_cycle_wispr_lang=self._cycle_wispr_language,
             )
             if self._mini_window not in self.gesture_mouse.protected_widgets:
                 self.gesture_mouse.protected_widgets.append(self._mini_window)
@@ -1433,6 +1508,12 @@ class LiquidGlassWindow(DetectionWindow):
         except tk.TclError:
             pass
 
+    def _cycle_wispr_language(self) -> None:
+        order = ("hinglish", "en", "hi")
+        cur = getattr(self.tray_voice, "dictation_language", "hinglish")
+        nxt = order[(order.index(cur) + 1) % len(order)] if cur in order else "hinglish"
+        self._set_wispr_language(nxt)
+
     def _toggle_wispr_dictation(self) -> None:
         if self.tray_voice.dictation_active:
             self.tray_voice.stop_dictation()
@@ -1464,6 +1545,7 @@ class LiquidGlassWindow(DetectionWindow):
                     if ev.action == "open":
                         self._start_wispr_ui()
                     elif ev.action == "partial" and ev.text:
+                        self._mini_wispr_snippet = ev.text[-68:]
                         self._set_camera_notice(f'Wispr listening: "{ev.text[-68:]}"')
                     elif ev.action == "processing":
                         self._stop_wispr_ui()
@@ -1472,6 +1554,7 @@ class LiquidGlassWindow(DetectionWindow):
                         self._stop_wispr_ui()
                         if ev.text:
                             spoken_text = ev.text
+                            self._mini_wispr_snippet = spoken_text[-68:]
                             try:
                                 self.parent.clipboard_clear()
                                 self.parent.clipboard_append(spoken_text)
@@ -2005,6 +2088,9 @@ class LiquidGlassWindow(DetectionWindow):
                         mouse_on=self.gesture_mouse.active,
                         mirror_on=self.mirror_preview,
                         gesture_text=mini_status,
+                        wispr_open=bool(self.tray_voice.dictation_active),
+                        wispr_lang=getattr(self.tray_voice, "dictation_language", "hinglish"),
+                        wispr_text=getattr(self, "_mini_wispr_snippet", ""),
                     )
             except tk.TclError:
                 pass

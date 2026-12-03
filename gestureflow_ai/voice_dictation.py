@@ -560,6 +560,23 @@ def type_text_at_cursor(text: str) -> bool:
     payload = str(text or "")
     if not payload:
         return True
+    if sys.platform == "darwin":
+        try:
+            import subprocess
+
+            subprocess.run(["pbcopy"], input=payload.encode("utf-8"), check=True, timeout=2)
+            subprocess.run(
+                [
+                    "osascript",
+                    "-e",
+                    'tell application "System Events" to keystroke "v" using command down',
+                ],
+                check=False,
+                timeout=3,
+            )
+            return True
+        except Exception:
+            return False
     if sys.platform != "win32":
         return False
 

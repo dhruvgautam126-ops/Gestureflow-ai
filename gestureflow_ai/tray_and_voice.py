@@ -782,7 +782,7 @@ class TrayVoiceController:
         self.min_confidence = float(min_confidence)
         self.cooldown_seconds = float(cooldown_seconds)
         if enabled is None:
-            enabled = sys.platform == "win32" and not os.environ.get("PYTEST_CURRENT_TEST")
+            enabled = sys.platform in ("win32", "darwin") and not os.environ.get("PYTEST_CURRENT_TEST")
         self.enabled = bool(enabled)
 
         self.voice_available = False
@@ -848,13 +848,16 @@ class TrayVoiceController:
             self._hotkey_thread.start()
 
     def start(self) -> bool:
-        """Launch the Windows Tray + offline Speech host if enabled."""
-        if not self.enabled or sys.platform != "win32":
+        """Launch background offline Vosk/OpenWhispr + Windows Tray host if enabled."""
+        if not self.enabled or sys.platform not in ("win32", "darwin"):
             return False
 
         vosk_model_dir = self._resolve_vosk_model_dir()
         self._using_vosk = vosk_model_dir is not None
         self._ensure_background_workers(vosk_model_dir)
+        if sys.platform != "win32":
+            self._started = bool(self._using_vosk)
+            return self._started
 
         if self._started and self._proc is not None and self._proc.poll() is None:
             return True
@@ -1018,7 +1021,7 @@ class TrayVoiceController:
                 continue
             # Prefer MME (hostapi 0) on Windows for reliable shared-mode mic capture
             hostapi = int(info.get("hostapi", 0) or 0)
-            if hostapi != 0:
+            if sys.platform == "win32" and hostapi != 0:
                 continue
             rate = _usable_sr(idx, info)
             if rate is None:
@@ -1694,6 +1697,8 @@ class TrayVoiceController:
             except Exception:
                 pass
         proc = self._proc
+        self._started = False
+        self.voice_listening = False
         if proc is None:
             return
         self._send_command("QUIT")

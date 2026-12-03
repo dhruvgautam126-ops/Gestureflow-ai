@@ -14,8 +14,8 @@
   <link rel="apple-touch-icon" href="assets/icon-180.png">
   <link rel="icon" type="image/png" href="assets/icon-192.png">
 
-  <link rel="stylesheet" href="css/style.css?v=12">
-  <link rel="stylesheet" href="css/brand-additions.css?v=12">
+  <link rel="stylesheet" href="css/style.css?v=13">
+  <link rel="stylesheet" href="css/brand-additions.css?v=13">
 
   <!-- Local Self-Contained Libraries -->
   <script src="js/three.min.js?v=5"></script>
@@ -273,13 +273,29 @@
       </div>
       <div class="modal-body">
         <p class="modal-subtitle">
-          Run GestureFlow AI directly as a standalone Android, iOS, macOS, or Windows app with our 20px white AUX-dot cursor and optional background service.
+          Run GestureFlow AI as a standalone Android, iOS, macOS, or Windows app with the Virtual Mouse Arrow Pointer and full gesture/voice parity.
         </p>
 
         <div class="bg-settings-card">
           <label class="bg-setting-toggle-row" for="setting-allow-bg">
             <span><strong>Settings Permission:</strong> Allow Background Cursor &amp; Service</span>
             <input type="checkbox" id="setting-allow-bg">
+          </label>
+          <label class="bg-setting-toggle-row" for="setting-ai-enabled">
+            <span><strong>Hand AI Detection:</strong> Enable Live Recognition</span>
+            <input type="checkbox" id="setting-ai-enabled" checked>
+          </label>
+          <label class="bg-setting-toggle-row" for="setting-mouse-enabled">
+            <span><strong>Virtual Mouse Arrow:</strong> Enable Fullscreen Arrow Pointer</span>
+            <input type="checkbox" id="setting-mouse-enabled" checked>
+          </label>
+          <label class="bg-setting-toggle-row" for="setting-dwell-enabled">
+            <span><strong>Dwell Auto-Click:</strong> Steady Hold Left Click (1.1s)</span>
+            <input type="checkbox" id="setting-dwell-enabled" checked>
+          </label>
+          <label class="bg-setting-toggle-row" for="setting-scroll-page">
+            <span><strong>Palm Scroll Mode:</strong> 1-Slide Page Step (unchecked = Smooth)</span>
+            <input type="checkbox" id="setting-scroll-page" checked>
           </label>
           <div class="bg-action-row">
             <button class="btn btn-primary btn-sm" id="btn-run-background" disabled>Run in Background</button>
@@ -473,8 +489,8 @@
             <p>Say <strong>"find"</strong>, <strong>"select the camera number 1"</strong>, <strong>"activate camera"</strong>, <strong>"switch on the ai"</strong>, <strong>"switch on the mouse"</strong>, <strong>"display"</strong>, <strong>"repository"</strong>, <strong>"open wispr"</strong>, <strong>"mini"</strong>, or <strong>"shadow sleep"</strong> — exact same commands across Windows, macOS, Android, and iOS.</p>
           </div>
           <div class="tip-card">
-            <h4>20px–22px White AUX-port dot cursor</h4>
-            <p>High-contrast pure white circular dot cursor (<strong>22px desktop / 20px mobile</strong>), paired with palm-centered aim, <strong>Thumb Tap</strong> Left Click, <strong>Pinch</strong> Drag, and 1.1s Dwell Auto-Click.</p>
+            <h4>Virtual Mouse Arrow Pointer</h4>
+            <p>Crisp directional white Virtual Mouse arrow cursor across Windows, macOS, Android, iOS, and Web — paired with palm-centered aim, <strong>Thumb Tap</strong> Left Click, <strong>Pinch</strong> Drag, and 1.1s Dwell Auto-Click.</p>
           </div>
           <div class="tip-card">
             <h4>Right, middle, double click &amp; app switch</h4>
@@ -489,15 +505,15 @@
   </div>
 
   <!-- Scripts -->
-  <script src="js/brand-script.js?v=12"></script>
-  <script src="js/audio-engine.js?v=12"></script>
-  <script src="js/jellyfish3d.js?v=12"></script>
-  <script src="js/pet-dog.js?v=12"></script>
-  <script src="js/gesture-engine.js?v=12"></script>
-  <script src="js/hand-tracker.js?v=12"></script>
-  <script src="js/virtual-cursor.js?v=12"></script>
-  <script src="js/desktop-bridge.js?v=12"></script>
-  <script src="js/voice-commands.js?v=12"></script>
-  <script src="js/app.js?v=12"></script>
+  <script src="js/brand-script.js?v=13"></script>
+  <script src="js/audio-engine.js?v=13"></script>
+  <script src="js/jellyfish3d.js?v=13"></script>
+  <script src="js/pet-dog.js?v=13"></script>
+  <script src="js/gesture-engine.js?v=13"></script>
+  <script src="js/hand-tracker.js?v=13"></script>
+  <script src="js/virtual-cursor.js?v=13"></script>
+  <script src="js/desktop-bridge.js?v=13"></script>
+  <script src="js/voice-commands.js?v=13"></script>
+  <script src="js/app.js?v=13"></script>
 </body>
 </html>

@@ -94,6 +94,7 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
     private var sharePortEdit: EditText? = null
     private var shareCodeEdit: EditText? = null
     private var shareLogLabel: TextView? = null
+    private var bridgeBtn: Button? = null
 
     private var cameraChoices: List<GestureEngine.CameraChoice> = emptyList()
     private var suppressSpinnerEvent: Boolean = false
@@ -625,6 +626,32 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
             prefs.edit().putFloat("scrollSpeed", gestureEngine.scrollSpeed).apply()
         }
 
+        lateinit var scrollModeBtn: Button
+        scrollModeBtn = makePillButton(
+            if (gestureEngine.scrollMode == "page") "Palm Scroll Mode: 1-Slide Page" else "Palm Scroll Mode: Smooth",
+        ) {
+            gestureEngine.scrollMode = if (gestureEngine.scrollMode == "page") "smooth" else "page"
+            prefs.edit().putString("scrollMode", gestureEngine.scrollMode).apply()
+            scrollModeBtn.text = if (gestureEngine.scrollMode == "page") {
+                "Palm Scroll Mode: 1-Slide Page"
+            } else {
+                "Palm Scroll Mode: Smooth"
+            }
+            setNotice(scrollModeBtn.text.toString())
+        }
+        col.addView(scrollModeBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40f)).apply { topMargin = dp(6f) })
+
+        lateinit var dwellBtn: Button
+        dwellBtn = makePillButton(
+            if (gestureEngine.dwellEnabled) "Dwell Auto-Click (1.1s): ON" else "Dwell Auto-Click (1.1s): OFF",
+        ) {
+            gestureEngine.dwellEnabled = !gestureEngine.dwellEnabled
+            prefs.edit().putBoolean("dwellEnabled", gestureEngine.dwellEnabled).apply()
+            dwellBtn.text = if (gestureEngine.dwellEnabled) "Dwell Auto-Click (1.1s): ON" else "Dwell Auto-Click (1.1s): OFF"
+            setNotice(dwellBtn.text.toString())
+        }
+        col.addView(dwellBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40f)).apply { topMargin = dp(8f) })
+
         accessStatusBtn = makePillButton("Enable System-Wide Virtual Mouse (Accessibility)") {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
@@ -722,7 +749,7 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
 
         shareHostEdit = makeInputField("Target Laptop / Tablet IP (e.g. 192.168.1.5)")
         sharePortEdit = makeInputField("Port (8765)").apply { setText("8765") }
-        shareCodeEdit = makeInputField("8-Digit Pairing Code")
+        shareCodeEdit = makeInputField("8-Digit Pairing Code or Bridge Token")
         col.addView(shareHostEdit, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6f) })
         col.addView(sharePortEdit, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6f) })
         col.addView(shareCodeEdit, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8f) })
@@ -735,6 +762,27 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
                 filePickerLauncher.launch(arrayOf("*/*"))
             }
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40f)).apply { bottomMargin = dp(8f) })
+
+        bridgeBtn = makePillButton("Connect Laptop Cursor Bridge (8765)") {
+            if (airGrabManager.bridgeConnected) {
+                airGrabManager.disconnectDesktopBridge { connected, msg ->
+                    bridgeBtn?.text = if (connected) "Disconnect Laptop Bridge" else "Connect Laptop Cursor Bridge (8765)"
+                    shareLogLabel?.text = msg
+                    setNotice(msg)
+                }
+            } else {
+                val host = shareHostEdit?.text?.toString()?.trim().orEmpty()
+                val rawPort = sharePortEdit?.text?.toString()?.toIntOrNull() ?: 8765
+                val bridgePort = if (rawPort == LanAirGrabManager.SHARE_PORT) 8765 else rawPort
+                val token = shareCodeEdit?.text?.toString()?.trim().orEmpty()
+                airGrabManager.connectDesktopBridge(host, bridgePort, token) { connected, msg ->
+                    bridgeBtn?.text = if (connected) "Disconnect Laptop Bridge" else "Connect Laptop Cursor Bridge (8765)"
+                    shareLogLabel?.text = msg
+                    setNotice(msg)
+                }
+            }
+        }
+        col.addView(bridgeBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40f)).apply { bottomMargin = dp(8f) })
 
         shareLogLabel = TextView(this).apply {
             text = "Files received on Android are stored safely in Downloads/GestureFlowAI."
@@ -1131,6 +1179,10 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
         }
 
         overlayView.updateFrame(hands, badge, badgeColor, mirrorHoriz, frameWidth, frameHeight)
+
+        if (airGrabManager.bridgeConnected && hands.isNotEmpty()) {
+            airGrabManager.sendBridgeLandmarks(hands[0].points, primaryGesture, mirrorHoriz)
+        }
 
         // Update Desktop-style Live Caption Bar at bottom
         if (::liveCaptionPill.isInitialized) {

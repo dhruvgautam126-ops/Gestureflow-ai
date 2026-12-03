@@ -1206,6 +1206,132 @@ class TestOfflineVoiceAndTray(unittest.TestCase):
         self.assertIn("model-hi", kt_voice)
         self.assertIn("model-en-in", kt_voice)
 
+    def test_cross_platform_macos_mini_pip_and_mobile_web_parity(self) -> None:
+        import ctypes
+        from unittest.mock import MagicMock, patch
+        from gestureflow_ai.gesture_mouse_control import GestureMouseController, _MacUser32Shim
+        from gestureflow_ai.tray_and_voice import TrayVoiceController
+        from gestureflow_ai.voice_dictation import type_text_at_cursor
+
+        # 1. macOS mouse shim & controller parity (virtual screen, GetCursorPos, middle click, hotkeys)
+        fake_mac = MagicMock()
+        fake_mac.virtual_screen.return_value = (-100, 0, 1920, 1080)
+        fake_mac.cursor_position.return_value = (420.4, 310.6)
+        shim = _MacUser32Shim(fake_mac)
+        self.assertEqual(shim.GetSystemMetrics(76), -100)
+        self.assertEqual(shim.GetSystemMetrics(77), 0)
+        self.assertEqual(shim.GetSystemMetrics(78), 1920)
+        self.assertEqual(shim.GetSystemMetrics(79), 1080)
+
+        class _Pt(ctypes.Structure):
+            _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+        pt = _Pt()
+        self.assertEqual(shim.GetCursorPos(ctypes.byref(pt)), 1)
+        self.assertEqual((pt.x, pt.y), (420, 311))
+        shim.mouse_event(0x0020, 0, 0, 0, 0)
+        shim.mouse_event(0x0040, 0, 0, 0, 0)
+        fake_mac.mouse_button.assert_any_call(down=True, middle=True)
+        fake_mac.mouse_button.assert_any_call(down=False, middle=True)
+
+        with (
+            patch("gestureflow_ai.gesture_mouse_control.sys.platform", "darwin"),
+            patch("gestureflow_ai.gesture_mouse_control.os.name", "posix"),
+            patch("gestureflow_ai.gesture_mouse_control.ctypes_user32", return_value=shim),
+        ):
+            ctrl = GestureMouseController(MagicMock())
+            self.assertTrue(ctrl.start())
+            ctrl.trigger_middle_click()
+            fake_mac.mouse_button.assert_any_call(down=True, middle=True)
+            fake_mac.mouse_button.assert_any_call(down=False, middle=True)
+            ctrl.stop()
+
+        # 2. macOS voice controller & dictation typing parity
+        tv = TrayVoiceController(enabled=True, enable_voice=True)
+        with (
+            patch("gestureflow_ai.tray_and_voice.sys.platform", "darwin"),
+            patch.object(TrayVoiceController, "_resolve_vosk_model_dir", return_value="/tmp/vosk-model"),
+            patch.object(TrayVoiceController, "_ensure_background_workers") as mock_workers,
+        ):
+            self.assertTrue(tv.start())
+            self.assertTrue(tv._using_vosk)
+            mock_workers.assert_called_once_with("/tmp/vosk-model")
+            tv.stop()
+
+        fake_sd = MagicMock()
+        fake_sd.default.device = (0, 1)
+        fake_sd.query_devices.return_value = [
+            {"name": "MacBook Pro Microphone", "max_input_channels": 1, "default_samplerate": 48000, "hostapi": 2},
+        ]
+        with patch("gestureflow_ai.tray_and_voice.sys.platform", "darwin"):
+            dev_idx, dev_rate = TrayVoiceController._select_vosk_input_device(fake_sd)
+            self.assertEqual(dev_idx, 0)
+            self.assertEqual(dev_rate, 48000)
+
+        with (
+            patch("gestureflow_ai.voice_dictation.sys.platform", "darwin"),
+            patch("subprocess.run") as mock_sub_run,
+        ):
+            self.assertTrue(type_text_at_cursor("Hello macOS"))
+            self.assertEqual(mock_sub_run.call_count, 2)
+            self.assertEqual(mock_sub_run.call_args_list[0][0][0], ["pbcopy"])
+
+        # 3. Desktop MiniVideoWindow live Caption + OpenWhispr bar parity
+        import tkinter as tk
+        from gestureflow_ai.ui.liquid_glass_window import MiniVideoWindow
+
+        root_tk = tk.Tk()
+        root_tk.withdraw()
+        try:
+            mini = MiniVideoWindow(
+                root_tk,
+                on_expand=lambda: None,
+                on_toggle_camera=lambda: None,
+                on_toggle_mouse=lambda _v: None,
+                on_toggle_mirror=lambda _v: None,
+                on_quit=lambda: None,
+                on_toggle_wispr=lambda: None,
+                on_cycle_wispr_lang=lambda: None,
+            )
+            mini.sync_status(
+                cam_on=True,
+                mouse_on=True,
+                mirror_on=True,
+                gesture_text="Picked: PINCH · Left click",
+                wispr_open=True,
+                wispr_lang="hi",
+                wispr_text="नमस्ते",
+            )
+            self.assertEqual(mini.wispr_lang_button._text, "हिन्दी")
+            self.assertEqual(mini.wispr_button._text, "Stop")
+            self.assertEqual(mini.caption_label.cget("text"), "Picked: PINCH · Left click")
+            self.assertEqual(mini.wispr_text_label.cget("text"), "नमस्ते")
+            mini.destroy()
+        finally:
+            root_tk.destroy()
+
+        # 4. Android & Web/iOS cross-platform feature parity contracts (scroll mode, dwell, remote bridge)
+        root = get_app_root()
+        kt_dir = root / "mobile" / "android" / "app" / "src" / "main" / "java" / "com" / "gestureflow" / "ai"
+        kt_engine = (kt_dir / "GestureEngine.kt").read_text(encoding="utf-8")
+        kt_main = (kt_dir / "MainActivity.kt").read_text(encoding="utf-8")
+        kt_grab = (kt_dir / "LanAirGrabManager.kt").read_text(encoding="utf-8")
+        self.assertIn("var scrollMode", kt_engine)
+        self.assertIn("var dwellEnabled", kt_engine)
+        self.assertIn("fun connectDesktopBridge", kt_grab)
+        self.assertIn("fun sendBridgeLandmarks", kt_grab)
+        self.assertIn("Palm Scroll Mode", kt_main)
+        self.assertIn("Dwell Auto-Click", kt_main)
+        self.assertIn("Connect Laptop Cursor Bridge", kt_main)
+
+        web_engine = (root / "web" / "js" / "gesture-engine.js").read_text(encoding="utf-8")
+        web_html = (root / "web" / "index.html").read_text(encoding="utf-8")
+        web_app = (root / "web" / "js" / "app.js").read_text(encoding="utf-8")
+        self.assertIn('this.scrollMode = "page"', web_engine)
+        for elem_id in ("setting-ai-enabled", "setting-mouse-enabled", "setting-dwell-enabled", "setting-scroll-page"):
+            self.assertIn(elem_id, web_html)
+            self.assertIn(elem_id, web_app)
+
 
 if __name__ == "__main__":
     unittest.main()

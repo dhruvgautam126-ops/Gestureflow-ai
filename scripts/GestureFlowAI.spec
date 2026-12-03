@@ -41,6 +41,8 @@ a = Analysis(
         "gestureflow_ai.voice_dictation",
         "gestureflow_ai.app_installer",
         "gestureflow_ai.single_instance",
+        "gestureflow_ai.mac_desktop_input",
+        "gestureflow_ai.desktop_bridge",
         "gestureflow_ai.ui.liquid_glass_window",
         "gestureflow_ai.ui.device_share_window",
         "gestureflow_ai.ui.water_effects",
@@ -87,7 +89,7 @@ if sys.platform == "darwin":
         bundle_identifier="com.gestureflow.ai",
         info_plist={
             "CFBundleDisplayName": "GestureFlow AI",
-            "CFBundleShortVersionString": "2.0.16",
+            "CFBundleShortVersionString": "2.0.17",
             "NSHighResolutionCapable": True,
             "NSCameraUsageDescription": "GestureFlow AI uses your Mac camera for hand-gesture control and Air-Grab.",
             "NSMicrophoneUsageDescription": "GestureFlow AI uses microphone audio for voice commands and OpenWhispr.",

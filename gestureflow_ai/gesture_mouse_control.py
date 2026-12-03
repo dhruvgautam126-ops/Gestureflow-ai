@@ -5,6 +5,8 @@ from __future__ import annotations
 import ctypes
 import math
 import os
+import subprocess
+import sys
 import time
 from ctypes import wintypes
 
@@ -144,8 +146,8 @@ class GestureMouseController:
             self.middle_click_gesture = str(middle_click_gesture).upper().replace("_", " ")
 
     def trigger_middle_click(self) -> None:
-        """Issue a Windows middle mouse click at the current cursor position."""
-        if os.name != "nt":
+        """Issue a desktop middle mouse click at the current cursor position."""
+        if os.name != "nt" and sys.platform != "darwin":
             return
         self._click_button("middle")
         point = self._read_cursor_position()
@@ -153,7 +155,7 @@ class GestureMouseController:
             self._notify_click((round(point[0]), round(point[1])))
 
     def start(self) -> bool:
-        if os.name != "nt":
+        if os.name != "nt" and sys.platform != "darwin":
             return False
         self.active = True
         self._reset_tracking(release=True)
@@ -618,8 +620,10 @@ class GestureMouseController:
     @staticmethod
     def _read_cursor_position() -> tuple[float, float] | None:
         try:
-            point = wintypes.POINT()
             user32 = ctypes_user32()
+            if isinstance(user32, _MacUser32Shim):
+                return user32._mac.cursor_position()
+            point = wintypes.POINT()
             user32.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
             user32.GetCursorPos.restype = wintypes.BOOL
             if user32.GetCursorPos(ctypes.byref(point)):
@@ -951,12 +955,25 @@ class _MacUser32Shim:
         self._mac = mac_input
 
     def GetSystemMetrics(self, index: int) -> int:
-        _left, _top, width, height = self._mac.virtual_screen()
-        if index == 0:
+        left, top, width, height = self._mac.virtual_screen()
+        if index == 76:
+            return int(left)
+        if index == 77:
+            return int(top)
+        if index in (0, 78):
             return int(width)
-        if index == 1:
+        if index in (1, 79):
             return int(height)
         return 0
+
+    def GetCursorPos(self, ptr) -> int:
+        pos = self._mac.cursor_position()
+        if pos is None:
+            return 0
+        if hasattr(ptr, "_obj"):
+            ptr._obj.x = round(pos[0])
+            ptr._obj.y = round(pos[1])
+        return 1
 
     def SetCursorPos(self, x: int, y: int) -> int:
         self._mac.move_cursor(int(x), int(y))
@@ -971,14 +988,36 @@ class _MacUser32Shim:
             self._mac.mouse_button(down=True, left=False)
         elif dw_flags == 0x0010:
             self._mac.mouse_button(down=False, left=False)
+        elif dw_flags == 0x0020:
+            self._mac.mouse_button(down=True, middle=True)
+        elif dw_flags == 0x0040:
+            self._mac.mouse_button(down=False, middle=True)
         elif dw_flags == 0x0800:
             signed = ctypes.c_int32(int(dw_data)).value
             lines = max(-10, min(10, round(signed / 40.0))) or (1 if signed > 0 else -1)
             self._mac.scroll(lines)
 
-    def keybd_event(self, _vk: int, _scan: int, _flags: int, _extra: int) -> None:
-        # Media / Cmd+Tab keyboard fallbacks on macOS are handled softly if accessibility allows.
-        pass
+    def keybd_event(self, vk: int, _scan: int, flags: int, _extra: int) -> None:
+        if flags & 0x0002:
+            return
+        if vk == 0xAD:  # Mute toggle
+            subprocess.Popen(
+                ["osascript", "-e", "set volume output muted (not (output muted of (get volume settings)))"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        elif vk == 0xB3:  # Media Play / Pause fallback
+            subprocess.Popen(
+                ["osascript", "-e", 'tell application "System Events" to key code 49'],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        elif vk == 0x09:  # Command+Tab switch step
+            subprocess.Popen(
+                ["osascript", "-e", 'tell application "System Events" to key code 48 using command down'],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
 
 
 def ctypes_user32():
