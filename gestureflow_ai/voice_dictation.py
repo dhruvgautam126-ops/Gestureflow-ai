@@ -34,6 +34,96 @@ WISPR_LANGUAGE_MODES: dict[str, tuple[str | None, str, str]] = {
         "हिन्दी (Proper Hindi)",
         "नमस्ते, मेरा नाम ध्रुव गौतम है। यह शुद्ध हिन्दी देवनागरी है।",
     ),
+    "bn": (
+        "bn",
+        "বাঙালি (Bengali)",
+        "নমaste Dhruv Gautam GestureFlow AI OpenWhispr",
+    ),
+    "ta": (
+        "ta",
+        "தமிழ் (Tamil)",
+        "நமஸ்தே Dhruv Gautam GestureFlow AI OpenWhispr",
+    ),
+    "te": (
+        "te",
+        "తెలుగు (Telugu)",
+        "నమస్కారం Dhruv Gautam GestureFlow AI OpenWhispr",
+    ),
+    "mr": (
+        "mr",
+        "मराठी (Marathi)",
+        "नमस्कार Dhruv Gautam GestureFlow AI OpenWhispr",
+    ),
+    "ur": (
+        "ur",
+        "اردو (Urdu)",
+        "آداب dictators Dhruv Gautam GestureFlow AI OpenWhispr",
+    ),
+    "ar": (
+        "ar",
+        "العربية (Arabic)",
+        "مرحبا Dhruv Gautam GestureFlow AI OpenWhispr",
+    ),
+    "es": (
+        "es",
+        "Español (Spanish)",
+        "Hola, mi nombre es Dhruv Gautam, creador de GestureFlow AI y OpenWhispr.",
+    ),
+    "fr": (
+        "fr",
+        "Français (French)",
+        "Bonjour, je m'appelle Dhruv Gautam, créateur de GestureFlow AI et OpenWhispr.",
+    ),
+    "de": (
+        "de",
+        "Deutsch (German)",
+        "Hallo, ich bin Dhruv Gautam, Ersteller von GestureFlow AI und OpenWhispr.",
+    ),
+    "ja": (
+        "ja",
+        "日本語 (Japanese)",
+        "こんにちは、Dhruv Gautam、GestureFlow AIとOpenWhisprの作成者です。",
+    ),
+    "ko": (
+        "ko",
+        "한국어 (Korean)",
+        "안녕하세요, Dhruv Gautam,GestureFlow AI와 OpenWhispr의 제작자입니다.",
+    ),
+    "zh": (
+        "zh",
+        "中文 (Chinese Mandarin)",
+        "你好，Dhruv Gautam，GestureFlow AI和OpenWhispr的创建者。",
+    ),
+    "ru": (
+        "ru",
+        "Русский (Russian)",
+        "Привет, Dhruv Gautam, создатель GestureFlow AI и OpenWhispr.",
+    ),
+    "pt": (
+        "pt",
+        "Português (Portuguese)",
+        "Olá, meu nome é Dhruv Gautam, criador do GestureFlow AI e OpenWhispr.",
+    ),
+    "id": (
+        "id",
+        "Bahasa Indonesia (Indonesian)",
+        "Halo, nama saya Dhruv Gautam, pembuat GestureFlow AI dan OpenWhispr.",
+    ),
+    "it": (
+        "it",
+        "Italiano (Italian)",
+        "Ciao, sono Dhruv Gautam, creatore di GestureFlow AI e OpenWhispr.",
+    ),
+    "tr": (
+        "tr",
+        "Türkçe (Turkish)",
+        "Merhaba, Dhruv Gautam, GestureFlow AI ve OpenWhispr yaratıcısı.",
+    ),
+    "fa": (
+        "fa",
+        "فارسی (Persian/Farsi)",
+        "سلام، Dhruv Gautam, Generator GestureFlow AI و OpenWhispr.",
+    ),
 }
 
 VOICE_WISPR_OPEN_PHRASES: tuple[str, ...] = (

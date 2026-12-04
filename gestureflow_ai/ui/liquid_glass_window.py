@@ -1056,19 +1056,111 @@ class LiquidGlassWindow(DetectionWindow):
         )
         self.tray_hide_button.grid(row=0, column=2, sticky="e")
 
-        self.wispr_lang_selector = SegmentedPill(
-            tune_tab,
-            options=(
-                ("hinglish", "Hinglish"),
-                ("en", "English (IN)"),
-                ("hi", "हिन्दी"),
-            ),
-            initial="hinglish",
-            height=24,
-            surface_bg=SURFACE_CARD,
-            on_select=self._set_wispr_language,
+        # --- Wispr Language Selector with search, English default, secondary language, toggle ---
+        self._wispr_lang_frame = ttk.Frame(tune_tab, style="GlassInner.TFrame")
+        self._wispr_lang_frame.columnconfigure(0, weight=1)
+        self._wispr_lang_frame.rowconfigure(4, weight=1)
+
+        ttk.Label(
+            self._wispr_lang_frame,
+            text="OPENWHISPR LANGUAGE MODES",
+            style="InnerTitle.TLabel",
+        ).grid(row=0, column=0, sticky="w", pady=(0, 6))
+
+        # Search bar
+        search_frame = ttk.Frame(self._wispr_lang_frame, style="GlassInner.TFrame")
+        search_frame.grid(row=1, column=0, sticky="ew", pady=(0, 6))
+        search_frame.columnconfigure(0, weight=1)
+
+        self._wispr_lang_search = tk.Entry(
+            search_frame,
+            bg="#081324",
+            fg="#f0f7ff",
+            insertbackground="#22d3ee",
+            font=("Segoe UI", 8),
+            relief="flat",
+            borderwidth=1,
+            highlightthickness=0,
         )
-        self.wispr_lang_selector.grid(row=10, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+        self._wispr_lang_search.grid(row=0, column=0, sticky="ew", ipady=2)
+        self._wispr_lang_search.insert(0, "Search languages…")
+        self._wispr_lang_search.bind("<FocusIn>", lambda _e: self._wispr_lang_search.delete(0, tk.END) if self._wispr_lang_search.get() == "Search languages…" else None)
+        self._wispr_lang_search.bind("<FocusOut>", lambda _e: self._wispr_lang_search.insert(0, "Search languages…") if not self._wispr_lang_search.get() else None)
+        self._wispr_lang_search.bind("<KeyRelease>", lambda _e: self._filter_wispr_languages())
+
+        # Primary language selector
+        primary_frame = ttk.Frame(self._wispr_lang_frame, style="GlassInner.TFrame")
+        primary_frame.grid(row=2, column=0, sticky="ew", pady=(2, 0))
+        primary_frame.columnconfigure(0, weight=1)
+
+        ttk.Label(
+            primary_frame,
+            text="PRIMARY LANGUAGE (Default: English)",
+            style="InnerMuted.TLabel",
+        ).grid(row=0, column=0, sticky="w", pady=(0, 2))
+
+        self._wispr_primary_lang = tk.StringVar(value="en")
+        self._wispr_primary_btn = PillButton(
+            primary_frame,
+            text="English (IN)",
+            command=lambda: self._set_wispr_language("en"),
+            variant="primary",
+            surface_bg=SURFACE_CARD,
+            width=170,
+            height=26,
+        )
+        self._wispr_primary_btn.grid(row=1, column=0, sticky="ew")
+
+        # Secondary language selector
+        secondary_frame = ttk.Frame(self._wispr_lang_frame, style="GlassInner.TFrame")
+        secondary_frame.grid(row=3, column=0, sticky="ew", pady=(8, 0))
+        secondary_frame.columnconfigure(0, weight=1)
+
+        ttk.Label(
+            secondary_frame,
+            text="SECONDARY LANGUAGE",
+            style="InnerMuted.TLabel",
+        ).grid(row=0, column=0, sticky="w", pady=(0, 2))
+
+        self._wispr_secondary_lang = tk.StringVar(value="hinglish")
+        self._wispr_secondary_btn = PillButton(
+            secondary_frame,
+            text="Hinglish",
+            command=lambda: self._set_wispr_language("hinglish"),
+            variant="secondary",
+            surface_bg=SURFACE_CARD,
+            width=170,
+            height=26,
+        )
+        self._wispr_secondary_btn.grid(row=1, column=0, sticky="ew")
+
+        # Toggle button between primary and secondary
+        toggle_frame = ttk.Frame(self._wispr_lang_frame, style="GlassInner.TFrame")
+        toggle_frame.grid(row=4, column=0, sticky="ew", pady=(10, 0))
+
+        self._wispr_toggle_btn = PillButton(
+            toggle_frame,
+            text="🔄 Switch to Secondary",
+            command=self._toggle_wispr_primary_secondary,
+            variant="primary",
+            surface_bg=SURFACE_CARD,
+            width=200,
+            height=26,
+        )
+        self._wispr_toggle_btn.grid(row=0, column=0, sticky="ew")
+
+        # Filtered language list (all 19 languages)
+        self._wispr_lang_list_frame = ttk.Frame(self._wispr_lang_frame, style="GlassInner.TFrame")
+        self._wispr_lang_list_frame.grid(row=5, column=0, sticky="nsew", pady=(10, 0))
+        self._wispr_lang_list_frame.columnconfigure(0, weight=1)
+        self._wispr_lang_list_frame.columnconfigure(1, weight=1)
+
+        self._wispr_lang_buttons: dict[str, PillButton] = {}
+        self._build_wispr_lang_list()
+        self._filter_wispr_languages()
+
+        self._wispr_lang_frame.grid(row=10, column=0, columnspan=2, sticky="nsew", pady=(6, 0))
+        tune_tab.rowconfigure(10, weight=1)
         self._tab_frames["tune"] = tune_tab
 
         # Tab 2: Clean Gesture Reference with live highlighting
@@ -1420,11 +1512,14 @@ class LiquidGlassWindow(DetectionWindow):
         self._toggle_gesture_control()
 
     def _open_repository_page(self) -> None:
+        """Open GestureFlow AI GitHub repository - first stop for learning about the project"""
         try:
             webbrowser.open(GITHUB_REPO_URL)
-            self._set_camera_notice(f"Opened GitHub repository: {GITHUB_REPO_URL}")
+            self._set_camera_notice(
+                f"Opened GitHub repository: {GITHUB_REPO_URL} · Your first stop for GestureFlow AI info"
+            )
         except Exception as exc:
-            self._set_camera_notice(f"Could not open repository URL: {exc}")
+            self._set_camera_notice(f"Could not open GitHub: {exc}")
 
     def _set_fullscreen(self, enabled: bool) -> None:
         target = bool(enabled)
@@ -1473,6 +1568,143 @@ class LiquidGlassWindow(DetectionWindow):
                 pass
         labels = {"hinglish": "Hinglish (Hindi + English)", "en": "English (IN)", "hi": "हिन्दी (Proper Hindi)"}
         self._set_camera_notice(f"OpenWhispr Language -> {labels.get(key, key)}")
+
+    def _build_wispr_lang_list(self) -> None:
+        """Build the full list of 19 language buttons"""
+        languages = [
+            ("en", "English (IN)"),
+            ("hi", "हिन्दी (Proper Hindi)"),
+            ("hinglish", "Hinglish (Hindi + English)"),
+            ("bn", "বাংলা (Bengali)"),
+            ("ta", "தமிழ் (Tamil)"),
+            ("te", "తెలుగు (Telugu)"),
+            ("mr", "मराठी (Marathi)"),
+            ("ur", "اردو (Urdu)"),
+            ("ar", "العربية (Arabic)"),
+            ("es", "Español (Spanish)"),
+            ("fr", "Français (French)"),
+            ("de", "Deutsch (German)"),
+            ("ja", "日本語 (Japanese)"),
+            ("ko", "한국어 (Korean)"),
+            ("zh", "中文 (Chinese Mandarin)"),
+            ("ru", "Русский (Russian)"),
+            ("pt", "Português (Portuguese)"),
+            ("id", "Bahasa Indonesia (Indonesian)"),
+            ("it", "Italiano (Italian)"),
+            ("tr", "Türkçe (Turkish)"),
+            ("fa", "فارسی (Persian/Farsi)"),
+        ]
+
+        # Create buttons for all languages
+        for lang_code, lang_label in languages:
+            btn = PillButton(
+                self._wispr_lang_list_frame,
+                text=lang_label,
+                command=lambda code=lang_code: self._set_wispr_language(code),
+                width=180,
+                height=26,
+            )
+            self._wispr_lang_buttons[lang_code] = btn
+
+        self._wispr_primary_lang.set("en")  # Default to English
+
+    def _get_lang_label(self, lang_code: str) -> str:
+        """Get the display label for a language code"""
+        labels = {
+            "en": "English (IN)",
+            "hi": "हिन्दी (Proper Hindi)",
+            "hinglish": "Hinglish (Hindi + English)",
+            "bn": "বাংলা (Bengali)",
+            "ta": "தமிழ் (Tamil)",
+            "te": "తెలుగు (Telugu)",
+            "mr": "मराठी (Marathi)",
+            "ur": "اردو (Urdu)",
+            "ar": "العربية (Arabic)",
+            "es": "Español (Spanish)",
+            "fr": "Français (French)",
+            "de": "Deutsch (German)",
+            "ja": "日本語 (Japanese)",
+            "ko": "한국어 (Korean)",
+            "zh": "中文 (Chinese Mandarin)",
+            "ru": "Русский (Russian)",
+            "pt": "Português (Portuguese)",
+            "id": "Bahasa Indonesia (Indonesian)",
+            "it": "Italiano (Italian)",
+            "tr": "Türkçe (Turkish)",
+            "fa": "فارسی (Persian/Farsi)",
+        }
+        return labels.get(lang_code, lang_code)
+
+    def _toggle_wispr_primary_secondary(self) -> None:
+        """Toggle between primary English and secondary language"""
+        primary = self._wispr_primary_lang.get()
+        secondary = self._wispr_secondary_lang.get()
+
+        # Swap the values
+        self._wispr_primary_lang.set(secondary)
+        self._wispr_secondary_lang.set(primary)
+
+        # Update button texts
+        self._wispr_primary_btn.configure(text=f"{self._get_lang_label(secondary)}")
+        self._wispr_secondary_btn.configure(text=f"{self._get_lang_label(primary)}")
+
+        # Update toggle button text
+        self._wispr_toggle_btn.configure(text=f"🔄 Switch to {self._get_lang_label(secondary)}")
+
+        # Update notice
+        labels = {
+            "hinglish": "Hinglish (Hindi + English)",
+            "en": "English (IN)",
+            "hi": "हिन्दी (Proper Hindi)",
+            "bn": "বাংলা (Bengali)",
+            "ta": "தமிழ் (Tamil)",
+            "te": "తెలుగు (Telugu)",
+            "mr": "मराठी (Marathi)",
+            "ur": "اردو (Urdu)",
+            "ar": "العربية (Arabic)",
+            "es": "Español (Spanish)",
+            "fr": "Français (French)",
+            "de": "Deutsch (German)",
+            "ja": "日本語 (Japanese)",
+            "ko": "한국어 (Korean)",
+            "zh": "中文 (Chinese Mandarin)",
+            "ru": "Русский (Russian)",
+            "pt": "Português (Portuguese)",
+            "id": "Bahasa Indonesia (Indonesian)",
+            "it": "Italiano (Italian)",
+            "tr": "Türkçe (Turkish)",
+            "fa": "فارسی (Persian/Farsi)",
+        }
+        primary_label = labels.get(self._wispr_primary_lang.get(), "Unknown")
+        secondary_label = labels.get(self._wispr_secondary_lang.get(), "Unknown")
+        self._set_camera_notice(f"Primary: {primary_label}  |  Secondary: {secondary_label}")
+
+    def _set_wispr_language(self, mode: str) -> None:
+        key = self.tray_voice.set_dictation_language(mode)
+        if hasattr(self, "wispr_lang_selector"):  # Compatibility with old UI
+            try:
+                self.wispr_lang_selector.set(key)
+            except Exception:
+                pass
+        labels = {"hinglish": "Hinglish (Hindi + English)", "en": "English (IN)", "hi": "हिन्दी (Proper Hindi)"}
+        self._set_camera_notice(f"OpenWhispr Language -> {labels.get(key, key)}")
+
+    def _cycle_wispr_language(self) -> None:
+        """Cycle through primary language options (English -> Hinglish -> Hindi)"""
+        order = ("en", "hinglish", "hi")
+        cur = self._wispr_primary_lang.get()
+        nxt = order[(order.index(cur) + 1) % len(order)] if cur in order else "en"
+        self._set_wispr_language(nxt)
+
+    def _open_github_repo(self) -> None:
+        """Open GestureFlow AI GitHub repository - first stop for learning about the project"""
+        try:
+            webbrowser.open(GITHUB_REPO_URL)
+            self._set_camera_notice(
+                f"Opened GitHub repository: {GITHUB_REPO_URL} · Learn everything about GestureFlow AI"
+            )
+        except Exception as exc:
+            self._set_camera_notice(f"Could not open GitHub: {exc}")
 
     def _start_wispr_ui(self) -> None:
         self.wispr_waveform_overlay.reset_wave()
