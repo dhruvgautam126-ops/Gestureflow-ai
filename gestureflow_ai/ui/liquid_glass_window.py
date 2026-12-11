@@ -842,14 +842,14 @@ class LiquidGlassWindow(DetectionWindow):
             style="Badge.TLabel",
             anchor="center",
         )
-        self.gesture_badge.grid(row=1, column=0, sticky="ew", pady=(10, 8))
+        self.gesture_badge.grid(row=1, column=0, sticky="ew", pady=(6, 6))
         # Aliases keep MainWindow / toggle hooks cleanly writing to one spot.
         self.hand_info = self.gesture_badge
         self.gesture_control_info = self.gesture_badge
 
         # Row 2: Clean control strip (Start AI | Stop AI | Mouse toggle)
         buttons = ttk.Frame(card.body, style="Glass.TFrame")
-        buttons.grid(row=2, column=0, sticky="ew", pady=(0, 10))
+        buttons.grid(row=2, column=0, sticky="ew", pady=(0, 6))
         buttons.columnconfigure((0, 1), weight=1)
         self.start_hand_button = PillButton(
             buttons,
@@ -884,8 +884,8 @@ class LiquidGlassWindow(DetectionWindow):
         self.gesture_control_button.grid(row=0, column=2, sticky="e")
         card.register_surface_widget(self.gesture_control_button)
 
-        # Row 3: Spacious 3-tab workspace (Tune | Gestures | System)
-        info_panel = ttk.Frame(card.body, style="GlassInner.TFrame", padding=10)
+        # Row 3: 4-tab workspace (Tune | Gestures | System | Privacy)
+        info_panel = ttk.Frame(card.body, style="GlassInner.TFrame", padding=8)
         info_panel.grid(row=3, column=0, sticky="nsew")
         info_panel.columnconfigure(0, weight=1)
         info_panel.rowconfigure(1, weight=1)
@@ -899,11 +899,11 @@ class LiquidGlassWindow(DetectionWindow):
                 ("privacy", "Privacy"),
             ),
             initial="tune",
-            height=28,
+            height=26,
             surface_bg=SURFACE_CARD,
             on_select=self._select_info_tab,
         )
-        self._info_segmented.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+        self._info_segmented.grid(row=0, column=0, sticky="ew", pady=(0, 6))
 
         self._tab_frames: dict[str, ttk.Frame] = {}
 
@@ -1168,7 +1168,7 @@ class LiquidGlassWindow(DetectionWindow):
 
         self._wispr_lang_canvas = tk.Canvas(
             list_wrap,
-            height=48,
+            height=56,
             bg=SURFACE_CARD,
             highlightthickness=0,
             bd=0,
