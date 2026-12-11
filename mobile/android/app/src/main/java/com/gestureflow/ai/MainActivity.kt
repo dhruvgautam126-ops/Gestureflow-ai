@@ -72,6 +72,7 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
     private lateinit var voiceToggleBtn: Button
     private lateinit var bgToggleBtn: Button
     private lateinit var startAllBtn: Button
+    private lateinit var wisprMainBtn: Button
     private lateinit var fpsOptionBtn: Button
     private lateinit var camSwitchBtn: Button
     private lateinit var settingsBtn: ImageButton
@@ -374,7 +375,7 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
             bottomMargin = dp(10f)
         })
 
-        // ONLY 3 main-screen controls: Start (Camera + AI + Mouse), FPS, and Switch Camera
+        // ONLY 3 main-screen controls: On/Off Switch (Camera + AI + Mouse), OpenWhispr Commands, and Camera Finder
         val mainCtrlRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -384,16 +385,29 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
             paint.isFakeBoldText = true
             textSize = 13.5f
         }
-        fpsOptionBtn = makePillButton("${gestureEngine.targetFps} FPS") { cycleFpsOption() }.apply {
+        wisprMainBtn = makePillButton("OpenWhispr") {
+            if (!voiceManager.voiceEnabled) {
+                voiceManager.setVoiceWakeEnabled(true)
+            }
+            voiceManager.toggleWispr()
+            updateButtonStates()
+        }.apply {
             textSize = 12f
+            setOnLongClickListener {
+                openSettingsModal()
+                true
+            }
         }
-        camSwitchBtn = makePillButton("Switch Cam") { switchToNextCamera() }.apply {
+        camSwitchBtn = makePillButton("Find Cam") {
+            refreshCameraSpinner()
+            switchToNextCamera()
+        }.apply {
             textSize = 12f
         }
 
-        mainCtrlRow.addView(startAllBtn, LinearLayout.LayoutParams(0, dp(44f), 1.35f).apply { rightMargin = dp(8f) })
-        mainCtrlRow.addView(fpsOptionBtn, LinearLayout.LayoutParams(0, dp(44f), 0.9f).apply { rightMargin = dp(8f) })
-        mainCtrlRow.addView(camSwitchBtn, LinearLayout.LayoutParams(0, dp(44f), 1.05f))
+        mainCtrlRow.addView(startAllBtn, LinearLayout.LayoutParams(0, dp(44f), 1.15f).apply { rightMargin = dp(8f) })
+        mainCtrlRow.addView(wisprMainBtn, LinearLayout.LayoutParams(0, dp(44f), 1.1f).apply { rightMargin = dp(8f) })
+        mainCtrlRow.addView(camSwitchBtn, LinearLayout.LayoutParams(0, dp(44f), 1.0f))
 
         card.addView(mainCtrlRow, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -542,6 +556,11 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
                 ViewGroup.LayoutParams.WRAP_CONTENT, dp(34f)
             ).apply { rightMargin = dp(6f) })
         }
+        fpsOptionBtn = makePillButton("${gestureEngine.targetFps} FPS") { cycleFpsOption() }
+        actionsRow.addView(fpsOptionBtn, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, dp(34f)
+        ).apply { rightMargin = dp(6f) })
+        addSettingsAction("Privacy & Terms") { selectTab("privacy") }
         addSettingsAction("Wispr") { voiceManager.toggleWispr() }
         addSettingsAction("Shadow Sleep") { enterShadowSleep() }
         addSettingsAction("Mini View") { enterMiniMode() }
@@ -554,7 +573,7 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dp(10f) })
 
-        // OpenWhispr Language Search & 41-Language Menu (English default)
+        // OpenWhispr Language Search & All 101 Whisper Languages (English default)
         val langPickerCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(10f), dp(10f), dp(10f), dp(10f))
@@ -594,7 +613,17 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        wisprLangSearchEdit = makeInputField("Search 41 languages (English default)…").apply {
+        val langSearchIcon = ImageView(this).apply {
+            setImageDrawable(MonochromeTheme.searchIconDrawable(this@MainActivity, MonochromeTheme.CYAN_ACCENT))
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            contentDescription = "Search Languages"
+            background = MonochromeTheme.pillDrawable(this@MainActivity, fillColor = MonochromeTheme.BG_CARD)
+            setPadding(dp(7f), dp(7f), dp(7f), dp(7f))
+        }
+        langSearchRow.addView(langSearchIcon, LinearLayout.LayoutParams(dp(36f), dp(36f)).apply {
+            rightMargin = dp(6f)
+        })
+        wisprLangSearchEdit = makeInputField("Search ${VoiceCommandManager.WISPR_LANGUAGES.size} languages (English default)…").apply {
             imeOptions = EditorInfo.IME_ACTION_SEARCH
             addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -788,6 +817,7 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
             "gestures" to "Gestures",
             "share" to "Share Drop",
             "specs" to "System & Specs",
+            "privacy" to "Privacy & Terms",
             "expo" to "CBSE Expo",
         )
         for ((key, title) in tabs) {
@@ -807,6 +837,7 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
         tabPanels["gestures"] = buildGesturesTab()
         tabPanels["share"] = buildShareDropTab()
         tabPanels["specs"] = buildSpecsTab()
+        tabPanels["privacy"] = buildPrivacyTab()
         tabPanels["expo"] = buildExpoTab()
 
         for (v in tabPanels.values) {
@@ -1056,6 +1087,29 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
         col.addView(specsStatusLabel)
         scroll.addView(col)
         updateSpecsAndBadges()
+        return scroll
+    }
+
+    private fun buildPrivacyTab(): View {
+        val scroll = ScrollView(this)
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val card = TextView(this).apply {
+            text = """
+                PRIVACY & TERMS AND CONDITIONS
+                • 100% Offline On-Device Application: Camera AI, hand tracking, virtual cursor, and OpenWhispr run completely offline on your own mobile or desktop device — including when running in the background.
+                • Full On/Off Control Anytime: Turn GestureFlow AI, background mode, camera, or voice ON or OFF at any moment with a single tap or voice command.
+                • Zero Data Sharing: GestureFlow AI never uploads, sells, logs, or shares any data with anyone or any cloud server. All settings and activity stay securely on your own device.
+                • No Face Recording or Tracking: Camera frames stay temporarily in volatile local memory solely for hand-gesture mouse control and are discarded immediately — no face recognition, storage, or tracking occurs.
+                • Terms & Conditions: Provided for touchless hands-free accessibility and productivity; optional permissions (Camera, Mic, Overlay, Accessibility, LAN) are used strictly locally under your control.
+            """.trimIndent()
+            setTextColor(MonochromeTheme.INK_PRIMARY)
+            textSize = 13f
+            setLineSpacing(dp(4f).toFloat(), 1f)
+            setPadding(dp(14f), dp(14f), dp(14f), dp(14f))
+            background = MonochromeTheme.glassCardDrawable(this@MainActivity, bgColor = MonochromeTheme.BG_CARD_ALT, radiusDp = 14f)
+        }
+        col.addView(card)
+        scroll.addView(col)
         return scroll
     }
 
@@ -1317,6 +1371,16 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
                 borderColor = if (allActive) MonochromeTheme.EMERALD else MonochromeTheme.CYAN_ACCENT,
             )
             startAllBtn.setTextColor(MonochromeTheme.BG_OBSIDIAN)
+        }
+        if (::wisprMainBtn.isInitialized) {
+            val wOpen = voiceManager.wisprOpen
+            wisprMainBtn.text = if (wOpen) "Wispr ON" else "OpenWhispr"
+            wisprMainBtn.background = MonochromeTheme.pillDrawable(
+                this,
+                fillColor = if (wOpen) MonochromeTheme.CYAN_ACCENT else MonochromeTheme.BG_CARD_ALT,
+                borderColor = if (wOpen) MonochromeTheme.CYAN_ACCENT else MonochromeTheme.BORDER_GLASS,
+            )
+            wisprMainBtn.setTextColor(if (wOpen) MonochromeTheme.BG_OBSIDIAN else MonochromeTheme.INK_PRIMARY)
         }
         if (::fpsOptionBtn.isInitialized) {
             val liveStr = if (camOn && latestFps > 0f) " · ${latestFps.toInt()}" else ""
@@ -1703,6 +1767,10 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
             action == "tab_specs" -> {
                 openSettingsModal()
                 selectTab("specs")
+            }
+            action == "tab_privacy" -> {
+                openSettingsModal()
+                selectTab("privacy")
             }
             action == "wispr_open" -> {
                 openSettingsModal()

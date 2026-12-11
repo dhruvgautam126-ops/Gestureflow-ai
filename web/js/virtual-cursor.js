@@ -49,6 +49,9 @@ class VirtualCursor {
     this.isPinching = false;
     this.wasPinching = false;
     this.pinchStartedAt = 0;
+    this.pinchDragUnlocked = false;
+    this.pinchAnchorX = 0.5;
+    this.pinchAnchorY = 0.5;
     this.pinchRatio = 1.0;
     this.currentGesture = "NONE";
     this.followRate = 18.0;
@@ -300,14 +303,36 @@ class VirtualCursor {
     const gesture = evalResult ? evalResult.gesture : "UNKNOWN";
     const isPinching = Boolean(evalResult && evalResult.isPinching);
     const pinchRatio = evalResult && typeof evalResult.pinchRatio === "number" ? evalResult.pinchRatio : 1.0;
+    const mirAnchorX = isMirrored ? 1.0 - anchorX : anchorX;
 
-    // Lock cursor position cleanly during finger transitions or non-pointing poses.
-    const canMove = gesture === "POINTING" || isPinching;
+    // Keep cursor rock-steady on clicks/pinch-taps inside drag deadzone & non-pointing poses
+    let pinchCanDrag = false;
+    if (isPinching) {
+      if (!this.wasPinching) {
+        this.pinchDragUnlocked = false;
+        this.pinchAnchorX = mirAnchorX;
+        this.pinchAnchorY = anchorY;
+      } else if (!this.pinchDragUnlocked) {
+        const dragMove = Math.hypot(mirAnchorX - this.pinchAnchorX, anchorY - this.pinchAnchorY);
+        if (dragMove >= 0.012) {
+          this.pinchDragUnlocked = true;
+        }
+      }
+      pinchCanDrag = this.pinchDragUnlocked;
+    } else {
+      this.pinchDragUnlocked = false;
+    }
+
+    const canMove = (gesture === "POINTING" && !isPinching) || pinchCanDrag;
     this.unknownGraceFrames = 0;
 
     if (canMove) {
       this.setHandTarget(anchorX, anchorY, isMirrored, pinchRatio);
     } else {
+      // Silently track palm anchor without moving cursor target so resuming aim never jumps
+      this.filteredNormX = mirAnchorX;
+      this.filteredNormY = anchorY;
+      this.hasFilteredAnchor = true;
       this.show();
       this.lastHandSeenAt = now;
     }

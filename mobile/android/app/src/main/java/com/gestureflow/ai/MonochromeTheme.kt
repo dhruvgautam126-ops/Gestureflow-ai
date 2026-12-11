@@ -120,6 +120,45 @@ object MonochromeTheme {
         override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
     }
 
+    /** Crisp crisp vector magnifying-glass search icon for OpenWhispr language search bars. */
+    fun searchIconDrawable(context: Context, tint: Int = INK_SECONDARY): Drawable = object : Drawable() {
+        private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = tint
+            style = Paint.Style.STROKE
+            strokeWidth = dpF(context, 1.9f)
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+
+        override fun draw(canvas: Canvas) {
+            val w = bounds.width().toFloat()
+            val h = bounds.height().toFloat()
+            val cx = bounds.left + w * 0.43f
+            val cy = bounds.top + h * 0.43f
+            val r = minOf(w, h) * 0.27f
+            canvas.drawCircle(cx, cy, r, strokePaint)
+            val offset = r * 0.72f
+            canvas.drawLine(
+                cx + offset,
+                cy + offset,
+                bounds.left + w * 0.84f,
+                bounds.top + h * 0.84f,
+                strokePaint,
+            )
+        }
+
+        override fun setAlpha(alpha: Int) {
+            strokePaint.alpha = alpha
+        }
+
+        override fun setColorFilter(colorFilter: ColorFilter?) {
+            strokePaint.colorFilter = colorFilter
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    }
+
     /**
      * Mirror desktop/web policy cleanly:
      * Show the floating white cursor dot ONLY when no physical hardware mouse is connected.

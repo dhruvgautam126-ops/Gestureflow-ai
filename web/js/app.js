@@ -58,21 +58,23 @@ document.addEventListener("DOMContentLoaded", () => {
   const fpsEl = document.getElementById("fps-counter");
   const fpsPill = document.getElementById("fps-pill");
   const fpsCapTag = document.getElementById("fps-cap-tag");
+  const settingsFpsTag = document.getElementById("settings-fps-tag");
 
   function syncFpsCapUI() {
-    if (fpsCapTag) {
-      fpsCapTag.textContent = tracker.targetFps > 0 ? `${tracker.targetFps}Hz` : "Max";
-    }
+    const label = tracker.targetFps > 0 ? `${tracker.targetFps}Hz` : "Max";
+    if (fpsCapTag) fpsCapTag.textContent = label;
+    if (settingsFpsTag) settingsFpsTag.textContent = label;
+  }
+  function cycleFpsCap() {
+    const order = [30, 60, 15];
+    const next = order[(order.indexOf(tracker.targetFps) + 1) % order.length];
+    tracker.setTargetFps(next);
+    syncFpsCapUI();
+    updateBottomCaption("FPS", `Target FPS: ${next}`, true);
   }
   syncFpsCapUI();
   if (fpsPill) {
-    fpsPill.addEventListener("click", () => {
-      const order = [30, 60, 15];
-      const next = order[(order.indexOf(tracker.targetFps) + 1) % order.length];
-      tracker.setTargetFps(next);
-      syncFpsCapUI();
-      updateBottomCaption("FPS", `Target FPS: ${next}`, true);
-    });
+    fpsPill.addEventListener("click", cycleFpsCap);
   }
 
   function loopFPS() {
@@ -929,8 +931,15 @@ document.addEventListener("DOMContentLoaded", () => {
     const el = document.getElementById(id);
     if (el) el.addEventListener("click", handler);
   };
+  wireSettingsButton("btn-settings-fps", cycleFpsCap);
   wireSettingsButton("btn-settings-voice", () => {
     if (mobileVoice) mobileVoice.toggleListening();
+  });
+  wireSettingsButton("btn-settings-privacy", () => {
+    const privacyEl = document.getElementById("privacy-terms-card");
+    if (privacyEl && typeof privacyEl.scrollIntoView === "function") {
+      privacyEl.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
   });
   wireSettingsButton("btn-settings-wispr", () => {
     if (mobileVoice) {

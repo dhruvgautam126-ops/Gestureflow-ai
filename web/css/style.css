@@ -1293,11 +1293,11 @@ button.fps-pill:hover {
     order: 3;
     gap: 5px;
   }
-  /* Mobile main screen: keep ONLY Start (Camera+AI+Mouse), FPS, Camera Switch, and top-right Settings gear */
+  /* Mobile main screen: keep ONLY On/Off Start, OpenWhispr Voice Commands, Camera Finder/Switch, and top-right Settings gear */
   #device-pill,
+  #fps-pill,
   #btn-toggle-camera,
   #btn-features-modal,
-  #btn-toggle-voice,
   #btn-desktop-modal,
   #btn-toggle-audio,
   #btn-fullscreen,
@@ -1565,6 +1565,49 @@ button.fps-pill:hover {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+.wispr-search-icon-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  border: 1px solid rgba(34, 211, 238, 0.35);
+  background: rgba(7, 13, 24, 0.85);
+  color: #22d3ee;
+  flex-shrink: 0;
+}
+
+.wispr-search-icon {
+  width: 15px;
+  height: 15px;
+}
+
+.privacy-terms-card {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(34, 211, 238, 0.22);
+  background: rgba(8, 16, 30, 0.85);
+}
+
+.privacy-terms-card h4 {
+  margin: 0 0 6px;
+  font-size: 13px;
+  color: #f8fafc;
+}
+
+.privacy-terms-card ul {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: #cbd5e1;
 }
 
 .wispr-lang-search-input {

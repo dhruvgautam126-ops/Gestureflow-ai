@@ -45,6 +45,23 @@ class CameraOverlayView(context: Context) : View(context) {
         strokeWidth = MonochromeTheme.dpF(context, 1.5f)
     }
 
+    private val palmLinkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(120, 120, 210, 240)
+        style = Paint.Style.STROKE
+        strokeWidth = MonochromeTheme.dpF(context, 1.3f)
+    }
+
+    private val palmTracerRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = MonochromeTheme.WHITE
+        style = Paint.Style.STROKE
+        strokeWidth = MonochromeTheme.dpF(context, 2.0f)
+    }
+
+    private val palmTracerCorePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = MonochromeTheme.CYAN_ACCENT
+        style = Paint.Style.FILL
+    }
+
     private val pillBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.argb(218, 10, 18, 30)
         style = Paint.Style.FILL
@@ -119,6 +136,22 @@ class CameraOverlayView(context: Context) : View(context) {
                 canvas.drawCircle(px, py, r, jointFillPaint)
                 canvas.drawCircle(px, py, r + 1f, jointRingPaint)
             }
+            // Middle-of-palm pointer origin tracer (landmarks 0, 5, 9, 13, 17) matching Desktop
+            val palmIdxs = intArrayOf(0, 5, 9, 13, 17)
+            var pmx = 0f
+            var pmy = 0f
+            for (idx in palmIdxs) {
+                pmx += offX + (if (mirrorX) 1f - pts[idx].first else pts[idx].first) * dispW
+                pmy += offY + pts[idx].second * dispH
+            }
+            pmx /= 5f
+            pmy /= 5f
+            val tipX = offX + (if (mirrorX) 1f - pts[8].first else pts[8].first) * dispW
+            val tipY = offY + pts[8].second * dispH
+            canvas.drawLine(pmx, pmy, tipX, tipY, palmLinkPaint)
+            val tracerR = MonochromeTheme.dpF(context, 8.5f)
+            canvas.drawCircle(pmx, pmy, tracerR, palmTracerRingPaint)
+            canvas.drawCircle(pmx, pmy, MonochromeTheme.dpF(context, 3.6f), palmTracerCorePaint)
         }
 
         // Monochrome live gesture pill badge (top-left)

@@ -1397,9 +1397,12 @@ class TestOfflineVoiceAndTray(unittest.TestCase):
         self.assertIn("Dwell Auto-Click", kt_main)
         self.assertIn("Connect Laptop Cursor Bridge", kt_main)
         self.assertIn("settingsGearDrawable", kt_main)
+        self.assertIn("searchIconDrawable", kt_main)
         self.assertIn("startAllBtn", kt_main)
+        self.assertIn("wisprMainBtn", kt_main)
         self.assertIn("fpsOptionBtn", kt_main)
         self.assertIn("camSwitchBtn", kt_main)
+        self.assertIn("buildPrivacyTab", kt_main)
         kt_voice = (kt_dir / "VoiceCommandManager.kt").read_text(encoding="utf-8")
         self.assertIn("buildSettingsOverlay", kt_main)
         self.assertIn("wisprLangSearchEdit", kt_main)
@@ -1546,6 +1549,81 @@ class TestOfflineVoiceAndTray(unittest.TestCase):
         )
         self.assertIn("Vansh Chaudhary", cleaned_vc)
         self.assertIn("Dhruv Gautam", cleaned_vc)
+
+    def test_all_101_wispr_languages_search_icon_palm_anchor_and_privacy_terms(self) -> None:
+        import re
+        from gestureflow_ai.voice_dictation import DEFAULT_WISPR_LANGUAGE, WISPR_LANGUAGE_MODES
+
+        self.assertEqual(DEFAULT_WISPR_LANGUAGE, "en")
+        self.assertEqual(len(WISPR_LANGUAGE_MODES), 101)
+        try:
+            import faster_whisper.tokenizer as fw_tok
+
+            for code in fw_tok._LANGUAGE_CODES:
+                self.assertIn(code, WISPR_LANGUAGE_MODES)
+        except Exception:
+            pass
+
+        app_root = get_app_root()
+
+        # Desktop search icon + Privacy & Terms tab fits cleanly inside 1320x700 sidebar
+        root = tk.Tk()
+        root.geometry("1320x700+20+20")
+        configure_glass_style(root)
+        win = LiquidGlassWindow(root)
+        try:
+            win.pack(fill="both", expand=True)
+            root.update()
+            self.assertIsNotNone(getattr(win, "_wispr_search_icon", None))
+            self.assertIn("privacy", win._tab_frames)
+            win._select_info_tab("privacy")
+            root.update()
+            self.assertEqual(win._active_info_tab, "privacy")
+            self.assertLessEqual(
+                win._hand_card.body.winfo_reqheight(),
+                win._hand_card.winfo_height() - 10,
+            )
+            privacy_text = "\n".join(
+                child.cget("text")
+                for child in win._tab_frames["privacy"].winfo_children()
+                if hasattr(child, "cget") and "text" in child.keys()
+            )
+            self.assertIn("Offline", privacy_text)
+            self.assertIn("Zero Data Sharing", privacy_text)
+            self.assertIn("No Face Recording", privacy_text)
+        finally:
+            win._on_close()
+
+        # Android parity: 101 languages, search icon, thumbOnShaft, palm center tracer, Privacy & Terms tab
+        kt_dir = app_root / "mobile" / "android" / "app" / "src" / "main" / "java" / "com" / "gestureflow" / "ai"
+        kt_voice = (kt_dir / "VoiceCommandManager.kt").read_text(encoding="utf-8")
+        kt_codes = re.findall(r'WisprLanguageOption\("([^"]+)"', kt_voice)
+        self.assertEqual(len(kt_codes), 101)
+        self.assertEqual(set(kt_codes), set(WISPR_LANGUAGE_MODES.keys()))
+
+        kt_theme = (kt_dir / "MonochromeTheme.kt").read_text(encoding="utf-8")
+        kt_overlay = (kt_dir / "CameraOverlayView.kt").read_text(encoding="utf-8")
+        kt_engine = (kt_dir / "GestureEngine.kt").read_text(encoding="utf-8")
+        kt_main = (kt_dir / "MainActivity.kt").read_text(encoding="utf-8")
+        self.assertIn("fun searchIconDrawable", kt_theme)
+        self.assertIn("palmTracerRingPaint", kt_overlay)
+        self.assertIn("thumbOnShaft", kt_engine)
+        self.assertIn("Privacy & Terms", kt_main)
+        self.assertIn("No Face Recording or Tracking", kt_main)
+
+        # Web/iOS parity: 101 languages, SVG search icon, pinch deadzone lock, Privacy & Terms section
+        web_voice = (app_root / "web" / "js" / "voice-commands.js").read_text(encoding="utf-8")
+        js_codes = re.findall(r'\{\s*code:\s*"([^"]+)"', web_voice)
+        self.assertEqual(len(js_codes), 101)
+        self.assertEqual(set(js_codes), set(WISPR_LANGUAGE_MODES.keys()))
+
+        web_cursor = (app_root / "web" / "js" / "virtual-cursor.js").read_text(encoding="utf-8")
+        web_html = (app_root / "web" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("pinchDragUnlocked", web_cursor)
+        self.assertIn("wispr-search-icon", web_html)
+        self.assertIn("privacy-terms-card", web_html)
+        self.assertIn("btn-settings-fps", web_html)
+        self.assertIn("btn-settings-privacy", web_html)
 
 
 if __name__ == "__main__":

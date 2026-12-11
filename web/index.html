@@ -291,10 +291,12 @@
 
         <div class="bg-settings-card">
           <div class="settings-quick-actions">
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-settings-fps">FPS: <span id="settings-fps-tag">30Hz</span></button>
             <button type="button" class="btn btn-secondary btn-sm" id="btn-settings-voice">Voice</button>
             <button type="button" class="btn btn-secondary btn-sm" id="btn-settings-wispr">OpenWhispr</button>
             <button type="button" class="btn btn-secondary btn-sm" id="btn-settings-desktop">Desktop Bridge</button>
             <button type="button" class="btn btn-secondary btn-sm" id="btn-settings-guide">Guide</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-settings-privacy">Privacy &amp; Terms</button>
             <button type="button" class="btn btn-secondary btn-sm" id="btn-settings-audio">Sound</button>
             <button type="button" class="btn btn-secondary btn-sm" id="btn-settings-fullscreen">Fullscreen</button>
           </div>
@@ -329,14 +331,31 @@
           <div class="wispr-lang-picker" id="wispr-lang-picker">
             <div class="wispr-lang-header">
               <span><strong>OpenWhispr Language:</strong> <span id="wispr-active-lang-label">English (IN / Global)</span></span>
-              <span class="bg-status-chip" id="wispr-lang-count">41</span>
+              <span class="bg-status-chip" id="wispr-lang-count">101</span>
             </div>
             <div class="wispr-lang-search-row">
-              <input type="search" id="wispr-lang-search" class="wispr-lang-search-input" placeholder="Search 41 languages (e.g. English, Hindi, Spanish)…" autocomplete="off" />
+              <span class="wispr-search-icon-wrap" aria-hidden="true">
+                <svg class="wispr-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="11" cy="11" r="7"/>
+                  <line x1="20" y1="20" x2="16.2" y2="16.2"/>
+                </svg>
+              </span>
+              <input type="search" id="wispr-lang-search" class="wispr-lang-search-input" placeholder="Search 101 languages (English default)…" autocomplete="off" />
               <button type="button" class="btn btn-sm btn-secondary" id="btn-wispr-lang-reset">All</button>
             </div>
             <div class="wispr-lang-grid" id="wispr-lang-list"></div>
           </div>
+
+          <section class="privacy-terms-card" id="privacy-terms-card" aria-label="Privacy and Terms and Conditions">
+            <h4>Privacy &amp; Terms and Conditions</h4>
+            <ul>
+              <li><strong>100% Offline App (Background Optional):</strong> Hand tracking, Virtual Mouse, and OpenWhispr run directly on your own phone or desktop device — including when background mode is active.</li>
+              <li><strong>Turn ON or OFF Anytime:</strong> Enable or stop camera, AI, virtual cursor, voice commands, or background execution whenever you choose.</li>
+              <li><strong>Zero Data Sharing:</strong> Your data is never uploaded, sold, logged, or shared with anyone; all preferences and runtime state stay securely on your own device.</li>
+              <li><strong>No Face Recording or Tracking:</strong> Camera frames stay briefly in volatile local RAM solely for hand-gesture control and are discarded immediately with zero face storage or identity tracking.</li>
+              <li><strong>Terms &amp; Conditions:</strong> Provided for touchless accessibility and productivity; optional permissions (Camera, Mic, Accessibility, Overlay, LAN) remain strictly local and under your control.</li>
+            </ul>
+          </section>
         </div>
 
         <div class="device-access-box" style="margin-top:10px;">

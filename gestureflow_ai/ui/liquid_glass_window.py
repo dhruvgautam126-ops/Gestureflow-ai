@@ -896,6 +896,7 @@ class LiquidGlassWindow(DetectionWindow):
                 ("tune", "Tune"),
                 ("gestures", "Gestures"),
                 ("specs", "System"),
+                ("privacy", "Privacy"),
             ),
             initial="tune",
             height=28,
@@ -1070,7 +1071,7 @@ class LiquidGlassWindow(DetectionWindow):
 
         self._wispr_primary_lang = tk.StringVar(master=self, value=DEFAULT_WISPR_LANGUAGE)
         self._wispr_secondary_lang = tk.StringVar(master=self, value="hinglish")
-        self._wispr_search_placeholder = "Search 41 languages (e.g. English, Hindi, Spanish)…"
+        self._wispr_search_placeholder = f"Search {len(WISPR_LANGUAGE_MODES)} languages (English default)…"
         self._wispr_search_placeholder_active = True
 
         lang_header = ttk.Frame(self._wispr_lang_frame, style="GlassInner.TFrame")
@@ -1105,7 +1106,22 @@ class LiquidGlassWindow(DetectionWindow):
 
         search_frame = ttk.Frame(self._wispr_lang_frame, style="GlassInner.TFrame")
         search_frame.grid(row=1, column=0, sticky="ew", pady=(0, 4))
-        search_frame.columnconfigure(0, weight=1)
+        search_frame.columnconfigure(1, weight=1)
+
+        self._wispr_search_icon = tk.Canvas(
+            search_frame,
+            width=20,
+            height=20,
+            bg="#081324",
+            highlightthickness=1,
+            highlightbackground=DIVIDER,
+            bd=0,
+            cursor="hand2",
+        )
+        self._wispr_search_icon.create_oval(4, 4, 13, 13, outline=CYAN, width=1.6)
+        self._wispr_search_icon.create_line(12, 12, 17, 17, fill=CYAN, width=1.8, capstyle=tk.ROUND)
+        self._wispr_search_icon.grid(row=0, column=0, sticky="w", padx=(0, 4))
+        self._wispr_search_icon.bind("<Button-1>", lambda _e: self._wispr_lang_search.focus_set())
 
         self._wispr_lang_search = tk.Entry(
             search_frame,
@@ -1119,7 +1135,7 @@ class LiquidGlassWindow(DetectionWindow):
             highlightbackground=DIVIDER,
             highlightcolor=CYAN,
         )
-        self._wispr_lang_search.grid(row=0, column=0, sticky="ew", ipady=2)
+        self._wispr_lang_search.grid(row=0, column=1, sticky="ew", ipady=2)
         self._wispr_lang_search.insert(0, self._wispr_search_placeholder)
         self._wispr_lang_search.bind("<FocusIn>", self._on_wispr_search_focus_in)
         self._wispr_lang_search.bind("<FocusOut>", self._on_wispr_search_focus_out)
@@ -1131,7 +1147,7 @@ class LiquidGlassWindow(DetectionWindow):
             text=f"{len(WISPR_LANGUAGE_MODES)}",
             style="InnerMuted.TLabel",
         )
-        self._wispr_search_count_lbl.grid(row=0, column=1, padx=(6, 4))
+        self._wispr_search_count_lbl.grid(row=0, column=2, padx=(6, 4))
 
         self._wispr_search_clear_btn = PillButton(
             search_frame,
@@ -1143,7 +1159,7 @@ class LiquidGlassWindow(DetectionWindow):
             height=22,
             font=("Segoe UI", 7, "bold"),
         )
-        self._wispr_search_clear_btn.grid(row=0, column=2, sticky="e")
+        self._wispr_search_clear_btn.grid(row=0, column=3, sticky="e")
 
         list_wrap = ttk.Frame(self._wispr_lang_frame, style="GlassInner.TFrame")
         list_wrap.grid(row=2, column=0, sticky="nsew")
@@ -1254,6 +1270,31 @@ class LiquidGlassWindow(DetectionWindow):
             val.grid(row=row_idx, column=1, sticky="w", pady=7)
             self._specs_labels[key] = val
         self._tab_frames["specs"] = specs_tab
+
+        # Tab 4: Privacy Policy & Terms and Conditions
+        privacy_tab = ttk.Frame(info_panel, style="GlassInner.TFrame")
+        privacy_tab.columnconfigure(0, weight=1)
+        ttk.Label(
+            privacy_tab,
+            text="PRIVACY & TERMS AND CONDITIONS",
+            style="InnerTitle.TLabel",
+        ).grid(row=0, column=0, sticky="w", pady=(0, 6))
+        privacy_points = (
+            ("100% Offline & On-Device", "Runs offline on your desktop or phone (and in background/tray mode when enabled)."),
+            ("Turn On / Off Anytime", "You are always in control—switch Camera, AI, Mouse, Voice, or Background mode ON or OFF whenever you want."),
+            ("Zero Data Sharing", "GestureFlow AI never uploads, sells, or shares your camera frames, voice audio, or files with anyone."),
+            ("No Face Recording or Tracking", "Your face and body are never stored or identified; frames stay ephemerally in local memory solely for hand control."),
+            ("Terms & Conditions", "Provided for touchless productivity and accessibility. Optional Wi-Fi LAN Share Drop only runs on your local network with your explicit approval."),
+        )
+        for idx, (heading, body_txt) in enumerate(privacy_points, start=1):
+            ttk.Label(
+                privacy_tab,
+                text=f"• {heading}: {body_txt}",
+                style="InnerBody.TLabel",
+                wraplength=310,
+                justify="left",
+            ).grid(row=idx, column=0, sticky="w", pady=3)
+        self._tab_frames["privacy"] = privacy_tab
 
         self._select_info_tab("tune")
         return card

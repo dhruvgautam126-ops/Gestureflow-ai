@@ -118,9 +118,21 @@ class GestureEngine(
     // Pointer & gesture state
     private var smoothCursorX: Float = 0.5f
     private var smoothCursorY: Float = 0.5f
+    private var targetCursorX: Float = 0.5f
+    private var targetCursorY: Float = 0.5f
+    private var hasPalmAnchor: Boolean = false
+    private var lastAnchorPalmX: Float = 0.5f
+    private var lastAnchorPalmY: Float = 0.5f
+    private var lastAnchorAt: Long = 0L
+    private var prevPinchRatio: Float = Float.POSITIVE_INFINITY
     private var wasPinching: Boolean = false
     private var pinchStartAt: Long = 0L
     private var pinchClickSent: Boolean = false
+    private var dragUnlocked: Boolean = false
+    private var grabOriginPalmX: Float = 0.5f
+    private var grabOriginPalmY: Float = 0.5f
+    private var grabOriginCursorX: Float = 0.5f
+    private var grabOriginCursorY: Float = 0.5f
     private var dragStartX: Float = 0.5f
     private var dragStartY: Float = 0.5f
     private var lastRightClickAt: Long = 0L
@@ -412,6 +424,9 @@ class GestureEngine(
         if (allHands.isEmpty()) {
             wasPinching = false
             pinchClickSent = false
+            dragUnlocked = false
+            hasPalmAnchor = false
+            prevPinchRatio = Float.POSITIVE_INFINITY
             lastPalmY = null
             appSwitchHits = 0
             appSwitchAnchorX = null
@@ -459,19 +474,57 @@ class GestureEngine(
                 isPinchingNow = (gesture == "PINCH")
 
                 val smoothed = applySmoothing(pts)
-                // Palm-center anchor (0, 5, 9, 13, 17) matches Desktop so finger clicks never pull aim
+                // Palm-center anchor (0, 5, 9, 13, 17) matches Desktop so finger clicks/gestures never pull aim
                 val palmXRaw = (smoothed[0].first + smoothed[5].first + smoothed[9].first + smoothed[13].first + smoothed[17].first) / 5f
                 val palmYRaw = (smoothed[0].second + smoothed[5].second + smoothed[9].second + smoothed[13].second + smoothed[17].second) / 5f
                 val mirror = lastSelectedIsFront && mirrorPreview
                 val rawX = if (mirror) 1f - palmXRaw else palmXRaw
-                // Expand comfortable edge-to-edge full-screen reach outside camera crop
-                val mappedX = (0.5f + (rawX - 0.5f) * (sensitivity * 1.45f)).coerceIn(0.008f, 0.992f)
-                val mappedY = (0.5f + (palmYRaw - 0.50f) * (sensitivity * 1.55f)).coerceIn(0.008f, 0.992f)
-                val alpha = (1f - smoothing).coerceIn(0.14f, 0.90f)
-                if (gesture !in setOf("CLOSED FIST", "OPEN HAND", "APP SWITCH", "THUMBS UP", "ROCK ON", "SHAKA", "OK SIGN", "THREE FINGERS")) {
-                    smoothCursorX += (mappedX - smoothCursorX) * alpha
-                    smoothCursorY += (mappedY - smoothCursorY) * alpha
+                val canMovePointing = (gesture == "POINTING" && !isPinchingNow)
+                val alpha = (1f - smoothing).coerceIn(0.24f, 0.88f)
+
+                if (!hasPalmAnchor || (now - lastAnchorAt) > 360L) {
+                    lastAnchorPalmX = rawX
+                    lastAnchorPalmY = palmYRaw
+                    lastAnchorAt = now
+                    hasPalmAnchor = true
+                    targetCursorX = smoothCursorX
+                    targetCursorY = smoothCursorY
+                } else {
+                    val dtSec = ((now - lastAnchorAt).coerceIn(12L, 120L)) / 1000f
+                    val rawDx = rawX - lastAnchorPalmX
+                    val rawDy = palmYRaw - lastAnchorPalmY
+                    lastAnchorPalmX = rawX
+                    lastAnchorPalmY = palmYRaw
+                    lastAnchorAt = now
+
+                    if (canMovePointing) {
+                        val mag = hypot(rawDx, rawDy)
+                        val deadzone = 0.0014f
+                        if (mag > deadzone) {
+                            val scale = (mag - deadzone) / mag
+                            val effDx = rawDx * scale
+                            val effDy = rawDy * scale
+                            val speedNorm = hypot(effDx, effDy) / dtSec
+                            var curve = when {
+                                speedNorm <= 0.14f -> 0.66f + 0.34f * (speedNorm / 0.14f)
+                                speedNorm <= 0.65f -> 1.0f + 0.25f * ((speedNorm - 0.14f) / 0.51f)
+                                else -> (1.25f + 0.40f * ((speedNorm - 0.65f) / 0.70f).coerceAtMost(1.0f)).coerceAtMost(1.65f)
+                            }
+                            if (pinchRatio <= 0.56f && prevPinchRatio.isFinite() && pinchRatio < prevPinchRatio - 0.015f) {
+                                curve *= 0.28f
+                            }
+                            targetCursorX = (targetCursorX + effDx * sensitivity * 1.45f * curve).coerceIn(0.008f, 0.992f)
+                            targetCursorY = (targetCursorY + effDy * sensitivity * 1.55f * curve).coerceIn(0.008f, 0.992f)
+                        }
+                        smoothCursorX += (targetCursorX - smoothCursorX) * alpha
+                        smoothCursorY += (targetCursorY - smoothCursorY) * alpha
+                    } else if (!isPinchingNow) {
+                        // Lock pointer rock-steady at resting spot during click/media/scroll/fist poses
+                        targetCursorX = smoothCursorX
+                        targetCursorY = smoothCursorY
+                    }
                 }
+                prevPinchRatio = pinchRatio
 
                 if (mouseEnabled) {
                     if (isPinchingNow) {
@@ -479,24 +532,46 @@ class GestureEngine(
                             wasPinching = true
                             pinchStartAt = now
                             pinchClickSent = false
+                            dragUnlocked = false
+                            grabOriginPalmX = rawX
+                            grabOriginPalmY = palmYRaw
+                            grabOriginCursorX = smoothCursorX
+                            grabOriginCursorY = smoothCursorY
                             dragStartX = smoothCursorX
                             dragStartY = smoothCursorY
-                        } else if (!pinchClickSent && (now - pinchStartAt) >= clickHoldMs) {
-                            val moved = hypot(smoothCursorX - dragStartX, smoothCursorY - dragStartY)
-                            if (moved < 0.035f) {
+                        } else {
+                            val dxPalm = rawX - grabOriginPalmX
+                            val dyPalm = palmYRaw - grabOriginPalmY
+                            val distPalm = hypot(dxPalm, dyPalm)
+                            val dragDeadzone = 0.012f
+                            if (!dragUnlocked && distPalm >= dragDeadzone) {
+                                dragUnlocked = true
+                                val effScale = (distPalm - dragDeadzone) / distPalm
+                                grabOriginPalmX += dxPalm * (1f - effScale)
+                                grabOriginPalmY += dyPalm * (1f - effScale)
+                            }
+                            if (dragUnlocked) {
+                                val ddx = rawX - grabOriginPalmX
+                                val ddy = palmYRaw - grabOriginPalmY
+                                targetCursorX = (grabOriginCursorX + ddx * sensitivity * 1.45f).coerceIn(0.008f, 0.992f)
+                                targetCursorY = (grabOriginCursorY + ddy * sensitivity * 1.55f).coerceIn(0.008f, 0.992f)
+                                smoothCursorX += (targetCursorX - smoothCursorX) * alpha
+                                smoothCursorY += (targetCursorY - smoothCursorY) * alpha
+                            } else if (!pinchClickSent && (now - pinchStartAt) >= clickHoldMs) {
                                 leftClick = true
                                 pinchClickSent = true
                             }
                         }
                     } else if (wasPinching) {
                         val moved = hypot(smoothCursorX - dragStartX, smoothCursorY - dragStartY)
-                        if (moved >= 0.045f && (now - pinchStartAt) >= clickHoldMs) {
+                        if (dragUnlocked && moved >= 0.025f && (now - pinchStartAt) >= clickHoldMs) {
                             dragEvent = floatArrayOf(dragStartX, dragStartY, smoothCursorX, smoothCursorY)
-                        } else if (!pinchClickSent && (now - pinchStartAt) >= 70L) {
+                        } else if (!pinchClickSent && (now - pinchStartAt) >= 60L) {
                             leftClick = true
                         }
                         wasPinching = false
                         pinchClickSent = false
+                        dragUnlocked = false
                     }
 
                     if (gesture == "THUMB TAP" && (now - lastThumbTapAt) > 620L) {
@@ -652,8 +727,13 @@ class GestureEngine(
         val pinkyUp = lms[20].y() < lms[18].y() - 0.02f
         val thumbIndexDist = hypot(lms[4].x() - lms[8].x(), lms[4].y() - lms[8].y())
         val thumbIndexPipDist = hypot(lms[4].x() - lms[6].x(), lms[4].y() - lms[6].y())
+        val thumbIndexDipDist = hypot(lms[4].x() - lms[7].x(), lms[4].y() - lms[7].y())
         val palmScale = hypot(lms[0].x() - lms[9].x(), lms[0].y() - lms[9].y()).coerceAtLeast(0.08f)
         val normPinch = thumbIndexDist / (palmScale * 2.2f)
+        val tipGapRatio = thumbIndexDist / palmScale
+        val thumbOnShaft = indexUp &&
+            minOf(thumbIndexPipDist, thumbIndexDipDist) < thumbIndexDist * 0.92f &&
+            tipGapRatio > 0.22f
         val thumbOut = hypot(lms[4].x() - lms[17].x(), lms[4].y() - lms[17].y()) > palmScale * 1.15f &&
             hypot(lms[4].x() - lms[5].x(), lms[4].y() - lms[5].y()) > palmScale * 0.55f
         val countUp = listOf(indexUp, middleUp, ringUp, pinkyUp).count { it }
@@ -662,7 +742,7 @@ class GestureEngine(
         if (normPinch < 0.24f && middleUp && ringUp && pinkyUp) {
             return Triple("OK SIGN", "Mute Audio", normPinch)
         }
-        if (normPinch < 0.23f && !middleUp && !ringUp && !pinkyUp) {
+        if (normPinch < 0.23f && !middleUp && !ringUp && !pinkyUp && !thumbOnShaft) {
             return Triple("PINCH", "Drag / Tip Click", normPinch)
         }
 
@@ -692,7 +772,7 @@ class GestureEngine(
         if (!indexUp && !middleUp && !ringUp && pinkyUp && thumbOut) {
             return Triple("SHAKA", "Play / Pause", normPinch)
         }
-        if (indexUp && !middleUp && !ringUp && !pinkyUp && thumbIndexPipDist < palmScale * 0.45f) {
+        if (indexUp && !middleUp && !ringUp && !pinkyUp && (thumbIndexPipDist < palmScale * 0.45f || thumbOnShaft)) {
             return Triple("THUMB TAP", "Left Click (Tap 1st)", normPinch)
         }
         if (indexUp && !middleUp && !ringUp && !pinkyUp) {
