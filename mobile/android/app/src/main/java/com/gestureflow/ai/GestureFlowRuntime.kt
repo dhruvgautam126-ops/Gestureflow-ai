@@ -80,7 +80,10 @@ object GestureFlowRuntime : GestureEngine.Listener, VoiceCommandManager.Listener
         }
         val vm = voiceManager ?: synchronized(this) {
             voiceManager ?: VoiceCommandManager(appCtx, this).apply {
-                setDictationLanguageMode(prefs.getString("wisprLanguageMode", "hinglish") ?: "hinglish")
+                setDictationLanguageMode(
+                    prefs.getString("wisprLanguageMode", VoiceCommandManager.DEFAULT_WISPR_LANGUAGE)
+                        ?: VoiceCommandManager.DEFAULT_WISPR_LANGUAGE
+                )
             }.also { voiceManager = it }
         }
         return ge to vm

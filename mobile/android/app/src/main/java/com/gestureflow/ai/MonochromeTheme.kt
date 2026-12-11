@@ -1,11 +1,18 @@
 package com.gestureflow.ai
 
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorFilter
+import android.graphics.Paint
+import android.graphics.PixelFormat
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.hardware.input.InputManager
 import android.util.TypedValue
 import android.view.InputDevice
+import kotlin.math.cos
+import kotlin.math.sin
 
 /** Monochrome Liquid Glass design tokens & hardware-mouse detection matching Laptop UI. */
 object MonochromeTheme {
@@ -59,6 +66,58 @@ object MonochromeTheme {
         setColor(fillColor)
         cornerRadius = dpF(context, 999f)
         setStroke(maxOf(1, dp(context, 1f)), borderColor)
+    }
+
+    /** Crisp normal gear/cog settings icon drawable. */
+    fun settingsGearDrawable(
+        context: Context,
+        color: Int = INK_PRIMARY,
+        sizeDp: Float = 20f,
+    ): Drawable = object : Drawable() {
+        private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = color
+            style = Paint.Style.STROKE
+            strokeWidth = dpF(context, 1.8f)
+            strokeCap = Paint.Cap.ROUND
+        }
+        private val sizePx = dp(context, sizeDp)
+
+        override fun getIntrinsicWidth(): Int = sizePx
+        override fun getIntrinsicHeight(): Int = sizePx
+
+        override fun draw(canvas: Canvas) {
+            val cx = bounds.exactCenterX()
+            val cy = bounds.exactCenterY()
+            val rBase = minOf(bounds.width(), bounds.height()) * 0.34f
+            val rInner = rBase * 0.48f
+            val rToothStart = rBase * 0.96f
+            val rToothEnd = rBase * 1.26f
+            canvas.drawCircle(cx, cy, rBase, strokePaint)
+            canvas.drawCircle(cx, cy, rInner, strokePaint)
+            for (i in 0 until 8) {
+                val angle = Math.toRadians(i * 45.0)
+                val cosA = cos(angle).toFloat()
+                val sinA = sin(angle).toFloat()
+                canvas.drawLine(
+                    cx + rToothStart * cosA,
+                    cy + rToothStart * sinA,
+                    cx + rToothEnd * cosA,
+                    cy + rToothEnd * sinA,
+                    strokePaint,
+                )
+            }
+        }
+
+        override fun setAlpha(alpha: Int) {
+            strokePaint.alpha = alpha
+        }
+
+        override fun setColorFilter(colorFilter: ColorFilter?) {
+            strokePaint.colorFilter = colorFilter
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
     }
 
     /**

@@ -52,10 +52,28 @@ document.addEventListener("DOMContentLoaded", () => {
   }
   detectPlatform();
 
-  // 2. Lightweight Real-Time FPS Counter
+  // 2. Lightweight Real-Time FPS Counter + Target FPS Toggle
   let frameCount = 0;
   let lastTime = performance.now();
   const fpsEl = document.getElementById("fps-counter");
+  const fpsPill = document.getElementById("fps-pill");
+  const fpsCapTag = document.getElementById("fps-cap-tag");
+
+  function syncFpsCapUI() {
+    if (fpsCapTag) {
+      fpsCapTag.textContent = tracker.targetFps > 0 ? `${tracker.targetFps}Hz` : "Max";
+    }
+  }
+  syncFpsCapUI();
+  if (fpsPill) {
+    fpsPill.addEventListener("click", () => {
+      const order = [30, 60, 15];
+      const next = order[(order.indexOf(tracker.targetFps) + 1) % order.length];
+      tracker.setTargetFps(next);
+      syncFpsCapUI();
+      updateBottomCaption("FPS", `Target FPS: ${next}`, true);
+    });
+  }
 
   function loopFPS() {
     frameCount++;
@@ -162,7 +180,6 @@ document.addEventListener("DOMContentLoaded", () => {
       SHAKA: { icon: "🤙", desc: "Pause / Resume tracking" },
       "OK SIGN": { icon: "👌", desc: "Mute / Unmute chimes" },
       "THUMBS UP": { icon: "👍", desc: "Left-click target element (alt)" },
-      "THUMBS DOWN": { icon: "👎", desc: "Close popup or navigate back" },
       "CLOSED FIST": { icon: "🔒", desc: "Cursor locked safely · Extend index to aim" },
       UNKNOWN: { icon: "✋", desc: "Form a clear gesture" },
     };
@@ -318,9 +335,16 @@ document.addEventListener("DOMContentLoaded", () => {
   const btnToggleCam = document.getElementById("btn-toggle-camera");
   const btnCamText = document.getElementById("btn-camera-text");
   const btnCamActivate = document.getElementById("btn-cam-activate");
+  const btnStartAll = document.getElementById("btn-start-all");
+  const btnStartAllText = document.getElementById("btn-start-all-text");
 
-  async function handleCamToggle() {
-    const started = await tracker.toggleCamera();
+  function syncStartAllButton() {
+    const allRunning = Boolean(tracker.isActive && isAiEnabled && isMouseEnabled);
+    if (btnStartAllText) btnStartAllText.textContent = allRunning ? "Stop" : "Start";
+    if (btnStartAll) btnStartAll.classList.toggle("btn-danger", allRunning);
+  }
+
+  function syncCamToggleUI(started) {
     if (started) {
       if (btnCamText) btnCamText.innerHTML = '🛑 <span class="hide-xs">Stop Camera</span><span class="show-xs-inline">Stop</span>';
       if (btnToggleCam) btnToggleCam.classList.add("btn-danger");
@@ -333,10 +357,43 @@ document.addEventListener("DOMContentLoaded", () => {
       cursor.hide();
       if (bridge && bridge.connected) bridge.notifyNoHand();
     }
+    syncStartAllButton();
+  }
+
+  async function handleCamToggle() {
+    const started = await tracker.toggleCamera();
+    syncCamToggleUI(started);
+  }
+
+  async function handleStartAllToggle() {
+    const allRunning = Boolean(tracker.isActive && isAiEnabled && isMouseEnabled);
+    const elAi = document.getElementById("setting-ai-enabled");
+    const elMouse = document.getElementById("setting-mouse-enabled");
+    if (allRunning) {
+      isAiEnabled = false;
+      isMouseEnabled = false;
+      if (elAi) elAi.checked = false;
+      if (elMouse) elMouse.checked = false;
+      cursor.setEnabled(false);
+      if (tracker.isActive) {
+        tracker.stopCamera();
+      }
+      syncCamToggleUI(false);
+    } else {
+      isAiEnabled = true;
+      isMouseEnabled = true;
+      if (elAi) elAi.checked = true;
+      if (elMouse) elMouse.checked = true;
+      cursor.setEnabled(true);
+      const started = tracker.isActive ? true : await tracker.startCamera();
+      syncCamToggleUI(started);
+    }
   }
 
   if (btnToggleCam) btnToggleCam.addEventListener("click", handleCamToggle);
   if (btnCamActivate) btnCamActivate.addEventListener("click", handleCamToggle);
+  if (btnStartAll) btnStartAll.addEventListener("click", handleStartAllToggle);
+  syncStartAllButton();
 
   const btnToggleAudio = document.getElementById("btn-toggle-audio");
   const iconSoundOn = document.getElementById("icon-sound-on");
@@ -424,9 +481,7 @@ document.addEventListener("DOMContentLoaded", () => {
         camMenu.classList.add("hidden");
         if (btnSwitchCam) btnSwitchCam.setAttribute("aria-expanded", "false");
         const started = await tracker.selectCamera(cam.deviceId, true);
-        if (started && btnCamText) {
-          btnCamText.innerHTML = '<span class="hide-xs">Stop </span>Camera';
-        }
+        syncCamToggleUI(started);
         if (audio) audio.playWaterDrop(640);
       });
       camMenu.appendChild(item);
@@ -597,19 +652,70 @@ document.addEventListener("DOMContentLoaded", () => {
   const miniWisprMicBtn = document.getElementById("btn-mini-wispr-mic");
   const miniWisprOutEl = document.getElementById("mini-wispr-output");
 
+  const wisprLangSearchEl = document.getElementById("wispr-lang-search");
+  const wisprLangResetBtn = document.getElementById("btn-wispr-lang-reset");
+  const wisprLangListEl = document.getElementById("wispr-lang-list");
+  const wisprActiveLangLabelEl = document.getElementById("wispr-active-lang-label");
+  const wisprLangCountEl = document.getElementById("wispr-lang-count");
+
   function shortLangLabel(mode) {
-    if (mode === "en") return "EN (IN)";
+    if (window.GestureFlowVoice?.getWisprLanguageLabel) {
+      return window.GestureFlowVoice.getWisprLanguageLabel(mode, true);
+    }
+    if (mode === "hinglish") return "Hinglish";
     if (mode === "hi") return "हिन्दी";
-    return "Hinglish";
+    return "EN (IN)";
+  }
+
+  function fullLangLabel(mode) {
+    if (window.GestureFlowVoice?.getWisprLanguageLabel) {
+      return window.GestureFlowVoice.getWisprLanguageLabel(mode, false);
+    }
+    return shortLangLabel(mode);
+  }
+
+  function renderWisprLanguageList(query = "") {
+    if (!wisprLangListEl || !window.GestureFlowVoice?.searchWisprLanguages) return;
+    const items = window.GestureFlowVoice.searchWisprLanguages(query);
+    const total = (window.GestureFlowVoice.WISPR_LANGUAGES || []).length;
+    const activeCode = mobileVoice ? mobileVoice.languageMode : "en";
+    if (wisprLangCountEl) {
+      wisprLangCountEl.textContent = query.trim() ? `${items.length}/${total}` : `${total}`;
+    }
+    wisprLangListEl.innerHTML = "";
+    if (items.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "wispr-lang-empty";
+      empty.textContent = 'No matching language — click "All" to scan all languages.';
+      wisprLangListEl.appendChild(empty);
+      return;
+    }
+    for (const item of items) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `wispr-lang-btn${item.code === activeCode ? " active" : ""}`;
+      btn.textContent = item.label;
+      btn.title = `${item.label} (${item.code})`;
+      btn.addEventListener("click", () => {
+        if (mobileVoice) {
+          mobileVoice.setLanguageMode(item.code);
+          syncMiniWisprUI();
+          updateBottomCaption("WISPR", `OpenWhispr: ${item.label}`, true);
+        }
+      });
+      wisprLangListEl.appendChild(btn);
+    }
   }
 
   function syncMiniWisprUI() {
     if (!mobileVoice) return;
     if (miniWisprLangBtn) miniWisprLangBtn.textContent = shortLangLabel(mobileVoice.languageMode);
+    if (wisprActiveLangLabelEl) wisprActiveLangLabelEl.textContent = fullLangLabel(mobileVoice.languageMode);
     if (miniWisprMicBtn) {
       miniWisprMicBtn.textContent = mobileVoice.wisprOpen ? "Stop" : "Wispr";
       miniWisprMicBtn.classList.toggle("active", Boolean(mobileVoice.wisprOpen));
     }
+    renderWisprLanguageList(wisprLangSearchEl ? wisprLangSearchEl.value : "");
   }
 
   function openExternalDestination(url) {
@@ -747,11 +853,33 @@ document.addEventListener("DOMContentLoaded", () => {
   }
   if (miniWisprLangBtn && mobileVoice) {
     miniWisprLangBtn.addEventListener("click", () => {
-      const order = ["hinglish", "en", "hi"];
+      const order = ["en", "hinglish", "hi"];
       const next = order[(order.indexOf(mobileVoice.languageMode) + 1) % order.length];
       mobileVoice.setLanguageMode(next);
       syncMiniWisprUI();
       updateBottomCaption("WISPR", `OpenWhispr: ${shortLangLabel(next)}`, true);
+    });
+  }
+  if (wisprLangSearchEl) {
+    wisprLangSearchEl.addEventListener("input", () => {
+      renderWisprLanguageList(wisprLangSearchEl.value);
+    });
+    wisprLangSearchEl.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && window.GestureFlowVoice?.searchWisprLanguages && mobileVoice) {
+        const matches = window.GestureFlowVoice.searchWisprLanguages(wisprLangSearchEl.value);
+        if (matches.length > 0) {
+          e.preventDefault();
+          mobileVoice.setLanguageMode(matches[0].code);
+          syncMiniWisprUI();
+          updateBottomCaption("WISPR", `OpenWhispr: ${matches[0].label}`, true);
+        }
+      }
+    });
+  }
+  if (wisprLangResetBtn && wisprLangSearchEl) {
+    wisprLangResetBtn.addEventListener("click", () => {
+      wisprLangSearchEl.value = "";
+      renderWisprLanguageList("");
     });
   }
   if (miniWisprMicBtn && mobileVoice) {
@@ -790,11 +918,52 @@ document.addEventListener("DOMContentLoaded", () => {
   }
   syncBackgroundUI();
 
-  // Cross-platform Settings parity toggles (AI, Virtual Mouse Arrow, 1.1s Dwell Click, 1-Slide Scroll)
+  // Cross-platform Settings parity toggles (AI, Virtual Mouse Arrow, 1.1s Dwell Click, 1-Slide Scroll, Mirror & Quick Actions)
   const chkAiEnabled = document.getElementById("setting-ai-enabled");
   const chkMouseEnabled = document.getElementById("setting-mouse-enabled");
   const chkDwellEnabled = document.getElementById("setting-dwell-enabled");
   const chkScrollPage = document.getElementById("setting-scroll-page");
+  const chkMirrorEnabled = document.getElementById("setting-mirror-enabled");
+
+  const wireSettingsButton = (id, handler) => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener("click", handler);
+  };
+  wireSettingsButton("btn-settings-voice", () => {
+    if (mobileVoice) mobileVoice.toggleListening();
+  });
+  wireSettingsButton("btn-settings-wispr", () => {
+    if (mobileVoice) {
+      if (mobileVoice.wisprOpen) mobileVoice.closeWispr(true);
+      else mobileVoice.openWispr();
+      syncMiniWisprUI();
+    }
+  });
+  wireSettingsButton("btn-settings-desktop", () => {
+    if (devicesModalCtrl) devicesModalCtrl.hide();
+    if (desktopModalCtrl) desktopModalCtrl.show();
+  });
+  wireSettingsButton("btn-settings-guide", () => {
+    if (devicesModalCtrl) devicesModalCtrl.hide();
+    if (featuresModalCtrl) featuresModalCtrl.show();
+  });
+  wireSettingsButton("btn-settings-audio", () => {
+    if (btnToggleAudio) btnToggleAudio.click();
+  });
+  wireSettingsButton("btn-settings-fullscreen", () => {
+    if (btnFullscreen) btnFullscreen.click();
+  });
+
+  if (chkMirrorEnabled) {
+    chkMirrorEnabled.checked = tracker.isMirror;
+    chkMirrorEnabled.addEventListener("change", () => {
+      if (tracker.isMirror !== Boolean(chkMirrorEnabled.checked)) {
+        tracker.toggleMirror();
+      }
+      const btnCamMirrorEl = document.getElementById("btn-cam-mirror");
+      if (btnCamMirrorEl) btnCamMirrorEl.classList.toggle("active", tracker.isMirror);
+    });
+  }
 
   try {
     const savedDwell = localStorage.getItem("gestureflow_dwell_enabled");
@@ -807,6 +976,7 @@ document.addEventListener("DOMContentLoaded", () => {
     chkAiEnabled.checked = isAiEnabled;
     chkAiEnabled.addEventListener("change", () => {
       isAiEnabled = Boolean(chkAiEnabled.checked);
+      syncStartAllButton();
       updateBottomCaption("AI", isAiEnabled ? "AI detection ON" : "AI detection OFF", true);
     });
   }
@@ -815,6 +985,7 @@ document.addEventListener("DOMContentLoaded", () => {
     chkMouseEnabled.addEventListener("change", () => {
       isMouseEnabled = Boolean(chkMouseEnabled.checked);
       cursor.setEnabled(isMouseEnabled);
+      syncStartAllButton();
       updateBottomCaption("MOUSE", isMouseEnabled ? "Virtual mouse arrow ON" : "Virtual mouse arrow OFF", true);
     });
   }

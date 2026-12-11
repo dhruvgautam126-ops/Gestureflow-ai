@@ -25,17 +25,86 @@
     for: "4",
   };
 
-  const WISPR_LANGUAGE_LABELS = {
-    hinglish: "Hinglish (हिन्दी + EN)",
-    en: "English (IN)",
-    hi: "हिन्दी (Devanagari)",
-  };
+  const DEFAULT_WISPR_LANGUAGE = "en";
+
+  const WISPR_LANGUAGES = [
+    { code: "en", label: "English (IN / Global)", shortLabel: "EN (IN)", bcp47: "en-IN", aliases: ["english", "indian english", "en-in", "en-us", "en-gb"] },
+    { code: "hinglish", label: "Hinglish (हिन्दी + EN)", shortLabel: "Hinglish", bcp47: "hi-IN", aliases: ["bilingual", "hindi english", "hindi + english"] },
+    { code: "hi", label: "हिन्दी (Devanagari)", shortLabel: "हिन्दी", bcp47: "hi-IN", aliases: ["hindi", "proper hindi", "hi-in"] },
+    { code: "bn", label: "বাংলা (Bengali)", shortLabel: "BN", bcp47: "bn-IN", aliases: ["bengali", "bangla"] },
+    { code: "ta", label: "தமிழ் (Tamil)", shortLabel: "TA", bcp47: "ta-IN", aliases: ["tamil"] },
+    { code: "te", label: "తెలుగు (Telugu)", shortLabel: "TE", bcp47: "te-IN", aliases: ["telugu"] },
+    { code: "mr", label: "मराठी (Marathi)", shortLabel: "MR", bcp47: "mr-IN", aliases: ["marathi"] },
+    { code: "pa", label: "ਪੰਜਾਬੀ (Punjabi)", shortLabel: "PA", bcp47: "pa-IN", aliases: ["punjabi"] },
+    { code: "gu", label: "ગુજરાતી (Gujarati)", shortLabel: "GU", bcp47: "gu-IN", aliases: ["gujarati"] },
+    { code: "kn", label: "ಕನ್ನಡ (Kannada)", shortLabel: "KN", bcp47: "kn-IN", aliases: ["kannada"] },
+    { code: "ml", label: "മലയാളം (Malayalam)", shortLabel: "ML", bcp47: "ml-IN", aliases: ["malayalam"] },
+    { code: "ne", label: "नेपाली (Nepali)", shortLabel: "NE", bcp47: "ne-NP", aliases: ["nepali"] },
+    { code: "ur", label: "اردو (Urdu)", shortLabel: "UR", bcp47: "ur-IN", aliases: ["urdu"] },
+    { code: "ar", label: "العربية (Arabic)", shortLabel: "AR", bcp47: "ar-SA", aliases: ["arabic"] },
+    { code: "es", label: "Español (Spanish)", shortLabel: "ES", bcp47: "es-ES", aliases: ["spanish", "espanol"] },
+    { code: "fr", label: "Français (French)", shortLabel: "FR", bcp47: "fr-FR", aliases: ["french", "francais"] },
+    { code: "de", label: "Deutsch (German)", shortLabel: "DE", bcp47: "de-DE", aliases: ["german", "deutsch"] },
+    { code: "pt", label: "Português (Portuguese)", shortLabel: "PT", bcp47: "pt-PT", aliases: ["portuguese", "portugues"] },
+    { code: "it", label: "Italiano (Italian)", shortLabel: "IT", bcp47: "it-IT", aliases: ["italian", "italiano"] },
+    { code: "nl", label: "Nederlands (Dutch)", shortLabel: "NL", bcp47: "nl-NL", aliases: ["dutch", "nederlands"] },
+    { code: "ru", label: "Русский (Russian)", shortLabel: "RU", bcp47: "ru-RU", aliases: ["russian"] },
+    { code: "uk", label: "Українська (Ukrainian)", shortLabel: "UK", bcp47: "uk-UA", aliases: ["ukrainian"] },
+    { code: "pl", label: "Polski (Polish)", shortLabel: "PL", bcp47: "pl-PL", aliases: ["polish", "polski"] },
+    { code: "tr", label: "Türkçe (Turkish)", shortLabel: "TR", bcp47: "tr-TR", aliases: ["turkish", "turkce"] },
+    { code: "fa", label: "فارسی (Persian / Farsi)", shortLabel: "FA", bcp47: "fa-IR", aliases: ["persian", "farsi"] },
+    { code: "ja", label: "日本語 (Japanese)", shortLabel: "JA", bcp47: "ja-JP", aliases: ["japanese"] },
+    { code: "ko", label: "한국어 (Korean)", shortLabel: "KO", bcp47: "ko-KR", aliases: ["korean"] },
+    { code: "zh", label: "中文 (Chinese Mandarin)", shortLabel: "ZH", bcp47: "zh-CN", aliases: ["chinese", "mandarin"] },
+    { code: "vi", label: "Tiếng Việt (Vietnamese)", shortLabel: "VI", bcp47: "vi-VN", aliases: ["vietnamese"] },
+    { code: "th", label: "ไทย (Thai)", shortLabel: "TH", bcp47: "th-TH", aliases: ["thai"] },
+    { code: "id", label: "Bahasa Indonesia (Indonesian)", shortLabel: "ID", bcp47: "id-ID", aliases: ["indonesian"] },
+    { code: "ms", label: "Bahasa Melayu (Malay)", shortLabel: "MS", bcp47: "ms-MY", aliases: ["malay"] },
+    { code: "tl", label: "Tagalog (Filipino)", shortLabel: "TL", bcp47: "fil-PH", aliases: ["tagalog", "filipino"] },
+    { code: "sv", label: "Svenska (Swedish)", shortLabel: "SV", bcp47: "sv-SE", aliases: ["swedish", "svenska"] },
+    { code: "no", label: "Norsk (Norwegian)", shortLabel: "NO", bcp47: "nb-NO", aliases: ["norwegian", "norsk"] },
+    { code: "da", label: "Dansk (Danish)", shortLabel: "DA", bcp47: "da-DK", aliases: ["danish", "dansk"] },
+    { code: "fi", label: "Suomi (Finnish)", shortLabel: "FI", bcp47: "fi-FI", aliases: ["finnish", "suomi"] },
+    { code: "el", label: "Ελληνικά (Greek)", shortLabel: "EL", bcp47: "el-GR", aliases: ["greek"] },
+    { code: "he", label: "עברית (Hebrew)", shortLabel: "HE", bcp47: "he-IL", aliases: ["hebrew"] },
+    { code: "ro", label: "Română (Romanian)", shortLabel: "RO", bcp47: "ro-RO", aliases: ["romanian", "romana"] },
+    { code: "sw", label: "Kiswahili (Swahili)", shortLabel: "SW", bcp47: "sw-KE", aliases: ["swahili", "kiswahili"] },
+  ];
+
+  const WISPR_LANGUAGE_MAP = Object.fromEntries(WISPR_LANGUAGES.map((entry) => [entry.code, entry]));
+  const WISPR_LANGUAGE_LABELS = Object.fromEntries(WISPR_LANGUAGES.map((entry) => [entry.code, entry.label]));
+  const WISPR_ALIAS_TO_CODE = {};
+  for (const entry of WISPR_LANGUAGES) {
+    WISPR_ALIAS_TO_CODE[entry.code] = entry.code;
+    for (const alias of entry.aliases) {
+      WISPR_ALIAS_TO_CODE[alias] = entry.code;
+    }
+  }
 
   function normalizeWisprLanguage(mode) {
     const clean = String(mode || "").trim().toLowerCase().replace(/_/g, "-");
-    if (clean === "en" || clean === "en-in" || clean === "en-us" || clean === "english") return "en";
-    if (clean === "hi" || clean === "hi-in" || clean === "hindi" || clean === "proper hindi") return "hi";
-    return "hinglish";
+    if (!clean) return DEFAULT_WISPR_LANGUAGE;
+    if (WISPR_LANGUAGE_MAP[clean]) return clean;
+    if (WISPR_ALIAS_TO_CODE[clean]) return WISPR_ALIAS_TO_CODE[clean];
+    const spaced = clean.replace(/-/g, " ");
+    if (WISPR_ALIAS_TO_CODE[spaced]) return WISPR_ALIAS_TO_CODE[spaced];
+    return DEFAULT_WISPR_LANGUAGE;
+  }
+
+  function getWisprLanguageLabel(mode, short = false) {
+    const code = normalizeWisprLanguage(mode);
+    const meta = WISPR_LANGUAGE_MAP[code] || WISPR_LANGUAGE_MAP[DEFAULT_WISPR_LANGUAGE];
+    return short ? meta.shortLabel : meta.label;
+  }
+
+  function searchWisprLanguages(query) {
+    const needle = String(query || "").trim().toLowerCase();
+    if (!needle) return WISPR_LANGUAGES.slice();
+    return WISPR_LANGUAGES.filter((entry) => {
+      if (entry.code.includes(needle)) return true;
+      if (entry.label.toLowerCase().includes(needle)) return true;
+      return entry.aliases.some((alias) => alias.includes(needle));
+    });
   }
 
   function normalizeVoicePhrase(raw) {
@@ -54,10 +123,22 @@
     const clean = normalizeVoicePhrase(raw);
     if (!clean) return null;
 
+    const words = clean.split(" ");
+    let spokenLang = null;
+    if (clean.includes("hindi") && clean.includes("english")) spokenLang = "hinglish";
+    else if (clean.includes("hindi")) spokenLang = "hi";
+    else if (clean.includes("english")) spokenLang = "en";
+    else {
+      for (const tok of words) {
+        if (WISPR_ALIAS_TO_CODE[tok]) {
+          spokenLang = WISPR_ALIAS_TO_CODE[tok];
+          break;
+        }
+      }
+    }
+
     if (/\b(?:open wispr|wispr open|start wispr|wispr on|open keyboard|voice keyboard)\b/.test(clean)) {
-      if (clean.includes("hindi") && clean.includes("english")) return "wispr_open:hinglish";
-      if (clean.includes("hindi")) return "wispr_open:hi";
-      if (clean.includes("english")) return "wispr_open:en";
+      if (spokenLang) return `wispr_open:${spokenLang}`;
       return "wispr_open";
     }
     if (/\b(?:hindi english|hindi english mode|bilingual mode|switch to hindi english|use hindi english|open hindi english)\b/.test(clean)) {
@@ -68,6 +149,9 @@
     }
     if (/\b(?:english mode|switch to english|use english|indian english)\b/.test(clean)) {
       return "wispr_lang:en";
+    }
+    if (spokenLang && /\b(?:mode|use|switch)\b/.test(clean)) {
+      return `wispr_lang:${spokenLang}`;
     }
     if (/\b(?:close wispr|wispr close|stop wispr|wispr off|close keyboard|band karo)\b/.test(clean)) {
       return "wispr_close";
@@ -196,7 +280,7 @@
       this.listening = false;
       this.wisprOpen = false;
       this.languageMode = normalizeWisprLanguage(
-        (typeof localStorage !== "undefined" && localStorage.getItem("gestureflow_wispr_lang")) || "hinglish"
+        (typeof localStorage !== "undefined" && localStorage.getItem("gestureflow_wispr_lang")) || DEFAULT_WISPR_LANGUAGE
       );
       this.recognition = null;
       this.lastActionAt = 0;
@@ -207,8 +291,8 @@
 
     _recognitionLocaleForMode(forDictation) {
       if (!forDictation) return "en-IN";
-      if (this.languageMode === "hi" || this.languageMode === "hinglish") return "hi-IN";
-      return "en-IN";
+      const meta = WISPR_LANGUAGE_MAP[normalizeWisprLanguage(this.languageMode)];
+      return (meta && meta.bcp47) || "en-IN";
     }
 
     setLanguageMode(mode) {
@@ -464,9 +548,13 @@
   }
 
   window.GestureFlowVoice = {
+    DEFAULT_WISPR_LANGUAGE,
+    WISPR_LANGUAGES,
     parseVoiceCommand,
     normalizeVoicePhrase,
     normalizeWisprLanguage,
+    getWisprLanguageLabel,
+    searchWisprLanguages,
     cleanDictationText,
     WISPR_LANGUAGE_LABELS,
     MobileVoiceController,

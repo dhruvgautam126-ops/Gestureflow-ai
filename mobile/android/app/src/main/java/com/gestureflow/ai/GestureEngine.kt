@@ -76,6 +76,8 @@ class GestureEngine(
     @Volatile var aiEnabled: Boolean = true
     @Volatile var mouseEnabled: Boolean = false
     @Volatile var mirrorPreview: Boolean = true
+    @Volatile var targetFps: Int = 30            // 15, 30, 60, or 0 (Max)
+    @Volatile private var lastFrameSubmittedAt: Long = 0L
 
     @Volatile var sensitivity: Float = 1.35f     // 0.7 .. 2.5
     @Volatile var smoothing: Float = 0.55f       // 0.15 .. 0.85 (higher = smoother)
@@ -124,7 +126,11 @@ class GestureEngine(
     private var lastRightClickAt: Long = 0L
     private var lastDoubleClickAt: Long = 0L
     private var lastThumbTapAt: Long = 0L
+    private var lastThumbsUpAt: Long = 0L
     private var lastExtraActionAt: Long = 0L
+    private var appSwitchHits: Int = 0
+    private var appSwitchAnchorX: Float? = null
+    private var lastAppSwitchAt: Long = 0L
     private var lastPalmY: Float? = null
     private var pageScrollAccum: Float = 0f
     private var lastPageScrollAt: Long = 0L
@@ -173,6 +179,15 @@ class GestureEngine(
     fun isCameraRunning(): Boolean = cameraRunning
     fun isFrontCamera(): Boolean = lastSelectedIsFront
     fun currentCameraLabel(): String = currentCamera.label
+
+    fun cycleTargetFps(): Int {
+        targetFps = when (targetFps) {
+            30 -> 60
+            60 -> 15
+            else -> 30
+        }
+        return targetFps
+    }
 
     private fun ensureRecognizer(): Boolean {
         if (recognizer != null) return true
@@ -311,6 +326,13 @@ class GestureEngine(
     private fun processCameraFrame(proxy: ImageProxy) {
         try {
             if (!cameraRunning || !aiEnabled) return
+            val fpsCap = targetFps
+            if (fpsCap > 0) {
+                val now = SystemClock.uptimeMillis()
+                val minIntervalMs = (1000L / fpsCap).coerceAtLeast(1L)
+                if (now - lastFrameSubmittedAt < minIntervalMs) return
+                lastFrameSubmittedAt = now
+            }
             val rec = recognizer ?: if (ensureRecognizer()) recognizer else null
             if (rec == null) return
 
@@ -391,6 +413,8 @@ class GestureEngine(
             wasPinching = false
             pinchClickSent = false
             lastPalmY = null
+            appSwitchHits = 0
+            appSwitchAnchorX = null
             listener.onGestureFrame(
                 hands = emptyList(),
                 primaryGesture = "UNKNOWN",
@@ -435,15 +459,16 @@ class GestureEngine(
                 isPinchingNow = (gesture == "PINCH")
 
                 val smoothed = applySmoothing(pts)
-                val tipXRaw = smoothed[8].first
-                val tipYRaw = smoothed[8].second
+                // Palm-center anchor (0, 5, 9, 13, 17) matches Desktop so finger clicks never pull aim
+                val palmXRaw = (smoothed[0].first + smoothed[5].first + smoothed[9].first + smoothed[13].first + smoothed[17].first) / 5f
+                val palmYRaw = (smoothed[0].second + smoothed[5].second + smoothed[9].second + smoothed[13].second + smoothed[17].second) / 5f
                 val mirror = lastSelectedIsFront && mirrorPreview
-                val rawX = if (mirror) 1f - tipXRaw else tipXRaw
+                val rawX = if (mirror) 1f - palmXRaw else palmXRaw
                 // Expand comfortable edge-to-edge full-screen reach outside camera crop
                 val mappedX = (0.5f + (rawX - 0.5f) * (sensitivity * 1.45f)).coerceIn(0.008f, 0.992f)
-                val mappedY = (0.5f + (tipYRaw - 0.45f) * (sensitivity * 1.55f)).coerceIn(0.008f, 0.992f)
+                val mappedY = (0.5f + (palmYRaw - 0.50f) * (sensitivity * 1.55f)).coerceIn(0.008f, 0.992f)
                 val alpha = (1f - smoothing).coerceIn(0.14f, 0.90f)
-                if (gesture !in setOf("FIST", "OPEN_PALM", "FIVE", "THUMBS_UP", "THUMBS_DOWN", "ROCK", "CALL_ME")) {
+                if (gesture !in setOf("CLOSED FIST", "OPEN HAND", "APP SWITCH", "THUMBS UP", "ROCK ON", "SHAKA", "OK SIGN", "THREE FINGERS")) {
                     smoothCursorX += (mappedX - smoothCursorX) * alpha
                     smoothCursorY += (mappedY - smoothCursorY) * alpha
                 }
@@ -474,15 +499,19 @@ class GestureEngine(
                         pinchClickSent = false
                     }
 
-                    if (gesture == "THUMB_TAP" && (now - lastThumbTapAt) > 620L) {
+                    if (gesture == "THUMB TAP" && (now - lastThumbTapAt) > 620L) {
                         leftClick = true
                         lastThumbTapAt = now
                     }
-                    if (gesture == "OK_SIGN" && (now - lastDoubleClickAt) > 650L) {
+                    if (gesture == "THUMBS UP" && (now - lastThumbsUpAt) > 650L) {
+                        leftClick = true
+                        lastThumbsUpAt = now
+                    }
+                    if (gesture == "ROCK ON" && (now - lastDoubleClickAt) > 650L) {
                         doubleClick = true
                         lastDoubleClickAt = now
                     }
-                    if (dwellEnabled && gesture == "INDEX_POINT" && !isPinchingNow) {
+                    if (dwellEnabled && gesture == "POINTING" && !isPinchingNow) {
                         val moved = hypot(smoothCursorX - dwellAnchorX, smoothCursorY - dwellAnchorY)
                         if (moved > 0.022f || dwellStartedAt == 0L) {
                             dwellAnchorX = smoothCursorX
@@ -504,13 +533,13 @@ class GestureEngine(
                     dwellFired = false
                 }
 
-                // Device & media gestures work seamlessly whenever AI detection is ON
-                if ((gesture == "TWO_FINGER" || gesture == "PEACE") && (now - lastRightClickAt) > 650L) {
+                // Desktop 12-gesture action mappings
+                if (gesture == "PEACE" && (now - lastRightClickAt) > 650L) {
                     rightClick = true
                     lastRightClickAt = now
                 }
-                if (gesture == "OPEN_PALM" || gesture == "FIVE") {
-                    val palmY = smoothed[9].second
+                if (gesture == "OPEN HAND") {
+                    val palmY = palmYRaw
                     lastPalmY?.let { prev ->
                         val dy = (palmY - prev)
                         if (scrollMode == "page") {
@@ -531,31 +560,39 @@ class GestureEngine(
                     lastPalmY = null
                     pageScrollAccum = 0f
                 }
-                if ((now - lastExtraActionAt) > 750L) {
+
+                if (gesture == "APP SWITCH" && !isPinchingNow) {
+                    appSwitchHits += 1
+                    if (appSwitchHits >= 2) {
+                        if (appSwitchAnchorX == null) {
+                            appSwitchAnchorX = rawX
+                        } else {
+                            val dx = rawX - appSwitchAnchorX!!
+                            if (abs(dx) >= 0.068f && (now - lastAppSwitchAt) >= 450L) {
+                                extraAction = if (dx > 0f) "APP_SWITCH_NEXT" else "APP_SWITCH_PREV"
+                                appSwitchAnchorX = rawX
+                                lastAppSwitchAt = now
+                            }
+                        }
+                    }
+                } else {
+                    appSwitchHits = 0
+                    appSwitchAnchorX = null
+                }
+
+                if (extraAction == null && (now - lastExtraActionAt) > 750L) {
                     when (gesture) {
-                        "THUMBS_UP" -> {
-                            extraAction = "VOLUME_UP"
+                        "THREE FINGERS" -> {
+                            extraAction = "MIDDLE_CLICK"
                             lastExtraActionAt = now
                         }
-                        "THUMBS_DOWN" -> {
-                            extraAction = "VOLUME_DOWN"
-                            lastExtraActionAt = now
-                        }
-                        "ROCK" -> {
+                        "SHAKA" -> {
                             extraAction = "MEDIA_PLAY_PAUSE"
                             lastExtraActionAt = now + 250L
                         }
-                        "THREE" -> {
-                            extraAction = "SWIPE_PREV"
-                            lastExtraActionAt = now
-                        }
-                        "FOUR" -> {
-                            extraAction = "SWIPE_NEXT"
-                            lastExtraActionAt = now
-                        }
-                        "CALL_ME" -> {
-                            extraAction = "SWITCH_APP"
-                            lastExtraActionAt = now + 350L
+                        "OK SIGN" -> {
+                            extraAction = "MUTE_AUDIO"
+                            lastExtraActionAt = now + 250L
                         }
                     }
                 }
@@ -617,46 +654,61 @@ class GestureEngine(
         val thumbIndexPipDist = hypot(lms[4].x() - lms[6].x(), lms[4].y() - lms[6].y())
         val palmScale = hypot(lms[0].x() - lms[9].x(), lms[0].y() - lms[9].y()).coerceAtLeast(0.08f)
         val normPinch = thumbIndexDist / (palmScale * 2.2f)
-        val thumbTucked = hypot(lms[4].x() - lms[9].x(), lms[4].y() - lms[9].y()) < palmScale * 0.58f
+        val thumbOut = hypot(lms[4].x() - lms[17].x(), lms[4].y() - lms[17].y()) > palmScale * 1.15f &&
+            hypot(lms[4].x() - lms[5].x(), lms[4].y() - lms[5].y()) > palmScale * 0.55f
         val countUp = listOf(indexUp, middleUp, ringUp, pinkyUp).count { it }
 
-        // Check exact multi-finger & thumb geometries FIRST so generic canned labels never shadow THREE/FOUR/CALL_ME/ROCK/THUMB_TAP
-        if (normPinch < 0.22f && middleUp && ringUp && pinkyUp) {
-            return Triple("OK_SIGN", "Double Click / Open", normPinch)
+        // Exact Desktop 12-gesture classification (no mobile-only gestures)
+        if (normPinch < 0.24f && middleUp && ringUp && pinkyUp) {
+            return Triple("OK SIGN", "Mute Audio", normPinch)
         }
-        if (normPinch < 0.23f && !ringUp) {
-            return Triple("PINCH", "Left Click & Drag", normPinch)
+        if (normPinch < 0.23f && !middleUp && !ringUp && !pinkyUp) {
+            return Triple("PINCH", "Drag / Tip Click", normPinch)
         }
-        if (indexUp && !middleUp && !ringUp && pinkyUp) {
-            return Triple("ROCK", "Play / Pause Media", normPinch)
+
+        // Vertical sideways blade palm (4 fingers + thumb up) -> APP SWITCH
+        if (indexUp && middleUp && ringUp && pinkyUp && thumbOut) {
+            val thumbBladeUp = lms[4].y() <= lms[2].y() - 0.04f && lms[4].y() <= lms[5].y() - 0.04f
+            val knuckleDy = lms[17].y() - lms[5].y()
+            val knuckleDx = abs(lms[17].x() - lms[5].x())
+            val knucklesVertical = knuckleDy >= maxOf(0.05f, knuckleDx * 1.15f)
+            if (thumbBladeUp && knucklesVertical) {
+                return Triple("APP SWITCH", "Switch Apps (L/R)", normPinch)
+            }
+            return Triple("OPEN HAND", "1-Slide / Scroll", normPinch)
         }
-        if (!indexUp && !middleUp && !ringUp && pinkyUp) {
-            return Triple("CALL_ME", "Switch App", normPinch)
+        if (indexUp && middleUp && ringUp && pinkyUp) {
+            return Triple("OPEN HAND", "1-Slide / Scroll", normPinch)
         }
         if (indexUp && middleUp && ringUp && !pinkyUp) {
-            return Triple("THREE", "Swipe Prev / Back", normPinch)
+            return Triple("THREE FINGERS", "Middle Click", normPinch)
         }
-        if (indexUp && middleUp && ringUp && pinkyUp && thumbTucked) {
-            return Triple("FOUR", "Swipe Next / Tab", normPinch)
+        if (indexUp && middleUp && !ringUp && !pinkyUp) {
+            return Triple("PEACE", "Right Click (V)", normPinch)
+        }
+        if (indexUp && !middleUp && !ringUp && pinkyUp) {
+            return Triple("ROCK ON", "Double Click", normPinch)
+        }
+        if (!indexUp && !middleUp && !ringUp && pinkyUp && thumbOut) {
+            return Triple("SHAKA", "Play / Pause", normPinch)
         }
         if (indexUp && !middleUp && !ringUp && !pinkyUp && thumbIndexPipDist < palmScale * 0.45f) {
-            return Triple("THUMB_TAP", "Left Click", normPinch)
+            return Triple("THUMB TAP", "Left Click (Tap 1st)", normPinch)
         }
-        if (countUp == 0 && lms[4].y() < lms[3].y() - 0.032f && lms[4].y() < lms[5].y() - 0.015f) {
-            return Triple("THUMBS_UP", "Volume +", normPinch)
+        if (indexUp && !middleUp && !ringUp && !pinkyUp) {
+            return Triple("POINTING", "Aim (Palm Anchor)", normPinch)
         }
-        if (countUp == 0 && lms[4].y() > lms[3].y() + 0.032f && lms[4].y() > lms[5].y() + 0.015f) {
-            return Triple("THUMBS_DOWN", "Volume -", normPinch)
+        if (countUp == 0 && thumbOut && lms[4].y() < lms[3].y() - 0.032f && lms[4].y() < lms[5].y() - 0.015f) {
+            return Triple("THUMBS UP", "Left Click (Alt)", normPinch)
         }
 
         val mappedCanned = when (cannedName) {
-            "Closed_Fist" -> "FIST" to "Pause Cursor"
-            "Open_Palm" -> "OPEN_PALM" to "Scroll Page"
-            "Pointing_Up" -> "INDEX_POINT" to "Move Virtual Mouse"
-            "Thumb_Up" -> "THUMBS_UP" to "Volume +"
-            "Thumb_Down" -> "THUMBS_DOWN" to "Volume -"
-            "Victory" -> "TWO_FINGER" to "Right Click / Back"
-            "ILoveYou" -> "ROCK" to "Play / Pause Media"
+            "Closed_Fist" -> "CLOSED FIST" to "Lock Cursor"
+            "Open_Palm" -> "OPEN HAND" to "1-Slide / Scroll"
+            "Pointing_Up" -> "POINTING" to "Aim (Palm Anchor)"
+            "Thumb_Up" -> "THUMBS UP" to "Left Click (Alt)"
+            "Victory" -> "PEACE" to "Right Click (V)"
+            "ILoveYou" -> "ROCK ON" to "Double Click"
             else -> null
         }
         if (mappedCanned != null) {
@@ -664,11 +716,8 @@ class GestureEngine(
         }
 
         return when {
-            indexUp && !middleUp && !ringUp && !pinkyUp -> Triple("INDEX_POINT", "Move Virtual Mouse", normPinch)
-            indexUp && middleUp && !ringUp && !pinkyUp -> Triple("TWO_FINGER", "Right Click / Back", normPinch)
-            indexUp && middleUp && ringUp && pinkyUp -> Triple("OPEN_PALM", "Scroll Page", normPinch)
-            countUp == 0 -> Triple("FIST", "Pause Cursor", normPinch)
-            else -> Triple("FIVE", "Open Hand Scroll", normPinch)
+            countUp == 0 -> Triple("CLOSED FIST", "Lock Cursor", normPinch)
+            else -> Triple("UNKNOWN", "Form Clear Gesture", normPinch)
         }
     }
 }

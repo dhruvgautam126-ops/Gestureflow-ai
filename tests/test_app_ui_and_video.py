@@ -1178,6 +1178,79 @@ class TestOfflineVoiceAndTray(unittest.TestCase):
         engine = WhisperDictationEngine()
         self.assertTrue(engine.is_available())
 
+    def test_openwispr_41_languages_english_default_and_search_bar(self) -> None:
+        from gestureflow_ai.tray_and_voice import TrayVoiceController
+        from gestureflow_ai.voice_dictation import (
+            DEFAULT_WISPR_LANGUAGE,
+            WISPR_LANGUAGE_MODES,
+            get_wispr_language_label,
+            normalize_wispr_language,
+            search_wispr_languages,
+        )
+
+        # 21 existing + 20 newly added popular languages = 41 modes, English default
+        self.assertEqual(DEFAULT_WISPR_LANGUAGE, "en")
+        self.assertGreaterEqual(len(WISPR_LANGUAGE_MODES), 41)
+        for code in ("en", "hinglish", "hi", "pa", "gu", "kn", "ml", "ne", "vi", "th", "nl", "pl", "uk", "sv", "no", "da", "fi", "el", "he", "ms", "tl", "sw", "ro"):
+            self.assertIn(code, WISPR_LANGUAGE_MODES)
+
+        # Default controller dictation language is English
+        ctrl = TrayVoiceController(enabled=False)
+        self.assertEqual(ctrl.dictation_language, "en")
+        self.assertEqual(ctrl.set_dictation_language("spanish"), "es")
+        self.assertEqual(ctrl.set_dictation_language("unknown-lang"), "en")
+        self.assertEqual(normalize_wispr_language("Punjabi"), "pa")
+        self.assertEqual(get_wispr_language_label("es", short=True), "ES")
+
+        # Search filters by code, English name, native label, and alias
+        self.assertEqual(len(search_wispr_languages("")), len(WISPR_LANGUAGE_MODES))
+        self.assertEqual(search_wispr_languages("spanish")[0][0], "es")
+        self.assertEqual(search_wispr_languages("punjabi")[0][0], "pa")
+        self.assertEqual(search_wispr_languages("日本語")[0][0], "ja")
+        self.assertEqual(parse_voice_phrase("spanish mode", 0.90), "wispr_lang:es")
+        self.assertEqual(parse_voice_phrase("open wispr punjabi", 0.90), "wispr_open:pa")
+
+        # Desktop UI search bar defaults to English, renders all 41 buttons, filters & selects cleanly
+        root = tk.Tk()
+        root.geometry("1320x700+20+20")
+        configure_glass_style(root)
+        win = LiquidGlassWindow(root)
+        try:
+            win.pack(fill="both", expand=True)
+            root.update()
+            self.assertEqual(win.tray_voice.dictation_language, "en")
+            self.assertEqual(win._wispr_primary_lang.get(), "en")
+            self.assertEqual(len(win._wispr_lang_buttons), len(WISPR_LANGUAGE_MODES))
+            # Placeholder must not filter out buttons on startup
+            mapped_initial = [c for c, b in win._wispr_lang_buttons.items() if b.winfo_manager()]
+            self.assertEqual(len(mapped_initial), len(WISPR_LANGUAGE_MODES))
+
+            # Filter via search bar and select with Enter
+            win._on_wispr_search_focus_in()
+            win._wispr_lang_search.insert(0, "punjabi")
+            win._filter_wispr_languages()
+            mapped_filtered = [c for c, b in win._wispr_lang_buttons.items() if b.winfo_manager()]
+            self.assertEqual(mapped_filtered, ["pa"])
+            win._on_wispr_search_enter()
+            self.assertEqual(win.tray_voice.dictation_language, "pa")
+            self.assertEqual(win._wispr_primary_lang.get(), "pa")
+
+            # Reset/scan shows all 41 languages again
+            win._reset_wispr_search()
+            mapped_reset = [c for c, b in win._wispr_lang_buttons.items() if b.winfo_manager()]
+            self.assertEqual(len(mapped_reset), len(WISPR_LANGUAGE_MODES))
+        finally:
+            win._on_close()
+
+        # Web OpenWhispr parity check
+        app_root = get_app_root()
+        web_html = (app_root / "web" / "index.html").read_text(encoding="utf-8")
+        web_voice = (app_root / "web" / "js" / "voice-commands.js").read_text(encoding="utf-8")
+        self.assertIn("wispr-lang-search", web_html)
+        self.assertIn("wispr-lang-list", web_html)
+        self.assertIn('DEFAULT_WISPR_LANGUAGE = "en"', web_voice)
+        self.assertIn("searchWisprLanguages", web_voice)
+
     def test_cross_platform_voice_grammar_virtual_mouse_and_mini_pip_parity(self) -> None:
         from pathlib import Path
         from gestureflow_ai.tray_and_voice import build_vosk_command_grammar
@@ -1323,14 +1396,55 @@ class TestOfflineVoiceAndTray(unittest.TestCase):
         self.assertIn("Palm Scroll Mode", kt_main)
         self.assertIn("Dwell Auto-Click", kt_main)
         self.assertIn("Connect Laptop Cursor Bridge", kt_main)
+        self.assertIn("settingsGearDrawable", kt_main)
+        self.assertIn("startAllBtn", kt_main)
+        self.assertIn("fpsOptionBtn", kt_main)
+        self.assertIn("camSwitchBtn", kt_main)
+        kt_voice = (kt_dir / "VoiceCommandManager.kt").read_text(encoding="utf-8")
+        self.assertIn("buildSettingsOverlay", kt_main)
+        self.assertIn("wisprLangSearchEdit", kt_main)
+        self.assertIn("renderWisprLanguageMenu", kt_main)
+        self.assertIn("DEFAULT_WISPR_LANGUAGE", kt_voice)
+        self.assertIn("WISPR_LANGUAGES", kt_voice)
+        self.assertIn("searchLanguages", kt_voice)
+        self.assertIn("targetFps", kt_engine)
+        for desktop_g in (
+            "POINTING",
+            "THUMB TAP",
+            "PINCH",
+            "PEACE",
+            "THREE FINGERS",
+            "ROCK ON",
+            "OPEN HAND",
+            "CLOSED FIST",
+            "APP SWITCH",
+            "SHAKA",
+            "OK SIGN",
+            "THUMBS UP",
+        ):
+            self.assertIn(desktop_g, kt_engine)
+        for removed_mobile_g in ("CALL_ME", "THUMBS_DOWN", '"FOUR"', '"INDEX_POINT"'):
+            self.assertNotIn(removed_mobile_g, kt_engine)
 
         web_engine = (root / "web" / "js" / "gesture-engine.js").read_text(encoding="utf-8")
+        self.assertNotIn("THUMBS DOWN", web_engine)
         web_html = (root / "web" / "index.html").read_text(encoding="utf-8")
         web_app = (root / "web" / "js" / "app.js").read_text(encoding="utf-8")
+        web_css = (root / "web" / "css" / "style.css").read_text(encoding="utf-8")
         self.assertIn('this.scrollMode = "page"', web_engine)
-        for elem_id in ("setting-ai-enabled", "setting-mouse-enabled", "setting-dwell-enabled", "setting-scroll-page"):
+        for elem_id in (
+            "setting-ai-enabled",
+            "setting-mouse-enabled",
+            "setting-dwell-enabled",
+            "setting-scroll-page",
+            "btn-start-all",
+            "fps-pill",
+        ):
             self.assertIn(elem_id, web_html)
             self.assertIn(elem_id, web_app)
+        self.assertIn("settings-gear-icon", web_html)
+        self.assertIn("settings-quick-actions", web_html)
+        self.assertIn("#btn-toggle-audio", web_css)
 
     def test_audit_glitch_fixes_across_macos_android_ios_web(self) -> None:
         import tempfile

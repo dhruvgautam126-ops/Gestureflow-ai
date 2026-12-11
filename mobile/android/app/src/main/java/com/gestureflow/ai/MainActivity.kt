@@ -17,23 +17,29 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.provider.Settings
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
+import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.camera.view.PreviewView
@@ -65,13 +71,25 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
     private lateinit var mirrorBtn: Button
     private lateinit var voiceToggleBtn: Button
     private lateinit var bgToggleBtn: Button
+    private lateinit var startAllBtn: Button
+    private lateinit var fpsOptionBtn: Button
+    private lateinit var camSwitchBtn: Button
+    private lateinit var settingsBtn: ImageButton
+    private lateinit var settingsOverlay: FrameLayout
     private var mainScrollView: ScrollView? = null
+    private var settingsOpen: Boolean = false
+    private var lastFpsLabelUpdateAt: Long = 0L
 
     // OpenWhispr HUD widgets
     private lateinit var wisprCard: LinearLayout
     private lateinit var wisprLiveText: TextView
     private lateinit var wisprWaveformBar: View
     private lateinit var wisprInputBox: EditText
+    private lateinit var wisprLangSearchEdit: EditText
+    private lateinit var wisprLangActiveLabel: TextView
+    private lateinit var wisprLangCountLabel: TextView
+    private lateinit var wisprLangGrid: LinearLayout
+    private lateinit var wisprLangEmptyLabel: TextView
     private val wisprLangButtons = LinkedHashMap<String, Button>()
 
     // Tabs & Detail Panels
@@ -114,9 +132,12 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
         if (micOk) {
             voiceManager.start()
         }
-        if (camOk && !gestureEngine.isCameraRunning()) {
+        if (camOk && pendingStartAllAfterPerm) {
+            pendingStartAllAfterPerm = false
             refreshCameraSpinner()
-            gestureEngine.startCamera(this, previewView)
+            startAllThree()
+        } else if (camOk) {
+            refreshCameraSpinner()
         }
     }
 
@@ -143,7 +164,18 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
         refreshCameraSpinner()
         selectTab("tune")
         updateButtonStates()
-        requestNeededPermissions()
+        requestNeededPermissions(startSessionAfterGrant = false)
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (::settingsOverlay.isInitialized && settingsOverlay.visibility == View.VISIBLE) {
+                    closeSettingsModal()
+                } else {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                }
+            }
+        })
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -153,9 +185,11 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
         if (nowWide != lastIsTabletWide) {
             lastIsTabletWide = nowWide
             val prevTab = activeTabKey
+            val wasSettingsOpen = settingsOpen
             setContentView(buildRootWorkspace())
             refreshCameraSpinner()
             selectTab(prevTab)
+            if (wasSettingsOpen) openSettingsModal()
             updateButtonStates()
             updateSpecsAndBadges()
             if (hasPerm(Manifest.permission.CAMERA) && gestureEngine.isCameraRunning()) {
@@ -172,6 +206,7 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
         }
         val tabReq = intent.getStringExtra("openTab")
         if (!tabReq.isNullOrBlank()) {
+            openSettingsModal()
             selectTab(tabReq)
         }
         if (intent.getBooleanExtra("openGuide", false)) {
@@ -187,7 +222,7 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
             BackgroundCursorService.start(this, showMini = false)
         }
         updateSpecsAndBadges()
-        if (hasPerm(Manifest.permission.CAMERA)) {
+        if (hasPerm(Manifest.permission.CAMERA) && gestureEngine.isCameraRunning()) {
             gestureEngine.startCamera(this, previewView)
         }
         if (hasPerm(Manifest.permission.RECORD_AUDIO) && voiceManager.voiceEnabled) {
@@ -216,7 +251,10 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
     private fun hasPerm(perm: String): Boolean =
         checkSelfPermission(perm) == PackageManager.PERMISSION_GRANTED
 
-    private fun requestNeededPermissions() {
+    private var pendingStartAllAfterPerm: Boolean = false
+
+    private fun requestNeededPermissions(startSessionAfterGrant: Boolean = false) {
+        pendingStartAllAfterPerm = startSessionAfterGrant
         val needed = mutableListOf<String>()
         if (!hasPerm(Manifest.permission.CAMERA)) needed.add(Manifest.permission.CAMERA)
         if (!hasPerm(Manifest.permission.RECORD_AUDIO)) needed.add(Manifest.permission.RECORD_AUDIO)
@@ -227,7 +265,9 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
             permissionLauncher.launch(needed.toTypedArray())
         } else {
             voiceManager.start()
-            gestureEngine.startCamera(this, previewView)
+            if (startSessionAfterGrant) {
+                startAllThree()
+            }
         }
     }
 
@@ -238,6 +278,7 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
             setBackgroundColor(MonochromeTheme.BG_OBSIDIAN)
         }
 
+        // Main screen: ONLY Header (Title + Top-Right Settings Icon), Camera Preview, and 3 Core Controls (Start, FPS, Camera Switch)
         val outer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(MonochromeTheme.BG_OBSIDIAN)
@@ -248,61 +289,18 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = dp(10f) })
 
-        val isTabletWide = resources.configuration.screenWidthDp >= 680
-        if (isTabletWide) {
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-            }
-            val leftCol = buildVisionAndControlColumn()
-            val rightCol = buildRightWorkspaceCard().also { rightColumnCard = it }
-            row.addView(leftCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.18f).apply {
-                rightMargin = dp(10f)
-            })
-            row.addView(rightCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.92f))
-            outer.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-        } else {
-            val scroll = ScrollView(this).apply { isFillViewport = false }
-            mainScrollView = scroll
-            val stack = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-            stack.addView(buildVisionAndControlColumn(), LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(10f) })
-            val rightCol = buildRightWorkspaceCard().also { rightColumnCard = it }
-            stack.addView(rightCol, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ))
-            scroll.addView(stack)
-            outer.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-        }
-
-        // Desktop-style Bottom-Center Live Gesture & Voice Caption Bar
-        liveCaptionPill = TextView(this).apply {
-            text = "● STANDBY  |  Hold hand in camera · Say 'open wispr' or 'mini'"
-            setTextColor(MonochromeTheme.CYAN_ACCENT)
-            textSize = 11.5f
-            paint.isFakeBoldText = true
-            isSingleLine = true
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(12f), dp(6f), dp(12f), dp(6f))
-            background = MonochromeTheme.pillDrawable(this@MainActivity, fillColor = 0xE60B1320.toInt(), borderColor = MonochromeTheme.BORDER_BRIGHT)
-        }
-        outer.addView(liveCaptionPill, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(6f) })
-
-        noticeText = TextView(this).apply {
-            text = "Ready · GestureFlow AI Offline Mobile & Tablet Edition"
-            setTextColor(MonochromeTheme.INK_SECONDARY)
-            textSize = 11.5f
-            setPadding(dp(12f), dp(6f), dp(12f), dp(6f))
-            background = MonochromeTheme.glassCardDrawable(this@MainActivity, radiusDp = 12f)
-        }
-        outer.addView(noticeText, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = dp(5f) })
+        outer.addView(buildVisionAndControlColumn(), LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+        ))
 
         rootFrame.addView(outer, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+
+        // Settings overlay holds all other options, Voice/OpenWhispr, Tune, Gestures, Share Drop, Specs & Expo
+        settingsOverlay = buildSettingsOverlay()
+        settingsOverlay.visibility = View.GONE
+        rootFrame.addView(settingsOverlay, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ))
 
@@ -320,67 +318,29 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
 
     private fun buildHeaderBar(): View {
         val header = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(14f), dp(10f), dp(12f), dp(10f))
             background = MonochromeTheme.glassCardDrawable(this@MainActivity, radiusDp = 18f)
         }
 
-        val topRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val titleCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        titleCol.addView(TextView(this).apply {
+        header.addView(TextView(this).apply {
             text = "GestureFlow AI"
             setTextColor(MonochromeTheme.INK_PRIMARY)
             textSize = 18f
             paint.isFakeBoldText = true
-        })
-        voiceChip = TextView(this).apply {
-            text = "● Initializing Offline Voice AI…"
-            setTextColor(MonochromeTheme.CYAN_ACCENT)
-            textSize = 11.5f
-        }
-        titleCol.addView(voiceChip)
-        topRow.addView(titleCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
-        voiceToggleBtn = makePillButton("Voice ON") {
-            val next = !voiceManager.voiceEnabled
-            voiceManager.setVoiceWakeEnabled(next)
-            setNotice(if (next) "Offline Voice Wake ON" else "Offline Voice Wake Paused")
-            updateButtonStates()
+        settingsBtn = ImageButton(this).apply {
+            contentDescription = "Settings"
+            setImageDrawable(MonochromeTheme.settingsGearDrawable(this@MainActivity, MonochromeTheme.INK_PRIMARY, 20f))
+            scaleType = ImageView.ScaleType.CENTER
+            background = MonochromeTheme.pillDrawable(this@MainActivity)
+            setPadding(dp(8f), dp(8f), dp(8f), dp(8f))
+            setOnClickListener { openSettingsModal() }
         }
-        topRow.addView(voiceToggleBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36f)).apply {
-            rightMargin = dp(6f)
-        })
+        header.addView(settingsBtn, LinearLayout.LayoutParams(dp(40f), dp(40f)))
 
-        topRow.addView(makePillButton("Wispr") {
-            voiceManager.toggleWispr()
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36f)))
-
-        header.addView(topRow)
-
-        val actionScroll = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-        }
-        val actionsRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(8f), 0, 0)
-        }
-        fun addHeadBtn(label: String, onClick: () -> Unit) {
-            actionsRow.addView(makePillButton(label, onClick), LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(34f)
-            ).apply { rightMargin = dp(6f) })
-        }
-        addHeadBtn("Shadow Sleep") { enterShadowSleep() }
-        addHeadBtn("Mini View") { enterMiniMode() }
-        addHeadBtn("Fullscreen") { setFullscreen(!isFullscreenMode) }
-        addHeadBtn("Display Guide") { showDisplayGuideDialog() }
-        addHeadBtn("GitHub") { openRepoPage() }
-        addHeadBtn("Exit") { shutdownApp() }
-
-        actionScroll.addView(actionsRow)
-        header.addView(actionScroll)
         return header
     }
 
@@ -391,7 +351,146 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
             background = MonochromeTheme.glassCardDrawable(this@MainActivity, radiusDp = 18f)
         }
 
-        // Row 1: Find + Camera Spinner + Mirror
+        // Camera Preview + Skeleton Overlay
+        val previewBox = FrameLayout(this).apply {
+            background = MonochromeTheme.glassCardDrawable(
+                this@MainActivity,
+                bgColor = 0xFF04070D.toInt(),
+                radiusDp = 16f,
+            )
+            clipToOutline = true
+        }
+        previewView = PreviewView(this).apply {
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+            scaleType = PreviewView.ScaleType.FILL_CENTER
+        }
+        overlayView = CameraOverlayView(this)
+        previewBox.addView(previewView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        previewBox.addView(overlayView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+
+        card.addView(previewBox, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+        ).apply {
+            bottomMargin = dp(10f)
+        })
+
+        // ONLY 3 main-screen controls: Start (Camera + AI + Mouse), FPS, and Switch Camera
+        val mainCtrlRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        startAllBtn = makePillButton("Start") { toggleStartAll() }.apply {
+            paint.isFakeBoldText = true
+            textSize = 13.5f
+        }
+        fpsOptionBtn = makePillButton("${gestureEngine.targetFps} FPS") { cycleFpsOption() }.apply {
+            textSize = 12f
+        }
+        camSwitchBtn = makePillButton("Switch Cam") { switchToNextCamera() }.apply {
+            textSize = 12f
+        }
+
+        mainCtrlRow.addView(startAllBtn, LinearLayout.LayoutParams(0, dp(44f), 1.35f).apply { rightMargin = dp(8f) })
+        mainCtrlRow.addView(fpsOptionBtn, LinearLayout.LayoutParams(0, dp(44f), 0.9f).apply { rightMargin = dp(8f) })
+        mainCtrlRow.addView(camSwitchBtn, LinearLayout.LayoutParams(0, dp(44f), 1.05f))
+
+        card.addView(mainCtrlRow, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+
+        return card
+    }
+
+    private fun buildSettingsOverlay(): FrameLayout {
+        val backdrop = FrameLayout(this).apply {
+            setBackgroundColor(0xEB050912.toInt())
+            isClickable = true
+            isFocusable = true
+            setPadding(dp(12f), dp(12f), dp(12f), dp(12f))
+        }
+
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12f), dp(12f), dp(12f), dp(12f))
+            background = MonochromeTheme.glassCardDrawable(
+                this@MainActivity,
+                bgColor = MonochromeTheme.BG_CARD,
+                borderColor = MonochromeTheme.BORDER_BRIGHT,
+                radiusDp = 20f,
+            )
+        }
+
+        // Settings Header
+        val hdr = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val hdrText = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        hdrText.addView(TextView(this).apply {
+            text = "Settings & All Options"
+            setTextColor(MonochromeTheme.INK_PRIMARY)
+            textSize = 17f
+            paint.isFakeBoldText = true
+        })
+        voiceChip = TextView(this).apply {
+            text = "● Initializing Offline Voice AI…"
+            setTextColor(MonochromeTheme.CYAN_ACCENT)
+            textSize = 11.5f
+        }
+        hdrText.addView(voiceChip)
+        hdr.addView(hdrText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        hdr.addView(makePillButton("Close") { closeSettingsModal() }, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, dp(36f)
+        ))
+        sheet.addView(hdr, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(10f) })
+
+        val scroll = ScrollView(this).apply { isFillViewport = true }
+        mainScrollView = scroll
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+        // Status & Live Caption (transferred from main screen)
+        liveCaptionPill = TextView(this).apply {
+            text = "● STANDBY  |  Hold hand in camera · Say 'open wispr' or 'mini'"
+            setTextColor(MonochromeTheme.CYAN_ACCENT)
+            textSize = 11.5f
+            paint.isFakeBoldText = true
+            isSingleLine = true
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(12f), dp(6f), dp(12f), dp(6f))
+            background = MonochromeTheme.pillDrawable(this@MainActivity, fillColor = 0xE60B1320.toInt(), borderColor = MonochromeTheme.BORDER_BRIGHT)
+        }
+        content.addView(liveCaptionPill, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(6f) })
+
+        noticeText = TextView(this).apply {
+            text = "Ready · GestureFlow AI Offline Mobile & Tablet Edition"
+            setTextColor(MonochromeTheme.INK_SECONDARY)
+            textSize = 11.5f
+            setPadding(dp(12f), dp(6f), dp(12f), dp(6f))
+            background = MonochromeTheme.glassCardDrawable(this@MainActivity, bgColor = MonochromeTheme.BG_CARD_ALT, radiusDp = 12f)
+        }
+        content.addView(noticeText, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(10f) })
+
+        // Quick Module & Window Controls (transferred from main header & main screen)
+        val quickRow1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        camBtn = makePillButton("Camera OFF") { toggleCamera(!gestureEngine.isCameraRunning()) }
+        aiBtn = makePillButton("AI ON") { toggleAi(!gestureEngine.aiEnabled) }
+        mouseBtn = makePillButton("Mouse OFF") { toggleMouse(!gestureEngine.mouseEnabled) }
+        quickRow1.addView(camBtn, LinearLayout.LayoutParams(0, dp(36f), 1f).apply { rightMargin = dp(6f) })
+        quickRow1.addView(aiBtn, LinearLayout.LayoutParams(0, dp(36f), 1f).apply { rightMargin = dp(6f) })
+        quickRow1.addView(mouseBtn, LinearLayout.LayoutParams(0, dp(36f), 1f))
+        content.addView(quickRow1, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(8f) })
+
+        // Camera Find, Spinner, Mirror
         val camRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -422,80 +521,135 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
             updateButtonStates()
         }
         camRow.addView(mirrorBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36f)))
-        card.addView(camRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            bottomMargin = dp(8f)
-        })
+        content.addView(camRow, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(8f) })
 
-        // Row 2: Camera Toggle + AI Toggle + Mouse Toggle
-        val ctrlRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        // Voice, Wispr & App Mode Actions
+        val actionScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        val actionsRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        voiceToggleBtn = makePillButton("Voice ON") {
+            val next = !voiceManager.voiceEnabled
+            voiceManager.setVoiceWakeEnabled(next)
+            setNotice(if (next) "Offline Voice Wake ON" else "Offline Voice Wake Paused")
+            updateButtonStates()
         }
-        camBtn = makePillButton("Camera ON") { toggleCamera(!gestureEngine.isCameraRunning()) }
-        aiBtn = makePillButton("AI ON") { toggleAi(!gestureEngine.aiEnabled) }
-        mouseBtn = makePillButton("Mouse OFF") { toggleMouse(!gestureEngine.mouseEnabled) }
+        actionsRow.addView(voiceToggleBtn, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, dp(34f)
+        ).apply { rightMargin = dp(6f) })
+        fun addSettingsAction(label: String, onClick: () -> Unit) {
+            actionsRow.addView(makePillButton(label, onClick), LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(34f)
+            ).apply { rightMargin = dp(6f) })
+        }
+        addSettingsAction("Wispr") { voiceManager.toggleWispr() }
+        addSettingsAction("Shadow Sleep") { enterShadowSleep() }
+        addSettingsAction("Mini View") { enterMiniMode() }
+        addSettingsAction("Fullscreen") { setFullscreen(!isFullscreenMode) }
+        addSettingsAction("Display Guide") { showDisplayGuideDialog() }
+        addSettingsAction("GitHub") { openRepoPage() }
+        addSettingsAction("Exit") { shutdownApp() }
+        actionScroll.addView(actionsRow)
+        content.addView(actionScroll, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(10f) })
 
-        ctrlRow.addView(camBtn, LinearLayout.LayoutParams(0, dp(38f), 1f).apply { rightMargin = dp(6f) })
-        ctrlRow.addView(aiBtn, LinearLayout.LayoutParams(0, dp(38f), 1f).apply { rightMargin = dp(6f) })
-        ctrlRow.addView(mouseBtn, LinearLayout.LayoutParams(0, dp(38f), 1f))
-        card.addView(ctrlRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            bottomMargin = dp(8f)
-        })
-
-        // Camera Preview + Skeleton + Floating Cursor Overlay
-        val frameHeight = if (resources.configuration.screenWidthDp >= 680) dp(420f) else dp(330f)
-        val previewBox = FrameLayout(this).apply {
+        // OpenWhispr Language Search & 41-Language Menu (English default)
+        val langPickerCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10f), dp(10f), dp(10f), dp(10f))
             background = MonochromeTheme.glassCardDrawable(
                 this@MainActivity,
-                bgColor = 0xFF04070D.toInt(),
-                radiusDp = 16f,
+                bgColor = MonochromeTheme.BG_CARD_ALT,
+                radiusDp = 14f,
             )
-            clipToOutline = true
         }
-        previewView = PreviewView(this).apply {
-            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
-            scaleType = PreviewView.ScaleType.FILL_CENTER
-        }
-        overlayView = CameraOverlayView(this)
-        previewBox.addView(previewView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        previewBox.addView(overlayView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-
-        card.addView(previewBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, frameHeight).apply {
-            bottomMargin = dp(8f)
-        })
-
-        // OpenWhispr Voice Keyboard HUD + 3-Language Selector (Hinglish / English (IN) / Proper Hindi Devanagari)
-        val langRow = LinearLayout(this).apply {
+        val langHdrRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val langChoices = listOf(
-            "hinglish" to "Hinglish",
-            "en" to "English (IN)",
-            "hi" to "हिन्दी",
-        )
-        for ((idx, pair) in langChoices.withIndex()) {
-            val (code, label) = pair
-            val pill = makePillButton(label) {
-                voiceManager.setDictationLanguageMode(code)
-                prefs.edit().putString("wisprLanguageMode", code).apply()
-                refreshWisprLangButtons()
-                setNotice("OpenWhispr mode: ${VoiceCommandManager.languageDisplayName(code)}")
-            }.apply {
-                textSize = 11f
-                setPadding(dp(8f), dp(2f), dp(8f), dp(2f))
-            }
-            wisprLangButtons[code] = pill
-            langRow.addView(
-                pill,
-                LinearLayout.LayoutParams(0, dp(30f), 1f).apply {
-                    if (idx < langChoices.lastIndex) rightMargin = dp(6f)
-                },
-            )
+        wisprLangActiveLabel = TextView(this).apply {
+            text = "Language: ${VoiceCommandManager.languageDisplayName(voiceManager.dictationLanguageMode)}"
+            setTextColor(MonochromeTheme.INK_PRIMARY)
+            textSize = 12f
+            paint.isFakeBoldText = true
+            isSingleLine = true
+            ellipsize = android.text.TextUtils.TruncateAt.END
         }
-        card.addView(langRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            bottomMargin = dp(6f)
+        wisprLangCountLabel = TextView(this).apply {
+            text = "${VoiceCommandManager.WISPR_LANGUAGES.size}"
+            setTextColor(MonochromeTheme.CYAN_ACCENT)
+            textSize = 11.5f
+            paint.isFakeBoldText = true
+        }
+        langHdrRow.addView(wisprLangActiveLabel, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+            rightMargin = dp(8f)
         })
+        langHdrRow.addView(wisprLangCountLabel)
+        langPickerCard.addView(langHdrRow, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(6f) })
+
+        val langSearchRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        wisprLangSearchEdit = makeInputField("Search 41 languages (English default)…").apply {
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    renderWisprLanguageMenu(s?.toString().orEmpty())
+                }
+                override fun afterTextChanged(s: Editable?) {}
+            })
+            setOnEditorActionListener { _, actionId, _ ->
+                if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_DONE) {
+                    val top = VoiceCommandManager.searchLanguages(text?.toString().orEmpty()).firstOrNull()
+                    if (top != null) {
+                        selectWisprLanguage(top.code)
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
+            }
+        }
+        langSearchRow.addView(wisprLangSearchEdit, LinearLayout.LayoutParams(0, dp(36f), 1f).apply {
+            rightMargin = dp(6f)
+        })
+        langSearchRow.addView(makePillButton("All") {
+            wisprLangSearchEdit.setText("")
+            renderWisprLanguageMenu("")
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36f)))
+        langPickerCard.addView(langSearchRow, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(8f) })
+
+        val langMenuScroll = ScrollView(this).apply {
+            isNestedScrollingEnabled = true
+        }
+        wisprLangGrid = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        wisprLangEmptyLabel = TextView(this).apply {
+            text = "No matching language — tap 'All' to view all languages."
+            setTextColor(MonochromeTheme.INK_MUTED)
+            textSize = 11.5f
+            visibility = View.GONE
+        }
+        wisprLangGrid.addView(wisprLangEmptyLabel)
+        langMenuScroll.addView(wisprLangGrid)
+        langPickerCard.addView(langMenuScroll, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(156f)
+        ))
+        renderWisprLanguageMenu("")
+
+        content.addView(langPickerCard, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(8f) })
 
         wisprCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -514,11 +668,10 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
             setBackgroundColor(MonochromeTheme.CYAN_ACCENT)
         }
         wisprCard.addView(wisprWaveformBar, LinearLayout.LayoutParams(dp(40f), dp(4f)).apply { topMargin = dp(6f) })
-        card.addView(wisprCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            bottomMargin = dp(8f)
-        })
+        content.addView(wisprCard, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(8f) })
 
-        // Quick Voice Scratchpad (shows & collects OpenWhispr typed output)
         wisprInputBox = EditText(this).apply {
             hint = "OpenWhispr output (${VoiceCommandManager.languageDisplayName(voiceManager.dictationLanguageMode)}) — say 'open wispr'…"
             setHintTextColor(MonochromeTheme.INK_MUTED)
@@ -528,9 +681,97 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
             setPadding(dp(14f), dp(8f), dp(14f), dp(8f))
             isSingleLine = true
         }
-        card.addView(wisprInputBox, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        content.addView(wisprInputBox, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(10f) })
 
-        return card
+        // All 5 Workspace Tabs (Tune & Live, Gestures, Share Drop, System & Specs, CBSE Expo)
+        val rightCol = buildRightWorkspaceCard().also { rightColumnCard = it }
+        content.addView(rightCol, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+
+        scroll.addView(content)
+        sheet.addView(scroll, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+        ))
+
+        backdrop.addView(sheet, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+        return backdrop
+    }
+
+    private fun openSettingsModal() {
+        settingsOpen = true
+        if (::settingsOverlay.isInitialized) {
+            settingsOverlay.visibility = View.VISIBLE
+        }
+        updateSpecsAndBadges()
+        updateButtonStates()
+    }
+
+    private fun closeSettingsModal() {
+        settingsOpen = false
+        if (::settingsOverlay.isInitialized) {
+            settingsOverlay.visibility = View.GONE
+        }
+    }
+
+    private fun toggleStartAll() {
+        val allActive = gestureEngine.isCameraRunning() && gestureEngine.aiEnabled && gestureEngine.mouseEnabled
+        if (allActive) {
+            toggleMouse(false)
+            toggleAi(false)
+            toggleCamera(false)
+            setNotice("Stopped Camera, AI & Mouse.")
+        } else {
+            if (!hasPerm(Manifest.permission.CAMERA)) {
+                requestNeededPermissions(startSessionAfterGrant = true)
+                return
+            }
+            startAllThree()
+        }
+        updateButtonStates()
+    }
+
+    private fun startAllThree() {
+        gestureEngine.aiEnabled = true
+        gestureEngine.mouseEnabled = true
+        prefs.edit().putBoolean("mouseEnabled", true).apply()
+        if (!gestureEngine.isCameraRunning()) {
+            gestureEngine.startCamera(this, previewView)
+        }
+        if (Settings.canDrawOverlays(this)) {
+            BackgroundCursorService.start(this, showMini = false)
+        }
+        setNotice("Started Camera ON, AI ON & Mouse ON.")
+        updateButtonStates()
+    }
+
+    private fun cycleFpsOption() {
+        val next = gestureEngine.cycleTargetFps()
+        updateButtonStates()
+        setNotice("Target FPS set to $next FPS")
+    }
+
+    private fun switchToNextCamera() {
+        if (cameraChoices.size <= 1) {
+            refreshCameraSpinner()
+        }
+        if (cameraChoices.isEmpty()) {
+            setNotice("No cameras detected.")
+            return
+        }
+        val currentIdx = cameraSpinner.selectedItemPosition.takeIf { it in cameraChoices.indices } ?: 0
+        val nextIdx = (currentIdx + 1) % cameraChoices.size
+        suppressSpinnerEvent = true
+        cameraSpinner.setSelection(nextIdx)
+        suppressSpinnerEvent = false
+        val choice = cameraChoices[nextIdx]
+        gestureEngine.selectCamera(choice, this, previewView)
+        updateButtonStates()
+        setNotice("Switched camera: ${choice.label}")
     }
 
     private fun buildRightWorkspaceCard(): View {
@@ -687,17 +928,21 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
         val scroll = ScrollView(this)
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val items = listOf(
-            "INDEX_POINT (1 Finger)" to "Move the Virtual Mouse Arrow pointer freely across the screen",
-            "PINCH / THUMB_TAP" to "Left Click & Hold Drag anywhere on screen",
-            "TWO_FINGER / PEACE (2 Fingers)" to "Right Click / Android System Back navigation",
-            "OK_SIGN (Circle + 3 Fingers)" to "Double-Click / Open item",
-            "OPEN_PALM (5 Fingers)" to "Move palm smoothly Up/Down to Scroll pages",
-            "FIST (Closed Hand)" to "Pause cursor movement immediately",
-            "THUMBS_UP / THUMBS_DOWN" to "Volume + / Volume -",
-            "THREE / FOUR / CALL_ME / ROCK" to "Swipe Prev / Swipe Next / Switch App / Play-Pause Media",
+            "POINTING" to "Aim (palm anchor) — moves Virtual Mouse Arrow freely",
+            "THUMB TAP" to "Left click (tap thumb onto 1st index finger)",
+            "PINCH" to "Grab / Drag & tip left click",
+            "PEACE" to "Right click (V) / Back navigation",
+            "THREE FINGERS" to "Middle click",
+            "ROCK ON" to "Double click",
+            "OPEN HAND" to "1-Slide / Smooth vertical scroll (move palm up/down)",
+            "CLOSED FIST" to "Lock cursor safely",
+            "APP SWITCH" to "Switch apps (vertical sideways blade palm swipe L/R)",
+            "SHAKA" to "Play / pause media",
+            "OK SIGN" to "Mute / unmute audio",
+            "THUMBS UP" to "Left click (alt)",
             "VOICE WAKE ('arise', 'open')" to "Bring GestureFlow AI to front from Shadow Sleep",
             "VOICE SLEEP ('shadow sleep', 'close')" to "Hide to 24/7 Background Service (voice stays ON)",
-            "VOICE CONTROLS" to "'find', 'camera 0/1', 'activate camera', 'mouse on/off', 'ai on/off', 'mirror on/off', 'voice on/off', 'full screen', 'exit full screen', 'expand', 'mini', 'open wispr', 'hinglish / hindi / english mode', 'close wispr'",
+            "VOICE CONTROLS" to "'find', 'camera 0/1', 'activate camera', 'mouse on/off', 'ai on/off', 'mirror on/off', 'voice on/off', 'full screen', 'exit full screen', 'expand', 'mini', 'open wispr', 'english / hindi / hinglish / spanish mode', 'close wispr'",
         )
         for ((title, desc) in items) {
             val row = LinearLayout(this).apply {
@@ -976,7 +1221,6 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
 
     private fun setFullscreen(enabled: Boolean) {
         isFullscreenMode = enabled
-        rightColumnCard?.visibility = if (enabled) View.GONE else View.VISIBLE
         if (enabled) {
             window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
         } else {
@@ -992,7 +1236,7 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
                 "1. Voice Wake: Say 'arise' / 'open' to show, 'shadow sleep' / 'close' to background, 'mini' for Mini Floating View, 'exit' to close.\n\n" +
                     "2. Voice Controls: 'find', 'camera 0/1', 'activate camera', 'switch on/off the ai', 'enable/close the mouse', 'full screen', 'exit full screen', 'expand', 'open repositories'.\n\n" +
                     "3. OpenWhispr Dictation: Say 'open wispr' / 'open whisper hindi' / 'hindi english mode', speak naturally, then say 'close wispr'.\n\n" +
-                    "4. Virtual Mouse Cursor & All 12+ Gestures: Index Point moves Virtual Mouse anywhere on screen; Pinch Click & Drag; Two Fingers = Back; OK = Double Click; Open Palm = Scroll; Fist = Pause Cursor; Thumbs Up/Down = Volume; Rock = Play/Pause; Call Me = Switch Apps.",
+                    "4. Virtual Mouse Cursor & Desktop 12 Gestures: POINTING = Aim (palm anchor); THUMB TAP = Left click; PINCH = Drag / Tip click; PEACE = Right click (V) / Back; THREE FINGERS = Middle click; ROCK ON = Double click; OPEN HAND = 1-Slide / Scroll; CLOSED FIST = Lock cursor; APP SWITCH = Vertical blade palm swipe L/R; SHAKA = Play / pause; OK SIGN = Mute audio; THUMBS UP = Left click (alt).",
             )
             .setPositiveButton("Got it", null)
             .show()
@@ -1063,16 +1307,102 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
 
         mirrorBtn.text = if (gestureEngine.mirrorPreview) "Mirror ON" else "Mirror OFF"
         voiceToggleBtn.text = if (voiceManager.voiceEnabled) "Voice ON" else "Voice OFF"
+
+        if (::startAllBtn.isInitialized) {
+            val allActive = camOn && aiOn && mouseOn
+            startAllBtn.text = if (allActive) "Stop" else "Start"
+            startAllBtn.background = MonochromeTheme.pillDrawable(
+                this,
+                fillColor = if (allActive) MonochromeTheme.EMERALD else MonochromeTheme.CYAN_ACCENT,
+                borderColor = if (allActive) MonochromeTheme.EMERALD else MonochromeTheme.CYAN_ACCENT,
+            )
+            startAllBtn.setTextColor(MonochromeTheme.BG_OBSIDIAN)
+        }
+        if (::fpsOptionBtn.isInitialized) {
+            val liveStr = if (camOn && latestFps > 0f) " · ${latestFps.toInt()}" else ""
+            fpsOptionBtn.text = "${gestureEngine.targetFps} FPS$liveStr"
+        }
+        if (::camSwitchBtn.isInitialized) {
+            val shortCam = when {
+                gestureEngine.isFrontCamera() -> "Front Cam"
+                gestureEngine.currentCameraLabel().contains("External", ignoreCase = true) -> "USB Cam"
+                else -> "Back Cam"
+            }
+            camSwitchBtn.text = shortCam
+        }
+
+        refreshWisprLangButtons()
+    }
+
+    private fun selectWisprLanguage(code: String) {
+        val resolved = VoiceCommandManager.normalizeLanguageMode(code)
+        voiceManager.setDictationLanguageMode(resolved)
+        prefs.edit().putString("wisprLanguageMode", resolved).apply()
+        refreshWisprLangButtons()
+        setNotice("OpenWhispr mode: ${VoiceCommandManager.languageDisplayName(resolved)}")
+    }
+
+    private fun renderWisprLanguageMenu(query: String) {
+        if (!::wisprLangGrid.isInitialized) return
+        val items = VoiceCommandManager.searchLanguages(query)
+        val total = VoiceCommandManager.WISPR_LANGUAGES.size
+        if (::wisprLangCountLabel.isInitialized) {
+            wisprLangCountLabel.text = if (query.isBlank()) "$total" else "${items.size}/$total"
+        }
+        wisprLangGrid.removeAllViews()
+        wisprLangButtons.clear()
+        if (items.isEmpty()) {
+            wisprLangEmptyLabel.visibility = View.VISIBLE
+            wisprLangGrid.addView(wisprLangEmptyLabel)
+            return
+        }
+        wisprLangEmptyLabel.visibility = View.GONE
+        for (i in items.indices step 2) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
+            val leftOpt = items[i]
+            val leftBtn = makePillButton(leftOpt.label) { selectWisprLanguage(leftOpt.code) }.apply {
+                textSize = 10.5f
+                isSingleLine = true
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setPadding(dp(8f), dp(2f), dp(8f), dp(2f))
+            }
+            wisprLangButtons[leftOpt.code] = leftBtn
+            row.addView(leftBtn, LinearLayout.LayoutParams(0, dp(32f), 1f).apply {
+                rightMargin = dp(6f)
+            })
+
+            if (i + 1 < items.size) {
+                val rightOpt = items[i + 1]
+                val rightBtn = makePillButton(rightOpt.label) { selectWisprLanguage(rightOpt.code) }.apply {
+                    textSize = 10.5f
+                    isSingleLine = true
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    setPadding(dp(8f), dp(2f), dp(8f), dp(2f))
+                }
+                wisprLangButtons[rightOpt.code] = rightBtn
+                row.addView(rightBtn, LinearLayout.LayoutParams(0, dp(32f), 1f))
+            } else {
+                row.addView(View(this), LinearLayout.LayoutParams(0, dp(32f), 1f))
+            }
+            wisprLangGrid.addView(row, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(5f) })
+        }
         refreshWisprLangButtons()
     }
 
     private fun refreshWisprLangButtons() {
         val current = voiceManager.dictationLanguageMode
+        if (::wisprLangActiveLabel.isInitialized) {
+            wisprLangActiveLabel.text = "Language: ${VoiceCommandManager.languageDisplayName(current)}"
+        }
         for ((code, btn) in wisprLangButtons) {
             val active = code == current
             btn.background = MonochromeTheme.pillDrawable(
                 this,
-                fillColor = if (active) MonochromeTheme.CYAN_ACCENT else MonochromeTheme.BG_CARD_ALT,
+                fillColor = if (active) MonochromeTheme.CYAN_ACCENT else MonochromeTheme.BG_CARD,
             )
             btn.setTextColor(if (active) MonochromeTheme.BG_OBSIDIAN else MonochromeTheme.INK_PRIMARY)
         }
@@ -1174,6 +1504,13 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
         latestFps = fps
         if (!isForegroundActive) return
 
+        val nowMs = SystemClock.uptimeMillis()
+        if (::fpsOptionBtn.isInitialized && nowMs - lastFpsLabelUpdateAt >= 350L) {
+            lastFpsLabelUpdateAt = nowMs
+            val liveStr = if (fps > 0f) " · ${fps.toInt()}" else ""
+            fpsOptionBtn.text = "${gestureEngine.targetFps} FPS$liveStr"
+        }
+
         val showVirtualMouse = gestureEngine.mouseEnabled && !MonochromeTheme.hasHardwareMouse(this)
         val badge = if (hands.isEmpty()) actionLabel else "$primaryGesture · $actionLabel"
         val badgeColor = if (hands.isEmpty()) MonochromeTheme.INK_MUTED else MonochromeTheme.CYAN_ACCENT
@@ -1238,33 +1575,36 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
             }
         }
         when (extraAction) {
-            "VOLUME_UP" -> {
-                GestureFlowAccessibilityService.adjustVolume(this, true)
-                setNotice("Gesture THUMBS_UP -> Volume +")
-            }
-            "VOLUME_DOWN" -> {
-                GestureFlowAccessibilityService.adjustVolume(this, false)
-                setNotice("Gesture THUMBS_DOWN -> Volume -")
+            "MIDDLE_CLICK" -> {
+                if (!GestureFlowAccessibilityService.tapCurrent()) {
+                    dispatchInAppTap(cursorNormX, cursorNormY)
+                }
+                setNotice("Gesture THREE FINGERS -> Middle click")
             }
             "MEDIA_PLAY_PAUSE" -> {
                 GestureFlowAccessibilityService.mediaPlayPause(this)
-                setNotice("Gesture ROCK -> Media Play/Pause")
+                setNotice("Gesture SHAKA -> Play / Pause")
             }
-            "SWIPE_PREV" -> {
+            "MUTE_AUDIO" -> {
+                GestureFlowAccessibilityService.toggleMute(this)
+                setNotice("Gesture OK SIGN -> Mute toggled")
+            }
+            "APP_SWITCH_PREV" -> {
                 if (!GestureFlowAccessibilityService.swipeHorizontal(false)) {
                     val keys = listOf("tune", "gestures", "share", "specs", "expo")
                     val idx = (keys.indexOf(activeTabKey) - 1 + keys.size) % keys.size
                     selectTab(keys[idx])
                 }
+                setNotice("Gesture APP SWITCH -> <- Prev")
             }
-            "SWIPE_NEXT" -> {
+            "APP_SWITCH_NEXT" -> {
                 if (!GestureFlowAccessibilityService.swipeHorizontal(true)) {
                     val keys = listOf("tune", "gestures", "share", "specs", "expo")
                     val idx = (keys.indexOf(activeTabKey) + 1) % keys.size
                     selectTab(keys[idx])
                 }
+                setNotice("Gesture APP SWITCH -> Next ->")
             }
-            "SWITCH_APP" -> GestureFlowAccessibilityService.performSwitchApps()
         }
         if (activeTabKey == "specs") {
             updateSpecsAndBadges()
@@ -1348,11 +1688,26 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
             action == "expand" -> setFullscreen(false)
             action == "guide_open" -> showDisplayGuideDialog()
             action == "repo_open" -> openRepoPage()
-            action == "tab_gestures" -> selectTab("gestures")
-            action == "tab_share" -> selectTab("share")
-            action == "tab_tune" -> selectTab("tune")
-            action == "tab_specs" -> selectTab("specs")
-            action == "wispr_open" -> onRuntimeWisprState(true, "OpenWhispr listening…", 0f)
+            action == "tab_gestures" -> {
+                openSettingsModal()
+                selectTab("gestures")
+            }
+            action == "tab_share" -> {
+                openSettingsModal()
+                selectTab("share")
+            }
+            action == "tab_tune" -> {
+                openSettingsModal()
+                selectTab("tune")
+            }
+            action == "tab_specs" -> {
+                openSettingsModal()
+                selectTab("specs")
+            }
+            action == "wispr_open" -> {
+                openSettingsModal()
+                onRuntimeWisprState(true, "OpenWhispr listening…", 0f)
+            }
             action.startsWith("wispr_open:") -> {
                 val mode = action.substringAfter(":")
                 prefs.edit().putString("wisprLanguageMode", mode).apply()

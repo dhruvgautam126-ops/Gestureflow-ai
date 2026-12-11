@@ -17,17 +17,18 @@ from gestureflow_ai.paths import get_app_root
 WAVEFORM_LEVEL_GAIN = 8.0
 WAVEFORM_LEVEL_EXPONENT = 0.75
 DICTATION_SILENCE_TIMEOUT_SECONDS = 6.0
+DEFAULT_WISPR_LANGUAGE = "en"
 
 WISPR_LANGUAGE_MODES: dict[str, tuple[str | None, str, str]] = {
-    "hinglish": (
-        None,
-        "Hinglish (Hindi + English)",
-        "नमस्ते Dhruv Gautam GestureFlow AI OpenWhispr",
-    ),
     "en": (
         "en",
         "English (IN / Global)",
         "Hey, my name is Dhruv Gautam, creator of GestureFlow AI and OpenWhispr.",
+    ),
+    "hinglish": (
+        None,
+        "Hinglish (Hindi + English)",
+        "नमस्ते Dhruv Gautam GestureFlow AI OpenWhispr",
     ),
     "hi": (
         "hi",
@@ -36,8 +37,8 @@ WISPR_LANGUAGE_MODES: dict[str, tuple[str | None, str, str]] = {
     ),
     "bn": (
         "bn",
-        "বাঙালি (Bengali)",
-        "নমaste Dhruv Gautam GestureFlow AI OpenWhispr",
+        "বাংলা (Bengali)",
+        "নমস্কার Dhruv Gautam GestureFlow AI OpenWhispr",
     ),
     "ta": (
         "ta",
@@ -54,10 +55,35 @@ WISPR_LANGUAGE_MODES: dict[str, tuple[str | None, str, str]] = {
         "मराठी (Marathi)",
         "नमस्कार Dhruv Gautam GestureFlow AI OpenWhispr",
     ),
+    "pa": (
+        "pa",
+        "ਪੰਜਾਬੀ (Punjabi)",
+        "ਸਤ ਸ੍ਰੀ ਅਕਾਲ, Dhruv Gautam, GestureFlow AI ਅਤੇ OpenWhispr।",
+    ),
+    "gu": (
+        "gu",
+        "ગુજરાતી (Gujarati)",
+        "નમસ્તે, Dhruv Gautam, GestureFlow AI અને OpenWhispr.",
+    ),
+    "kn": (
+        "kn",
+        "ಕನ್ನಡ (Kannada)",
+        "ನಮಸ್ಕಾರ, Dhruv Gautam, GestureFlow AI ಮತ್ತು OpenWhispr.",
+    ),
+    "ml": (
+        "ml",
+        "മലയാളം (Malayalam)",
+        "നമസ്കാരം, Dhruv Gautam, GestureFlow AI, OpenWhispr.",
+    ),
+    "ne": (
+        "ne",
+        "नेपाली (Nepali)",
+        "नमस्ते, Dhruv Gautam, GestureFlow AI र OpenWhispr।",
+    ),
     "ur": (
         "ur",
         "اردو (Urdu)",
-        "آداب dictators Dhruv Gautam GestureFlow AI OpenWhispr",
+        "آداب Dhruv Gautam GestureFlow AI OpenWhispr",
     ),
     "ar": (
         "ar",
@@ -79,40 +105,35 @@ WISPR_LANGUAGE_MODES: dict[str, tuple[str | None, str, str]] = {
         "Deutsch (German)",
         "Hallo, ich bin Dhruv Gautam, Ersteller von GestureFlow AI und OpenWhispr.",
     ),
-    "ja": (
-        "ja",
-        "日本語 (Japanese)",
-        "こんにちは、Dhruv Gautam、GestureFlow AIとOpenWhisprの作成者です。",
+    "pt": (
+        "pt",
+        "Português (Portuguese)",
+        "Olá, meu nome é Dhruv Gautam, criador do GestureFlow AI e OpenWhispr.",
     ),
-    "ko": (
-        "ko",
-        "한국어 (Korean)",
-        "안녕하세요, Dhruv Gautam,GestureFlow AI와 OpenWhispr의 제작자입니다.",
+    "it": (
+        "it",
+        "Italiano (Italian)",
+        "Ciao, sono Dhruv Gautam, creatore di GestureFlow AI e OpenWhispr.",
     ),
-    "zh": (
-        "zh",
-        "中文 (Chinese Mandarin)",
-        "你好，Dhruv Gautam，GestureFlow AI和OpenWhispr的创建者。",
+    "nl": (
+        "nl",
+        "Nederlands (Dutch)",
+        "Hallo, ik ben Dhruv Gautam, maker van GestureFlow AI en OpenWhispr.",
     ),
     "ru": (
         "ru",
         "Русский (Russian)",
         "Привет, Dhruv Gautam, создатель GestureFlow AI и OpenWhispr.",
     ),
-    "pt": (
-        "pt",
-        "Português (Portuguese)",
-        "Olá, meu nome é Dhruv Gautam, criador do GestureFlow AI e OpenWhispr.",
+    "uk": (
+        "uk",
+        "Українська (Ukrainian)",
+        "Привіт, Dhruv Gautam, творець GestureFlow AI та OpenWhispr.",
     ),
-    "id": (
-        "id",
-        "Bahasa Indonesia (Indonesian)",
-        "Halo, nama saya Dhruv Gautam, pembuat GestureFlow AI dan OpenWhispr.",
-    ),
-    "it": (
-        "it",
-        "Italiano (Italian)",
-        "Ciao, sono Dhruv Gautam, creatore di GestureFlow AI e OpenWhispr.",
+    "pl": (
+        "pl",
+        "Polski (Polish)",
+        "Cześć, jestem Dhruv Gautam, twórca GestureFlow AI i OpenWhispr.",
     ),
     "tr": (
         "tr",
@@ -121,10 +142,214 @@ WISPR_LANGUAGE_MODES: dict[str, tuple[str | None, str, str]] = {
     ),
     "fa": (
         "fa",
-        "فارسی (Persian/Farsi)",
-        "سلام، Dhruv Gautam, Generator GestureFlow AI و OpenWhispr.",
+        "فارسی (Persian / Farsi)",
+        "سلام، Dhruv Gautam، سازنده GestureFlow AI و OpenWhispr.",
+    ),
+    "ja": (
+        "ja",
+        "日本語 (Japanese)",
+        "こんにちは、Dhruv Gautam、GestureFlow AIとOpenWhisprの作成者です。",
+    ),
+    "ko": (
+        "ko",
+        "한국어 (Korean)",
+        "안녕하세요, Dhruv Gautam, GestureFlow AI와 OpenWhispr의 제작자입니다.",
+    ),
+    "zh": (
+        "zh",
+        "中文 (Chinese Mandarin)",
+        "你好，Dhruv Gautam，GestureFlow AI和OpenWhispr的创建者。",
+    ),
+    "vi": (
+        "vi",
+        "Tiếng Việt (Vietnamese)",
+        "Xin chào, tôi là Dhruv Gautam, tác giả của GestureFlow AI và OpenWhispr.",
+    ),
+    "th": (
+        "th",
+        "ไทย (Thai)",
+        "สวัสดี Dhruv Gautam ผู้สร้าง GestureFlow AI และ OpenWhispr",
+    ),
+    "id": (
+        "id",
+        "Bahasa Indonesia (Indonesian)",
+        "Halo, nama saya Dhruv Gautam, pembuat GestureFlow AI dan OpenWhispr.",
+    ),
+    "ms": (
+        "ms",
+        "Bahasa Melayu (Malay)",
+        "Hai, nama saya Dhruv Gautam, pencipta GestureFlow AI dan OpenWhispr.",
+    ),
+    "tl": (
+        "tl",
+        "Tagalog (Filipino)",
+        "Kumusta, ako si Dhruv Gautam, lumikha ng GestureFlow AI at OpenWhispr.",
+    ),
+    "sv": (
+        "sv",
+        "Svenska (Swedish)",
+        "Hej, jag heter Dhruv Gautam, skapare av GestureFlow AI och OpenWhispr.",
+    ),
+    "no": (
+        "no",
+        "Norsk (Norwegian)",
+        "Hei, jeg heter Dhruv Gautam, skaper av GestureFlow AI og OpenWhispr.",
+    ),
+    "da": (
+        "da",
+        "Dansk (Danish)",
+        "Hej, jeg hedder Dhruv Gautam, skaber af GestureFlow AI og OpenWhispr.",
+    ),
+    "fi": (
+        "fi",
+        "Suomi (Finnish)",
+        "Hei, olen Dhruv Gautam, GestureFlow AI:n ja OpenWhisprin tekijä.",
+    ),
+    "el": (
+        "el",
+        "Ελληνικά (Greek)",
+        "Γεια σας, είμαι ο Dhruv Gautam, δημιουργός του GestureFlow AI και OpenWhispr.",
+    ),
+    "he": (
+        "he",
+        "עברית (Hebrew)",
+        "שלום, אני Dhruv Gautam, היוצר של GestureFlow AI ו-OpenWhispr.",
+    ),
+    "ro": (
+        "ro",
+        "Română (Romanian)",
+        "Salut, sunt Dhruv Gautam, creatorul GestureFlow AI și OpenWhispr.",
+    ),
+    "sw": (
+        "sw",
+        "Kiswahili (Swahili)",
+        "Habari, mimi ni Dhruv Gautam, mtengenezaji wa GestureFlow AI na OpenWhispr.",
     ),
 }
+
+_WISPR_SHORT_LABELS: dict[str, str] = {
+    "en": "EN (IN)",
+    "hinglish": "Hinglish",
+    "hi": "हिन्दी",
+}
+
+_WISPR_LANGUAGE_ALIASES: dict[str, str] = {
+    "english": "en",
+    "en-in": "en",
+    "en-us": "en",
+    "en-gb": "en",
+    "indian english": "en",
+    "bilingual": "hinglish",
+    "hindi english": "hinglish",
+    "hindi + english": "hinglish",
+    "hindi": "hi",
+    "proper hindi": "hi",
+    "hi-in": "hi",
+    "bengali": "bn",
+    "bangla": "bn",
+    "tamil": "ta",
+    "telugu": "te",
+    "marathi": "mr",
+    "punjabi": "pa",
+    "gujarati": "gu",
+    "kannada": "kn",
+    "malayalam": "ml",
+    "nepali": "ne",
+    "urdu": "ur",
+    "arabic": "ar",
+    "spanish": "es",
+    "espanol": "es",
+    "french": "fr",
+    "francais": "fr",
+    "german": "de",
+    "deutsch": "de",
+    "portuguese": "pt",
+    "portugues": "pt",
+    "italian": "it",
+    "italiano": "it",
+    "dutch": "nl",
+    "nederlands": "nl",
+    "russian": "ru",
+    "ukrainian": "uk",
+    "polish": "pl",
+    "polski": "pl",
+    "turkish": "tr",
+    "turkce": "tr",
+    "persian": "fa",
+    "farsi": "fa",
+    "japanese": "ja",
+    "korean": "ko",
+    "chinese": "zh",
+    "mandarin": "zh",
+    "vietnamese": "vi",
+    "thai": "th",
+    "indonesian": "id",
+    "bahasa indonesia": "id",
+    "malay": "ms",
+    "bahasa melayu": "ms",
+    "tagalog": "tl",
+    "filipino": "tl",
+    "swedish": "sv",
+    "svenska": "sv",
+    "norwegian": "no",
+    "norsk": "no",
+    "danish": "da",
+    "dansk": "da",
+    "finnish": "fi",
+    "suomi": "fi",
+    "greek": "el",
+    "hebrew": "he",
+    "romanian": "ro",
+    "romana": "ro",
+    "swahili": "sw",
+    "kiswahili": "sw",
+}
+
+
+def normalize_wispr_language(mode: str | None) -> str:
+    """Resolve an ISO code or language name to a supported OpenWhispr key (default: 'en')."""
+    raw = str(mode or "").strip().lower()
+    if not raw:
+        return DEFAULT_WISPR_LANGUAGE
+    if raw in WISPR_LANGUAGE_MODES:
+        return raw
+    normalized = raw.replace("_", "-")
+    if normalized in WISPR_LANGUAGE_MODES:
+        return normalized
+    if normalized in _WISPR_LANGUAGE_ALIASES:
+        return _WISPR_LANGUAGE_ALIASES[normalized]
+    spaced = raw.replace("_", " ").replace("-", " ")
+    if spaced in _WISPR_LANGUAGE_ALIASES:
+        return _WISPR_LANGUAGE_ALIASES[spaced]
+    return DEFAULT_WISPR_LANGUAGE
+
+
+def get_wispr_language_label(mode: str | None, *, short: bool = False) -> str:
+    """Return display label (or compact button tag) for an OpenWhispr language key."""
+    key = normalize_wispr_language(mode)
+    if short:
+        if key in _WISPR_SHORT_LABELS:
+            return _WISPR_SHORT_LABELS[key]
+        return key.upper()
+    return WISPR_LANGUAGE_MODES[key][1]
+
+
+def search_wispr_languages(query: str = "") -> list[tuple[str, str]]:
+    """Filter OpenWhispr languages by code, English name, native script, or alias."""
+    needle = str(query or "").strip().lower()
+    items = [(code, meta[1]) for code, meta in WISPR_LANGUAGE_MODES.items()]
+    if not needle:
+        return items
+    matched: list[tuple[str, str]] = []
+    alias_hits = {
+        target
+        for alias, target in _WISPR_LANGUAGE_ALIASES.items()
+        if needle in alias
+    }
+    for code, label in items:
+        if needle in code or needle in label.lower() or code in alias_hits:
+            matched.append((code, label))
+    return matched
 
 VOICE_WISPR_OPEN_PHRASES: tuple[str, ...] = (
     "open wispr",
@@ -590,10 +815,10 @@ class WhisperDictationEngine:
         self,
         pcm_int16: bytes,
         *,
-        language_mode: str = "hinglish",
+        language_mode: str = DEFAULT_WISPR_LANGUAGE,
         trim_tail_seconds: float = 0.0,
     ) -> str | None:
-        """Transcribe raw 16 kHz mono PCM int16 bytes into clean English, Devanagari Hindi, or Hinglish."""
+        """Transcribe raw 16 kHz mono PCM int16 bytes into the selected OpenWhispr language."""
         if not pcm_int16 or len(pcm_int16) < 6400:
             return None
         model = self._ensure_model()
@@ -614,7 +839,7 @@ class WhisperDictationEngine:
         if len(samples) < 4000:
             return None
 
-        mode_key = language_mode if language_mode in WISPR_LANGUAGE_MODES else "hinglish"
+        mode_key = normalize_wispr_language(language_mode)
         lang_code, _label, prompt = WISPR_LANGUAGE_MODES[mode_key]
 
         decode_opts = dict(

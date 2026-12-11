@@ -450,6 +450,30 @@ html, body {
   font-size: 11px;
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
+  color: inherit;
+}
+
+button.fps-pill {
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+button.fps-pill:hover {
+  border-color: rgba(34, 211, 238, 0.65);
+}
+
+.fps-cap-tag {
+  font-size: 10px;
+  color: #22d3ee;
+  opacity: 0.9;
+}
+
+.settings-quick-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
 }
 
 .rgb-dot {
@@ -1253,15 +1277,53 @@ html, body {
   box-shadow: 0 2px 12px rgba(0, 0, 0, 0.45), 0 0 10px rgba(255, 255, 255, 0.65);
 }
 
+@media (max-width: 900px), (pointer: coarse) {
+  .app-header {
+    left: 10px;
+    right: 10px;
+    top: calc(env(safe-area-inset-top, 0px) + 8px);
+    padding: 6px 10px;
+    gap: 6px;
+  }
+  .header-center {
+    display: flex;
+    order: 2;
+  }
+  .header-right {
+    order: 3;
+    gap: 5px;
+  }
+  /* Mobile main screen: keep ONLY Start (Camera+AI+Mouse), FPS, Camera Switch, and top-right Settings gear */
+  #device-pill,
+  #btn-toggle-camera,
+  #btn-features-modal,
+  #btn-toggle-voice,
+  #btn-desktop-modal,
+  #btn-toggle-audio,
+  #btn-fullscreen,
+  #gesture-hud,
+  #pet-dog-companion,
+  .tech-stack-panel,
+  .xpress-bubble,
+  #jellyfish-hint,
+  #bottom-gesture-caption,
+  #camera-window .card-header-bar,
+  #mini-hud-footer {
+    display: none !important;
+  }
+  .camera-floating-window {
+    right: 12px;
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 18px);
+    width: 220px;
+  }
+}
+
 @media (max-width: 900px) {
   .app-header {
     left: 10px;
     right: 10px;
     top: calc(env(safe-area-inset-top, 0px) + 8px);
-    padding: 0 12px;
-  }
-  .header-center {
-    display: none;
+    padding: 6px 10px;
   }
   .gesture-hud {
     right: 12px;
@@ -1480,6 +1542,87 @@ html, body {
 .bg-status-chip.active {
   color: #34d399;
   font-weight: 600;
+}
+
+.wispr-lang-picker {
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.wispr-lang-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.wispr-lang-search-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.wispr-lang-search-input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(7, 13, 24, 0.85);
+  color: #f0f7ff;
+  font-size: 12px;
+  outline: none;
+}
+
+.wispr-lang-search-input:focus {
+  border-color: rgba(34, 211, 238, 0.7);
+}
+
+.wispr-lang-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  gap: 6px;
+  max-height: 150px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.wispr-lang-btn {
+  padding: 6px 8px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(15, 28, 50, 0.72);
+  color: #dbeafe;
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.wispr-lang-btn:hover {
+  border-color: rgba(34, 211, 238, 0.65);
+}
+
+.wispr-lang-btn.active {
+  background: rgba(34, 211, 238, 0.22);
+  border-color: #22d3ee;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.wispr-lang-empty {
+  grid-column: 1 / -1;
+  font-size: 12px;
+  color: var(--text-muted);
+  padding: 6px 2px;
 }
 
 .mobile-touchpad {

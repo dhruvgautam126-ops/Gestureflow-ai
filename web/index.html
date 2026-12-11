@@ -93,14 +93,23 @@
         <span class="pill-dot"></span>
         <span id="device-type-label">Detecting platform</span>
       </div>
-      <div class="fps-pill" id="fps-pill">
+      <button type="button" class="fps-pill" id="fps-pill" title="Live FPS · Tap to switch target FPS (30 / 60 / 15)">
         <span class="fps-num" id="fps-counter">60</span>
         <span class="fps-text">fps</span>
-      </div>
+        <span class="fps-cap-tag" id="fps-cap-tag">30Hz</span>
+      </button>
     </div>
 
     <div class="header-right">
-      <!-- Camera Toggle -->
+      <!-- Unified Start (Camera ON + AI ON + Mouse ON) -->
+      <button id="btn-start-all" class="btn btn-primary" title="Start / Stop Camera, AI &amp; Mouse together">
+        <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
+          <polygon points="6 4 20 12 6 20 6 4"/>
+        </svg>
+        <span id="btn-start-all-text">Start</span>
+      </button>
+
+      <!-- Camera Toggle (Desktop) -->
       <button id="btn-toggle-camera" class="btn btn-primary" title="Toggle Camera Stream">
         <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
           <path d="M23 7l-7 5 7 5V7z"/>
@@ -137,11 +146,6 @@
         <span id="btn-desktop-label"><span class="hide-xs">Desktop</span></span>
       </button>
 
-      <!-- Settings, Background Service & Mobile Apps -->
-      <button id="btn-devices-modal" class="btn btn-secondary glass-btn-text" title="Settings: Background Cursor &amp; Android / iOS Apps">
-        ⚙️ <span class="hide-xs">Settings</span>
-      </button>
-
       <!-- Sound Mute/Unmute -->
       <button id="btn-toggle-audio" class="btn glass-btn" title="Toggle Sound Chimes">
         <svg id="icon-sound-on" class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -160,6 +164,15 @@
         <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>
         </svg>
+      </button>
+
+      <!-- Top-Right Settings (Normal Gear Logo) -->
+      <button id="btn-devices-modal" class="btn btn-secondary glass-btn-text" title="Settings &amp; All Options">
+        <svg class="btn-icon settings-gear-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="3"/>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+        </svg>
+        <span class="hide-xs">Settings</span>
       </button>
     </div>
   </header>
@@ -205,7 +218,7 @@
       <div class="mini-hud-footer" id="mini-hud-footer">
         <div class="mini-caption-strip" id="mini-caption-strip">STANDBY · Hold hand in camera</div>
         <div class="mini-wispr-bar" id="mini-wispr-bar">
-          <button type="button" class="mini-pill-btn" id="btn-mini-wispr-lang" title="Switch OpenWhispr Language (Hinglish / English IN / हिन्दी)">Hinglish</button>
+          <button type="button" class="mini-pill-btn" id="btn-mini-wispr-lang" title="OpenWhispr Language (English Default · Cycle or Search in Settings)">EN (IN)</button>
           <button type="button" class="mini-pill-btn accent" id="btn-mini-wispr-mic" title="Start / Stop OpenWhispr Dictation">Wispr</button>
           <span class="mini-wispr-output" id="mini-wispr-output" title="Tap to copy latest dictation">OpenWhispr ready…</span>
         </div>
@@ -277,9 +290,21 @@
         </p>
 
         <div class="bg-settings-card">
+          <div class="settings-quick-actions">
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-settings-voice">Voice</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-settings-wispr">OpenWhispr</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-settings-desktop">Desktop Bridge</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-settings-guide">Guide</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-settings-audio">Sound</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-settings-fullscreen">Fullscreen</button>
+          </div>
           <label class="bg-setting-toggle-row" for="setting-allow-bg">
             <span><strong>Settings Permission:</strong> Allow Background Cursor &amp; Service</span>
             <input type="checkbox" id="setting-allow-bg">
+          </label>
+          <label class="bg-setting-toggle-row" for="setting-mirror-enabled">
+            <span><strong>Mirror Camera:</strong> Flip Preview Horizontally</span>
+            <input type="checkbox" id="setting-mirror-enabled" checked>
           </label>
           <label class="bg-setting-toggle-row" for="setting-ai-enabled">
             <span><strong>Hand AI Detection:</strong> Enable Live Recognition</span>
@@ -300,6 +325,17 @@
           <div class="bg-action-row">
             <button class="btn btn-primary btn-sm" id="btn-run-background" disabled>Run in Background</button>
             <span class="bg-status-chip" id="bg-service-status">Disabled in Settings</span>
+          </div>
+          <div class="wispr-lang-picker" id="wispr-lang-picker">
+            <div class="wispr-lang-header">
+              <span><strong>OpenWhispr Language:</strong> <span id="wispr-active-lang-label">English (IN / Global)</span></span>
+              <span class="bg-status-chip" id="wispr-lang-count">41</span>
+            </div>
+            <div class="wispr-lang-search-row">
+              <input type="search" id="wispr-lang-search" class="wispr-lang-search-input" placeholder="Search 41 languages (e.g. English, Hindi, Spanish)…" autocomplete="off" />
+              <button type="button" class="btn btn-sm btn-secondary" id="btn-wispr-lang-reset">All</button>
+            </div>
+            <div class="wispr-lang-grid" id="wispr-lang-list"></div>
           </div>
         </div>
 

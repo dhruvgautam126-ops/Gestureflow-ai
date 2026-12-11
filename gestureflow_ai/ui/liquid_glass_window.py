@@ -35,7 +35,14 @@ from gestureflow_ai.hand_gesture_advanced import HAND_CONNECTIONS
 from gestureflow_ai.paths import get_app_root
 from gestureflow_ai.single_instance import SingleInstanceGuard
 from gestureflow_ai.tray_and_voice import TrayVoiceController
-from gestureflow_ai.voice_dictation import type_text_at_cursor
+from gestureflow_ai.voice_dictation import (
+    DEFAULT_WISPR_LANGUAGE,
+    WISPR_LANGUAGE_MODES,
+    get_wispr_language_label,
+    normalize_wispr_language,
+    search_wispr_languages,
+    type_text_at_cursor,
+)
 from gestureflow_ai.ui.device_share_window import DeviceShareWindow
 from gestureflow_ai.ui.main_window import MainWindow as DetectionWindow, REQUESTED_FPS, REQUESTED_HEIGHT, REQUESTED_WIDTH, _font
 from gestureflow_ai.ui.monochrome_widgets import (
@@ -419,7 +426,7 @@ class MiniVideoWindow(tk.Toplevel):
 
         self.wispr_lang_button = PillButton(
             wispr_bar,
-            text="Hinglish",
+            text="EN (IN)",
             command=on_cycle_wispr_lang or (lambda: None),
             variant="secondary",
             surface_bg=SURFACE_CARD,
@@ -508,11 +515,11 @@ class MiniVideoWindow(tk.Toplevel):
         mirror_on: bool,
         gesture_text: str,
         wispr_open: bool = False,
-        wispr_lang: str = "hinglish",
+        wispr_lang: str = DEFAULT_WISPR_LANGUAGE,
         wispr_text: str = "",
     ) -> None:
         short_label = gesture_text.split("·")[0].strip() if gesture_text else "Standby"
-        lang_tag = {"en": "EN (IN)", "hi": "हिन्दी"}.get(wispr_lang, "Hinglish")
+        lang_tag = get_wispr_language_label(wispr_lang, short=True)
         snippet = (wispr_text or ("Listening…" if wispr_open else "OpenWhispr ready…")).strip()
         if len(snippet) > 36:
             snippet = snippet[-36:]
@@ -878,7 +885,7 @@ class LiquidGlassWindow(DetectionWindow):
         card.register_surface_widget(self.gesture_control_button)
 
         # Row 3: Spacious 3-tab workspace (Tune | Gestures | System)
-        info_panel = ttk.Frame(card.body, style="GlassInner.TFrame", padding=12)
+        info_panel = ttk.Frame(card.body, style="GlassInner.TFrame", padding=10)
         info_panel.grid(row=3, column=0, sticky="nsew")
         info_panel.columnconfigure(0, weight=1)
         info_panel.rowconfigure(1, weight=1)
@@ -895,7 +902,7 @@ class LiquidGlassWindow(DetectionWindow):
             surface_bg=SURFACE_CARD,
             on_select=self._select_info_tab,
         )
-        self._info_segmented.grid(row=0, column=0, sticky="ew", pady=(0, 12))
+        self._info_segmented.grid(row=0, column=0, sticky="ew", pady=(0, 8))
 
         self._tab_frames: dict[str, ttk.Frame] = {}
 
@@ -907,7 +914,7 @@ class LiquidGlassWindow(DetectionWindow):
             tune_tab,
             text="OPEN-PALM SCROLL MODE",
             style="InnerTitle.TLabel",
-        ).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 5))
+        ).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 3))
 
         self.scroll_mode_var = tk.StringVar(master=self, value="page")
         self.scroll_mode_selector = SegmentedPill(
@@ -920,7 +927,7 @@ class LiquidGlassWindow(DetectionWindow):
             active_outline="#a7f3d0",
             on_select=self._on_scroll_mode_select,
         )
-        self.scroll_mode_selector.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, 8))
+        self.scroll_mode_selector.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, 5))
 
         self.cursor_speed_slider = MonochromeSlider(
             tune_tab,
@@ -933,7 +940,7 @@ class LiquidGlassWindow(DetectionWindow):
             accent_color=SKY,
             on_change=lambda v: self._apply_tuning(cursor_gain=v),
         )
-        self.cursor_speed_slider.grid(row=2, column=0, sticky="ew", padx=(0, 8), pady=(0, 7))
+        self.cursor_speed_slider.grid(row=2, column=0, sticky="ew", padx=(0, 8), pady=(0, 4))
 
         self.cursor_response_slider = MonochromeSlider(
             tune_tab,
@@ -946,7 +953,7 @@ class LiquidGlassWindow(DetectionWindow):
             accent_color=MINT,
             on_change=lambda v: self._apply_tuning(cursor_smoothing=v / 100.0),
         )
-        self.cursor_response_slider.grid(row=2, column=1, sticky="ew", padx=(8, 0), pady=(0, 7))
+        self.cursor_response_slider.grid(row=2, column=1, sticky="ew", padx=(8, 0), pady=(0, 4))
 
         self.scroll_speed_slider = MonochromeSlider(
             tune_tab,
@@ -959,7 +966,7 @@ class LiquidGlassWindow(DetectionWindow):
             accent_color=VIOLET,
             on_change=lambda v: self._apply_tuning(scroll_speed=v),
         )
-        self.scroll_speed_slider.grid(row=3, column=0, sticky="ew", padx=(0, 8), pady=(0, 8))
+        self.scroll_speed_slider.grid(row=3, column=0, sticky="ew", padx=(0, 8), pady=(0, 5))
 
         self.ai_smooth_slider = MonochromeSlider(
             tune_tab,
@@ -972,20 +979,20 @@ class LiquidGlassWindow(DetectionWindow):
             accent_color=AMBER,
             on_change=lambda v: self._apply_tuning(landmark_smoothing=v / 100.0),
         )
-        self.ai_smooth_slider.grid(row=3, column=1, sticky="ew", padx=(8, 0), pady=(0, 8))
+        self.ai_smooth_slider.grid(row=3, column=1, sticky="ew", padx=(8, 0), pady=(0, 5))
 
         tk.Frame(tune_tab, height=1, bg=DIVIDER).grid(
-            row=4, column=0, columnspan=2, sticky="ew", pady=(0, 7)
+            row=4, column=0, columnspan=2, sticky="ew", pady=(0, 4)
         )
 
         ttk.Label(
             tune_tab,
             text="MIDDLE CLICK ACTION",
             style="InnerTitle.TLabel",
-        ).grid(row=5, column=0, columnspan=2, sticky="w", pady=(0, 4))
+        ).grid(row=5, column=0, columnspan=2, sticky="w", pady=(0, 2))
 
         mid_row = ttk.Frame(tune_tab, style="GlassInner.TFrame")
-        mid_row.grid(row=6, column=0, columnspan=2, sticky="ew", pady=(0, 7))
+        mid_row.grid(row=6, column=0, columnspan=2, sticky="ew", pady=(0, 4))
         mid_row.columnconfigure(0, weight=1)
         self.middle_click_var = tk.StringVar(master=self, value="THREE FINGERS")
         self.middle_click_selector = SegmentedPill(
@@ -1012,14 +1019,14 @@ class LiquidGlassWindow(DetectionWindow):
         self.middle_click_button.grid(row=0, column=1, sticky="e")
 
         tk.Frame(tune_tab, height=1, bg=DIVIDER).grid(
-            row=7, column=0, columnspan=2, sticky="ew", pady=(0, 7)
+            row=7, column=0, columnspan=2, sticky="ew", pady=(0, 4)
         )
 
         ttk.Label(
             tune_tab,
             text='OFFLINE VOICE ("ARISE" / "OPEN WISPR") & TRAY',
             style="InnerTitle.TLabel",
-        ).grid(row=8, column=0, columnspan=2, sticky="w", pady=(0, 4))
+        ).grid(row=8, column=0, columnspan=2, sticky="w", pady=(0, 2))
 
         voice_row = ttk.Frame(tune_tab, style="GlassInner.TFrame")
         voice_row.grid(row=9, column=0, columnspan=2, sticky="ew")
@@ -1056,110 +1063,131 @@ class LiquidGlassWindow(DetectionWindow):
         )
         self.tray_hide_button.grid(row=0, column=2, sticky="e")
 
-        # --- Wispr Language Selector with search, English default, secondary language, toggle ---
+        # --- Compact OpenWhispr Language Selector (English default + Live Search + Scrollable 41-Language Grid) ---
         self._wispr_lang_frame = ttk.Frame(tune_tab, style="GlassInner.TFrame")
         self._wispr_lang_frame.columnconfigure(0, weight=1)
-        self._wispr_lang_frame.rowconfigure(4, weight=1)
+        self._wispr_lang_frame.rowconfigure(2, weight=1)
+
+        self._wispr_primary_lang = tk.StringVar(master=self, value=DEFAULT_WISPR_LANGUAGE)
+        self._wispr_secondary_lang = tk.StringVar(master=self, value="hinglish")
+        self._wispr_search_placeholder = "Search 41 languages (e.g. English, Hindi, Spanish)…"
+        self._wispr_search_placeholder_active = True
+
+        lang_header = ttk.Frame(self._wispr_lang_frame, style="GlassInner.TFrame")
+        lang_header.grid(row=0, column=0, sticky="ew", pady=(0, 3))
+        lang_header.columnconfigure(1, weight=1)
 
         ttk.Label(
-            self._wispr_lang_frame,
-            text="OPENWHISPR LANGUAGE MODES",
+            lang_header,
+            text="WHISPR LANGUAGE",
             style="InnerTitle.TLabel",
-        ).grid(row=0, column=0, sticky="w", pady=(0, 6))
+        ).grid(row=0, column=0, sticky="w")
 
-        # Search bar
+        self._wispr_active_badge = ttk.Label(
+            lang_header,
+            text=get_wispr_language_label(DEFAULT_WISPR_LANGUAGE),
+            style="InnerMuted.TLabel",
+            anchor="e",
+        )
+        self._wispr_active_badge.grid(row=0, column=1, sticky="ew", padx=(6, 6))
+
+        self._wispr_toggle_btn = PillButton(
+            lang_header,
+            text="↔ Hinglish",
+            command=self._toggle_wispr_primary_secondary,
+            variant="secondary",
+            surface_bg=SURFACE_CARD,
+            width=82,
+            height=20,
+            font=("Segoe UI", 7, "bold"),
+        )
+        self._wispr_toggle_btn.grid(row=0, column=2, sticky="e")
+
         search_frame = ttk.Frame(self._wispr_lang_frame, style="GlassInner.TFrame")
-        search_frame.grid(row=1, column=0, sticky="ew", pady=(0, 6))
+        search_frame.grid(row=1, column=0, sticky="ew", pady=(0, 4))
         search_frame.columnconfigure(0, weight=1)
 
         self._wispr_lang_search = tk.Entry(
             search_frame,
             bg="#081324",
-            fg="#f0f7ff",
+            fg=MUTED,
             insertbackground="#22d3ee",
             font=("Segoe UI", 8),
             relief="flat",
             borderwidth=1,
-            highlightthickness=0,
+            highlightthickness=1,
+            highlightbackground=DIVIDER,
+            highlightcolor=CYAN,
         )
         self._wispr_lang_search.grid(row=0, column=0, sticky="ew", ipady=2)
-        self._wispr_lang_search.insert(0, "Search languages…")
-        self._wispr_lang_search.bind("<FocusIn>", lambda _e: self._wispr_lang_search.delete(0, tk.END) if self._wispr_lang_search.get() == "Search languages…" else None)
-        self._wispr_lang_search.bind("<FocusOut>", lambda _e: self._wispr_lang_search.insert(0, "Search languages…") if not self._wispr_lang_search.get() else None)
+        self._wispr_lang_search.insert(0, self._wispr_search_placeholder)
+        self._wispr_lang_search.bind("<FocusIn>", self._on_wispr_search_focus_in)
+        self._wispr_lang_search.bind("<FocusOut>", self._on_wispr_search_focus_out)
         self._wispr_lang_search.bind("<KeyRelease>", lambda _e: self._filter_wispr_languages())
+        self._wispr_lang_search.bind("<Return>", self._on_wispr_search_enter)
 
-        # Primary language selector
-        primary_frame = ttk.Frame(self._wispr_lang_frame, style="GlassInner.TFrame")
-        primary_frame.grid(row=2, column=0, sticky="ew", pady=(2, 0))
-        primary_frame.columnconfigure(0, weight=1)
-
-        ttk.Label(
-            primary_frame,
-            text="PRIMARY LANGUAGE (Default: English)",
+        self._wispr_search_count_lbl = ttk.Label(
+            search_frame,
+            text=f"{len(WISPR_LANGUAGE_MODES)}",
             style="InnerMuted.TLabel",
-        ).grid(row=0, column=0, sticky="w", pady=(0, 2))
-
-        self._wispr_primary_lang = tk.StringVar(value="en")
-        self._wispr_primary_btn = PillButton(
-            primary_frame,
-            text="English (IN)",
-            command=lambda: self._set_wispr_language("en"),
-            variant="primary",
-            surface_bg=SURFACE_CARD,
-            width=170,
-            height=26,
         )
-        self._wispr_primary_btn.grid(row=1, column=0, sticky="ew")
+        self._wispr_search_count_lbl.grid(row=0, column=1, padx=(6, 4))
 
-        # Secondary language selector
-        secondary_frame = ttk.Frame(self._wispr_lang_frame, style="GlassInner.TFrame")
-        secondary_frame.grid(row=3, column=0, sticky="ew", pady=(8, 0))
-        secondary_frame.columnconfigure(0, weight=1)
-
-        ttk.Label(
-            secondary_frame,
-            text="SECONDARY LANGUAGE",
-            style="InnerMuted.TLabel",
-        ).grid(row=0, column=0, sticky="w", pady=(0, 2))
-
-        self._wispr_secondary_lang = tk.StringVar(value="hinglish")
-        self._wispr_secondary_btn = PillButton(
-            secondary_frame,
-            text="Hinglish",
-            command=lambda: self._set_wispr_language("hinglish"),
+        self._wispr_search_clear_btn = PillButton(
+            search_frame,
+            text="All",
+            command=self._reset_wispr_search,
             variant="secondary",
             surface_bg=SURFACE_CARD,
-            width=170,
-            height=26,
+            width=38,
+            height=22,
+            font=("Segoe UI", 7, "bold"),
         )
-        self._wispr_secondary_btn.grid(row=1, column=0, sticky="ew")
+        self._wispr_search_clear_btn.grid(row=0, column=2, sticky="e")
 
-        # Toggle button between primary and secondary
-        toggle_frame = ttk.Frame(self._wispr_lang_frame, style="GlassInner.TFrame")
-        toggle_frame.grid(row=4, column=0, sticky="ew", pady=(10, 0))
+        list_wrap = ttk.Frame(self._wispr_lang_frame, style="GlassInner.TFrame")
+        list_wrap.grid(row=2, column=0, sticky="nsew")
+        list_wrap.columnconfigure(0, weight=1)
+        list_wrap.rowconfigure(0, weight=1)
 
-        self._wispr_toggle_btn = PillButton(
-            toggle_frame,
-            text="🔄 Switch to Secondary",
-            command=self._toggle_wispr_primary_secondary,
-            variant="primary",
-            surface_bg=SURFACE_CARD,
-            width=200,
-            height=26,
+        self._wispr_lang_canvas = tk.Canvas(
+            list_wrap,
+            height=48,
+            bg=SURFACE_CARD,
+            highlightthickness=0,
+            bd=0,
         )
-        self._wispr_toggle_btn.grid(row=0, column=0, sticky="ew")
+        self._wispr_lang_canvas.grid(row=0, column=0, sticky="nsew")
 
-        # Filtered language list (all 19 languages)
-        self._wispr_lang_list_frame = ttk.Frame(self._wispr_lang_frame, style="GlassInner.TFrame")
-        self._wispr_lang_list_frame.grid(row=5, column=0, sticky="nsew", pady=(10, 0))
+        self._wispr_lang_scroll = ttk.Scrollbar(
+            list_wrap,
+            orient="vertical",
+            command=self._wispr_lang_canvas.yview,
+        )
+        self._wispr_lang_scroll.grid(row=0, column=1, sticky="ns")
+        self._wispr_lang_canvas.configure(yscrollcommand=self._wispr_lang_scroll.set)
+
+        self._wispr_lang_list_frame = tk.Frame(self._wispr_lang_canvas, bg=SURFACE_CARD)
         self._wispr_lang_list_frame.columnconfigure(0, weight=1)
         self._wispr_lang_list_frame.columnconfigure(1, weight=1)
+        self._wispr_lang_canvas_window = self._wispr_lang_canvas.create_window(
+            (0, 0), window=self._wispr_lang_list_frame, anchor="nw"
+        )
+        self._wispr_lang_list_frame.bind("<Configure>", self._sync_wispr_scroll_region)
+        self._wispr_lang_canvas.bind("<Configure>", self._on_wispr_canvas_resize)
+        self._wispr_lang_canvas.bind("<MouseWheel>", self._on_wispr_mousewheel)
+
+        self._wispr_empty_label = ttk.Label(
+            self._wispr_lang_list_frame,
+            text="No matching language — click 'All' to scan all languages.",
+            style="InnerMuted.TLabel",
+        )
 
         self._wispr_lang_buttons: dict[str, PillButton] = {}
         self._build_wispr_lang_list()
         self._filter_wispr_languages()
 
-        self._wispr_lang_frame.grid(row=10, column=0, columnspan=2, sticky="nsew", pady=(6, 0))
+        self._wispr_lang_frame.grid(row=10, column=0, columnspan=2, sticky="nsew", pady=(4, 0))
         tune_tab.rowconfigure(10, weight=1)
         self._tab_frames["tune"] = tune_tab
 
@@ -1559,141 +1587,173 @@ class LiquidGlassWindow(DetectionWindow):
             f"Offline Voice Wake {state} ('arise' / 'shadow sleep' / 'open wispr' · Ctrl+Alt+A/S/W)."
         )
 
-    def _set_wispr_language(self, mode: str) -> None:
-        key = self.tray_voice.set_dictation_language(mode)
-        if hasattr(self, "wispr_lang_selector"):
-            try:
-                self.wispr_lang_selector.set(key)
-            except Exception:
-                pass
-        labels = {"hinglish": "Hinglish (Hindi + English)", "en": "English (IN)", "hi": "हिन्दी (Proper Hindi)"}
-        self._set_camera_notice(f"OpenWhispr Language -> {labels.get(key, key)}")
+    def _sync_wispr_scroll_region(self, _event=None) -> None:
+        if hasattr(self, "_wispr_lang_canvas"):
+            self._wispr_lang_canvas.configure(scrollregion=self._wispr_lang_canvas.bbox("all"))
+
+    def _on_wispr_canvas_resize(self, event) -> None:
+        if hasattr(self, "_wispr_lang_canvas") and hasattr(self, "_wispr_lang_canvas_window"):
+            self._wispr_lang_canvas.itemconfigure(
+                self._wispr_lang_canvas_window, width=max(1, int(event.width))
+            )
+
+    def _on_wispr_mousewheel(self, event) -> str:
+        if hasattr(self, "_wispr_lang_canvas"):
+            delta = int(-1 * (event.delta / 120)) if getattr(event, "delta", 0) else 0
+            if delta == 0 and getattr(event, "num", None) in (4, 5):
+                delta = -1 if event.num == 4 else 1
+            if delta != 0:
+                self._wispr_lang_canvas.yview_scroll(delta, "units")
+        return "break"
+
+    def _on_wispr_search_focus_in(self, _event=None) -> None:
+        if self._wispr_search_placeholder_active:
+            self._wispr_lang_search.delete(0, tk.END)
+            self._wispr_lang_search.configure(fg=TEXT)
+            self._wispr_search_placeholder_active = False
+
+    def _on_wispr_search_focus_out(self, _event=None) -> None:
+        if not self._wispr_lang_search.get().strip():
+            self._wispr_lang_search.delete(0, tk.END)
+            self._wispr_lang_search.insert(0, self._wispr_search_placeholder)
+            self._wispr_lang_search.configure(fg=MUTED)
+            self._wispr_search_placeholder_active = True
+            self._filter_wispr_languages()
+
+    def _get_wispr_search_query(self) -> str:
+        if getattr(self, "_wispr_search_placeholder_active", False):
+            return ""
+        raw = self._wispr_lang_search.get().strip()
+        if raw == getattr(self, "_wispr_search_placeholder", ""):
+            return ""
+        return raw
+
+    def _reset_wispr_search(self) -> None:
+        self._wispr_lang_search.delete(0, tk.END)
+        self._wispr_lang_search.insert(0, self._wispr_search_placeholder)
+        self._wispr_lang_search.configure(fg=MUTED)
+        self._wispr_search_placeholder_active = True
+        self._filter_wispr_languages()
+        if hasattr(self, "_wispr_lang_canvas"):
+            self._wispr_lang_canvas.yview_moveto(0.0)
+
+    def _on_wispr_search_enter(self, _event=None) -> str | None:
+        matches = search_wispr_languages(self._get_wispr_search_query())
+        if matches:
+            self._set_wispr_language(matches[0][0])
+        return "break"
 
     def _build_wispr_lang_list(self) -> None:
-        """Build the full list of 19 language buttons"""
-        languages = [
-            ("en", "English (IN)"),
-            ("hi", "हिन्दी (Proper Hindi)"),
-            ("hinglish", "Hinglish (Hindi + English)"),
-            ("bn", "বাংলা (Bengali)"),
-            ("ta", "தமிழ் (Tamil)"),
-            ("te", "తెలుగు (Telugu)"),
-            ("mr", "मराठी (Marathi)"),
-            ("ur", "اردو (Urdu)"),
-            ("ar", "العربية (Arabic)"),
-            ("es", "Español (Spanish)"),
-            ("fr", "Français (French)"),
-            ("de", "Deutsch (German)"),
-            ("ja", "日本語 (Japanese)"),
-            ("ko", "한국어 (Korean)"),
-            ("zh", "中文 (Chinese Mandarin)"),
-            ("ru", "Русский (Russian)"),
-            ("pt", "Português (Portuguese)"),
-            ("id", "Bahasa Indonesia (Indonesian)"),
-            ("it", "Italiano (Italian)"),
-            ("tr", "Türkçe (Turkish)"),
-            ("fa", "فارسی (Persian/Farsi)"),
-        ]
-
-        # Create buttons for all languages
-        for lang_code, lang_label in languages:
+        """Build compact scrollable buttons for all OpenWhispr languages (English default)."""
+        active_code = normalize_wispr_language(
+            getattr(self.tray_voice, "dictation_language", DEFAULT_WISPR_LANGUAGE)
+        )
+        for lang_code, meta in WISPR_LANGUAGE_MODES.items():
+            lang_label = meta[1]
             btn = PillButton(
                 self._wispr_lang_list_frame,
                 text=lang_label,
                 command=lambda code=lang_code: self._set_wispr_language(code),
-                width=180,
-                height=26,
+                variant="primary" if lang_code == active_code else "secondary",
+                surface_bg=SURFACE_CARD,
+                width=148,
+                height=22,
+                font=("Segoe UI", 7, "bold"),
             )
+            btn.bind("<MouseWheel>", self._on_wispr_mousewheel)
             self._wispr_lang_buttons[lang_code] = btn
 
-        self._wispr_primary_lang.set("en")  # Default to English
+        self._wispr_primary_lang.set(active_code)
+        self._refresh_wispr_lang_indicators(active_code)
+
+    def _filter_wispr_languages(self) -> None:
+        """Filter language buttons in real time by name, native script, alias, or code."""
+        query = self._get_wispr_search_query()
+        matches = search_wispr_languages(query)
+        matched_codes = [code for code, _label in matches]
+        matched_set = set(matched_codes)
+
+        for lang_code, btn in self._wispr_lang_buttons.items():
+            if lang_code not in matched_set:
+                btn.grid_remove()
+
+        row = 0
+        col = 0
+        for lang_code in matched_codes:
+            btn = self._wispr_lang_buttons.get(lang_code)
+            if btn is None:
+                continue
+            btn.grid(row=row, column=col, sticky="ew", padx=(0, 4), pady=(0, 3))
+            col += 1
+            if col >= 2:
+                col = 0
+                row += 1
+
+        if hasattr(self, "_wispr_empty_label"):
+            if not matched_codes:
+                self._wispr_empty_label.grid(row=0, column=0, columnspan=2, sticky="w", padx=4, pady=6)
+            else:
+                self._wispr_empty_label.grid_remove()
+
+        if hasattr(self, "_wispr_search_count_lbl"):
+            total = len(WISPR_LANGUAGE_MODES)
+            shown = len(matched_codes)
+            self._wispr_search_count_lbl.configure(
+                text=f"{shown}/{total}" if query else f"{total}"
+            )
+        if hasattr(self, "_wispr_lang_canvas"):
+            self._wispr_lang_canvas.yview_moveto(0.0)
+            self._sync_wispr_scroll_region()
 
     def _get_lang_label(self, lang_code: str) -> str:
-        """Get the display label for a language code"""
-        labels = {
-            "en": "English (IN)",
-            "hi": "हिन्दी (Proper Hindi)",
-            "hinglish": "Hinglish (Hindi + English)",
-            "bn": "বাংলা (Bengali)",
-            "ta": "தமிழ் (Tamil)",
-            "te": "తెలుగు (Telugu)",
-            "mr": "मराठी (Marathi)",
-            "ur": "اردو (Urdu)",
-            "ar": "العربية (Arabic)",
-            "es": "Español (Spanish)",
-            "fr": "Français (French)",
-            "de": "Deutsch (German)",
-            "ja": "日本語 (Japanese)",
-            "ko": "한국어 (Korean)",
-            "zh": "中文 (Chinese Mandarin)",
-            "ru": "Русский (Russian)",
-            "pt": "Português (Portuguese)",
-            "id": "Bahasa Indonesia (Indonesian)",
-            "it": "Italiano (Italian)",
-            "tr": "Türkçe (Turkish)",
-            "fa": "فارسی (Persian/Farsi)",
-        }
-        return labels.get(lang_code, lang_code)
+        """Return display label for an OpenWhispr language code."""
+        return get_wispr_language_label(lang_code)
+
+    def _refresh_wispr_lang_indicators(self, active_code: str) -> None:
+        for code, btn in self._wispr_lang_buttons.items():
+            target_variant = "primary" if code == active_code else "secondary"
+            if getattr(btn, "_variant", None) != target_variant:
+                btn.configure(variant=target_variant)
+        if hasattr(self, "_wispr_active_badge"):
+            self._wispr_active_badge.configure(text=get_wispr_language_label(active_code))
+        if hasattr(self, "_wispr_toggle_btn"):
+            alt_code = self._wispr_secondary_lang.get()
+            if alt_code == active_code:
+                alt_code = DEFAULT_WISPR_LANGUAGE if active_code != DEFAULT_WISPR_LANGUAGE else "hinglish"
+                self._wispr_secondary_lang.set(alt_code)
+            self._wispr_toggle_btn.configure(
+                text=f"↔ {get_wispr_language_label(alt_code, short=True)}"
+            )
 
     def _toggle_wispr_primary_secondary(self) -> None:
-        """Toggle between primary English and secondary language"""
-        primary = self._wispr_primary_lang.get()
-        secondary = self._wispr_secondary_lang.get()
-
-        # Swap the values
-        self._wispr_primary_lang.set(secondary)
+        """Swap between the active language and secondary quick-toggle language."""
+        primary = normalize_wispr_language(self._wispr_primary_lang.get())
+        secondary = normalize_wispr_language(self._wispr_secondary_lang.get())
+        if secondary == primary:
+            secondary = "hinglish" if primary != "hinglish" else DEFAULT_WISPR_LANGUAGE
         self._wispr_secondary_lang.set(primary)
-
-        # Update button texts
-        self._wispr_primary_btn.configure(text=f"{self._get_lang_label(secondary)}")
-        self._wispr_secondary_btn.configure(text=f"{self._get_lang_label(primary)}")
-
-        # Update toggle button text
-        self._wispr_toggle_btn.configure(text=f"🔄 Switch to {self._get_lang_label(secondary)}")
-
-        # Update notice
-        labels = {
-            "hinglish": "Hinglish (Hindi + English)",
-            "en": "English (IN)",
-            "hi": "हिन्दी (Proper Hindi)",
-            "bn": "বাংলা (Bengali)",
-            "ta": "தமிழ் (Tamil)",
-            "te": "తెలుగు (Telugu)",
-            "mr": "मराठी (Marathi)",
-            "ur": "اردو (Urdu)",
-            "ar": "العربية (Arabic)",
-            "es": "Español (Spanish)",
-            "fr": "Français (French)",
-            "de": "Deutsch (German)",
-            "ja": "日本語 (Japanese)",
-            "ko": "한국어 (Korean)",
-            "zh": "中文 (Chinese Mandarin)",
-            "ru": "Русский (Russian)",
-            "pt": "Português (Portuguese)",
-            "id": "Bahasa Indonesia (Indonesian)",
-            "it": "Italiano (Italian)",
-            "tr": "Türkçe (Turkish)",
-            "fa": "فارسی (Persian/Farsi)",
-        }
-        primary_label = labels.get(self._wispr_primary_lang.get(), "Unknown")
-        secondary_label = labels.get(self._wispr_secondary_lang.get(), "Unknown")
-        self._set_camera_notice(f"Primary: {primary_label}  |  Secondary: {secondary_label}")
+        self._set_wispr_language(secondary)
 
     def _set_wispr_language(self, mode: str) -> None:
         key = self.tray_voice.set_dictation_language(mode)
+        prev = normalize_wispr_language(self._wispr_primary_lang.get()) if hasattr(self, "_wispr_primary_lang") else DEFAULT_WISPR_LANGUAGE
+        if hasattr(self, "_wispr_secondary_lang") and prev != key:
+            self._wispr_secondary_lang.set(prev)
+        if hasattr(self, "_wispr_primary_lang"):
+            self._wispr_primary_lang.set(key)
         if hasattr(self, "wispr_lang_selector"):  # Compatibility with old UI
             try:
                 self.wispr_lang_selector.set(key)
             except Exception:
                 pass
-        labels = {"hinglish": "Hinglish (Hindi + English)", "en": "English (IN)", "hi": "हिन्दी (Proper Hindi)"}
-        self._set_camera_notice(f"OpenWhispr Language -> {labels.get(key, key)}")
+        self._refresh_wispr_lang_indicators(key)
+        self._set_camera_notice(f"OpenWhispr Language -> {get_wispr_language_label(key)}")
 
     def _cycle_wispr_language(self) -> None:
-        """Cycle through primary language options (English -> Hinglish -> Hindi)"""
+        """Cycle through core primary language options (English -> Hinglish -> Hindi)."""
         order = ("en", "hinglish", "hi")
-        cur = self._wispr_primary_lang.get()
-        nxt = order[(order.index(cur) + 1) % len(order)] if cur in order else "en"
+        cur = getattr(self.tray_voice, "dictation_language", DEFAULT_WISPR_LANGUAGE)
+        nxt = order[(order.index(cur) + 1) % len(order)] if cur in order else DEFAULT_WISPR_LANGUAGE
         self._set_wispr_language(nxt)
 
     def _open_github_repo(self) -> None:
@@ -1711,8 +1771,10 @@ class LiquidGlassWindow(DetectionWindow):
         self.wispr_waveform_overlay.show_wave(0.0)
         if hasattr(self, "wispr_button"):
             self.wispr_button.configure(text="Close Wispr")
-        labels = {"hinglish": "Hinglish", "en": "English (IN)", "hi": "हिन्दी"}
-        lang_tag = labels.get(getattr(self.tray_voice, "dictation_language", "hinglish"), "Hinglish")
+        lang_tag = get_wispr_language_label(
+            getattr(self.tray_voice, "dictation_language", DEFAULT_WISPR_LANGUAGE),
+            short=True,
+        )
         self._set_camera_notice(
             f"OpenWhispr [{lang_tag}] ON · Speak now, then say 'close wispr' (or pause 6s)."
         )
@@ -1740,12 +1802,6 @@ class LiquidGlassWindow(DetectionWindow):
             self._wispr_wave_after_id = self.after(55, self._tick_wispr_waveform)
         except tk.TclError:
             pass
-
-    def _cycle_wispr_language(self) -> None:
-        order = ("hinglish", "en", "hi")
-        cur = getattr(self.tray_voice, "dictation_language", "hinglish")
-        nxt = order[(order.index(cur) + 1) % len(order)] if cur in order else "hinglish"
-        self._set_wispr_language(nxt)
 
     def _toggle_wispr_dictation(self) -> None:
         if self.tray_voice.dictation_active:
@@ -2327,7 +2383,7 @@ class LiquidGlassWindow(DetectionWindow):
                         mirror_on=self.mirror_preview,
                         gesture_text=mini_status,
                         wispr_open=bool(self.tray_voice.dictation_active),
-                        wispr_lang=getattr(self.tray_voice, "dictation_language", "hinglish"),
+                        wispr_lang=getattr(self.tray_voice, "dictation_language", DEFAULT_WISPR_LANGUAGE),
                         wispr_text=getattr(self, "_mini_wispr_snippet", ""),
                     )
             except tk.TclError:

@@ -51,7 +51,7 @@ class VoiceCommandManager(
     private val mainHandler = Handler(Looper.getMainLooper())
     @Volatile var voiceEnabled: Boolean = true
     @Volatile var dictationActive: Boolean = false
-    @Volatile var dictationLanguageMode: String = "hinglish"
+    @Volatile var dictationLanguageMode: String = DEFAULT_WISPR_LANGUAGE
         private set
     @Volatile private var running: Boolean = false
     @Volatile private var pauseAudioForSpeech: Boolean = false
@@ -238,7 +238,7 @@ class VoiceCommandManager(
         lastSpeechDictPartial = ""
         val canUseGoogle = MainActivity.isForegroundActive &&
             SpeechRecognizer.isRecognitionAvailable(context) &&
-            dictationLanguageMode == "hinglish"
+            (dictationLanguageMode != "en" && dictationLanguageMode != "hi")
         if (canUseGoogle) {
             speechDictationActive = true
             if (running && !speechFallbackActive) {
@@ -734,11 +734,7 @@ class VoiceCommandManager(
     private fun launchSpeechPass() {
         if (!running || (!speechFallbackActive && !speechDictationActive)) return
         val langTag = if (dictationActive) {
-            when (dictationLanguageMode) {
-                "en" -> "en-IN"
-                "hi", "hinglish" -> "hi-IN"
-                else -> "hi-IN"
-            }
+            bcp47ForMode(dictationLanguageMode)
         } else {
             "en-IN"
         }
@@ -906,19 +902,104 @@ class VoiceCommandManager(
             "5" to 5, "five" to 5,
         )
 
-        fun normalizeLanguageMode(mode: String?): String {
-            return when (mode?.trim()?.lowercase(Locale.US)?.replace("_", "-")) {
-                "en", "en-in", "en-us", "english" -> "en"
-                "hi", "hi-in", "hindi", "proper hindi" -> "hi"
-                else -> "hinglish"
+        data class WisprLanguageOption(
+            val code: String,
+            val label: String,
+            val shortLabel: String,
+            val bcp47: String,
+            val aliases: List<String>,
+        )
+
+        const val DEFAULT_WISPR_LANGUAGE = "en"
+
+        val WISPR_LANGUAGES: List<WisprLanguageOption> = listOf(
+            WisprLanguageOption("en", "English (IN / Global)", "EN", "en-IN", listOf("english", "indian english", "en-in", "en-us", "en-gb")),
+            WisprLanguageOption("hinglish", "Hinglish (हिन्दी + EN)", "Hinglish", "hi-IN", listOf("bilingual", "hindi english", "hindi + english")),
+            WisprLanguageOption("hi", "हिन्दी (Devanagari)", "हिन्दी", "hi-IN", listOf("hindi", "proper hindi", "hi-in")),
+            WisprLanguageOption("bn", "বাংলা (Bengali)", "BN", "bn-IN", listOf("bengali", "bangla")),
+            WisprLanguageOption("ta", "தமிழ் (Tamil)", "TA", "ta-IN", listOf("tamil")),
+            WisprLanguageOption("te", "తెలుగు (Telugu)", "TE", "te-IN", listOf("telugu")),
+            WisprLanguageOption("mr", "मराठी (Marathi)", "MR", "mr-IN", listOf("marathi")),
+            WisprLanguageOption("pa", "ਪੰਜਾਬੀ (Punjabi)", "PA", "pa-IN", listOf("punjabi")),
+            WisprLanguageOption("gu", "ગુજરાતી (Gujarati)", "GU", "gu-IN", listOf("gujarati")),
+            WisprLanguageOption("kn", "ಕನ್ನಡ (Kannada)", "KN", "kn-IN", listOf("kannada")),
+            WisprLanguageOption("ml", "മലയാളം (Malayalam)", "ML", "ml-IN", listOf("malayalam")),
+            WisprLanguageOption("ne", "नेपाली (Nepali)", "NE", "ne-NP", listOf("nepali")),
+            WisprLanguageOption("ur", "اردو (Urdu)", "UR", "ur-IN", listOf("urdu")),
+            WisprLanguageOption("ar", "العربية (Arabic)", "AR", "ar-SA", listOf("arabic")),
+            WisprLanguageOption("es", "Español (Spanish)", "ES", "es-ES", listOf("spanish", "espanol")),
+            WisprLanguageOption("fr", "Français (French)", "FR", "fr-FR", listOf("french", "francais")),
+            WisprLanguageOption("de", "Deutsch (German)", "DE", "de-DE", listOf("german", "deutsch")),
+            WisprLanguageOption("pt", "Português (Portuguese)", "PT", "pt-PT", listOf("portuguese", "portugues")),
+            WisprLanguageOption("it", "Italiano (Italian)", "IT", "it-IT", listOf("italian", "italiano")),
+            WisprLanguageOption("nl", "Nederlands (Dutch)", "NL", "nl-NL", listOf("dutch", "nederlands")),
+            WisprLanguageOption("ru", "Русский (Russian)", "RU", "ru-RU", listOf("russian")),
+            WisprLanguageOption("uk", "Українська (Ukrainian)", "UK", "uk-UA", listOf("ukrainian")),
+            WisprLanguageOption("pl", "Polski (Polish)", "PL", "pl-PL", listOf("polish", "polski")),
+            WisprLanguageOption("tr", "Türkçe (Turkish)", "TR", "tr-TR", listOf("turkish", "turkce")),
+            WisprLanguageOption("fa", "فارسی (Persian / Farsi)", "FA", "fa-IR", listOf("persian", "farsi")),
+            WisprLanguageOption("ja", "日本語 (Japanese)", "JA", "ja-JP", listOf("japanese")),
+            WisprLanguageOption("ko", "한국어 (Korean)", "KO", "ko-KR", listOf("korean")),
+            WisprLanguageOption("zh", "中文 (Chinese Mandarin)", "ZH", "zh-CN", listOf("chinese", "mandarin")),
+            WisprLanguageOption("vi", "Tiếng Việt (Vietnamese)", "VI", "vi-VN", listOf("vietnamese")),
+            WisprLanguageOption("th", "ไทย (Thai)", "TH", "th-TH", listOf("thai")),
+            WisprLanguageOption("id", "Bahasa Indonesia (Indonesian)", "ID", "id-ID", listOf("indonesian")),
+            WisprLanguageOption("ms", "Bahasa Melayu (Malay)", "MS", "ms-MY", listOf("malay")),
+            WisprLanguageOption("tl", "Tagalog (Filipino)", "TL", "fil-PH", listOf("tagalog", "filipino")),
+            WisprLanguageOption("sv", "Svenska (Swedish)", "SV", "sv-SE", listOf("swedish", "svenska")),
+            WisprLanguageOption("no", "Norsk (Norwegian)", "NO", "nb-NO", listOf("norwegian", "norsk")),
+            WisprLanguageOption("da", "Dansk (Danish)", "DA", "da-DK", listOf("danish", "dansk")),
+            WisprLanguageOption("fi", "Suomi (Finnish)", "FI", "fi-FI", listOf("finnish", "suomi")),
+            WisprLanguageOption("el", "Ελληνικά (Greek)", "EL", "el-GR", listOf("greek")),
+            WisprLanguageOption("he", "עברית (Hebrew)", "HE", "he-IL", listOf("hebrew")),
+            WisprLanguageOption("ro", "Română (Romanian)", "RO", "ro-RO", listOf("romanian", "romana")),
+            WisprLanguageOption("sw", "Kiswahili (Swahili)", "SW", "sw-KE", listOf("swahili", "kiswahili")),
+        )
+
+        private val wisprLanguageMap: Map<String, WisprLanguageOption> =
+            WISPR_LANGUAGES.associateBy { it.code }
+
+        private val wisprAliasToCode: Map<String, String> = buildMap {
+            for (entry in WISPR_LANGUAGES) {
+                put(entry.code, entry.code)
+                for (alias in entry.aliases) {
+                    put(alias, entry.code)
+                }
             }
         }
 
+        fun normalizeLanguageMode(mode: String?): String {
+            val clean = mode?.trim()?.lowercase(Locale.US)?.replace("_", "-") ?: return DEFAULT_WISPR_LANGUAGE
+            if (clean.isBlank()) return DEFAULT_WISPR_LANGUAGE
+            if (wisprLanguageMap.containsKey(clean)) return clean
+            wisprAliasToCode[clean]?.let { return it }
+            val spaced = clean.replace("-", " ")
+            wisprAliasToCode[spaced]?.let { return it }
+            return DEFAULT_WISPR_LANGUAGE
+        }
+
         fun languageDisplayName(mode: String): String {
-            return when (normalizeLanguageMode(mode)) {
-                "en" -> "English (IN)"
-                "hi" -> "हिन्दी (Devanagari)"
-                else -> "Hinglish (हिन्दी + EN)"
+            val key = normalizeLanguageMode(mode)
+            return wisprLanguageMap[key]?.label ?: "English (IN / Global)"
+        }
+
+        fun shortLanguageTag(mode: String): String {
+            val key = normalizeLanguageMode(mode)
+            return wisprLanguageMap[key]?.shortLabel ?: key.uppercase(Locale.US)
+        }
+
+        fun bcp47ForMode(mode: String): String {
+            val key = normalizeLanguageMode(mode)
+            return wisprLanguageMap[key]?.bcp47 ?: "en-IN"
+        }
+
+        fun searchLanguages(query: String): List<WisprLanguageOption> {
+            val needle = query.trim().lowercase(Locale.US)
+            if (needle.isEmpty()) return WISPR_LANGUAGES
+            return WISPR_LANGUAGES.filter { entry ->
+                entry.code.contains(needle) ||
+                    entry.label.lowercase(Locale.US).contains(needle) ||
+                    entry.aliases.any { it.contains(needle) }
             }
         }
 
@@ -939,12 +1020,17 @@ class VoiceCommandManager(
             if (norm.isBlank()) return null
             val words = norm.split(" ")
 
+            val spokenLang: String? = when {
+                words.contains("hindi") && words.contains("english") -> "hinglish"
+                words.contains("hindi") -> "hi"
+                words.contains("english") -> "en"
+                else -> words.firstNotNullOfOrNull { wisprAliasToCode[it] }
+            }
+
             if (words.contains("wispr")) {
                 if (words.any { it in setOf("close", "clothes", "closed", "stop", "exit", "end") }) return "wispr_close"
-                if (words.any { it in setOf("open", "start", "english", "hindi", "bilingual") }) {
-                    if (words.contains("hindi") && words.contains("english")) return "wispr_open:hinglish"
-                    if (words.contains("hindi")) return "wispr_open:hi"
-                    if (words.contains("english")) return "wispr_open:en"
+                if (words.any { it in setOf("open", "start", "english", "hindi", "bilingual") } || spokenLang != null) {
+                    if (spokenLang != null) return "wispr_open:$spokenLang"
                     return "wispr_open"
                 }
             }
@@ -957,6 +1043,9 @@ class VoiceCommandManager(
             }
             if (norm == "english mode" || norm == "switch to english" || norm == "use english" || norm == "indian english") {
                 return "wispr_lang:en"
+            }
+            if (spokenLang != null && words.any { it in setOf("mode", "use", "switch") }) {
+                return "wispr_lang:$spokenLang"
             }
 
             if (words.contains("voice")) {

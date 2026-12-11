@@ -16,14 +16,17 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from gestureflow_ai.voice_dictation import (
+    DEFAULT_WISPR_LANGUAGE,
     DICTATION_SILENCE_TIMEOUT_SECONDS,
     VOICE_WISPR_CLOSE_PHRASES,
     VOICE_WISPR_OPEN_PHRASES,
     WISPR_LANGUAGE_MODES,
+    _WISPR_LANGUAGE_ALIASES,
     WhisperDictationEngine,
     clean_dictation_transcript,
     compute_rms_level,
     has_close_wispr_suffix,
+    normalize_wispr_language,
 )
 
 VOICE_ARISE_PHRASES: tuple[str, ...] = (
@@ -362,24 +365,28 @@ def parse_voice_phrase(
     has_hindi = "hindi" in words
     has_english = "english" in words
     has_hinglish = ("hinglish" in words) or ("bilingual" in words) or (has_hindi and has_english)
+    alias_lang: str | None = None
+    if has_hinglish:
+        alias_lang = "hinglish"
+    elif has_hindi:
+        alias_lang = "hi"
+    elif has_english:
+        alias_lang = "en"
+    else:
+        for tok in words:
+            if tok in _WISPR_LANGUAGE_ALIASES:
+                alias_lang = _WISPR_LANGUAGE_ALIASES[tok]
+                break
+
     if any(w in ("wispr", "whisper", "whispr", "vesper", "whisp") for w in words):
         if any(w in ("close", "clothes", "closed", "stop") for w in words):
             return "wispr_close"
         if any(w in ("open", "start", "switch") for w in words):
-            if has_hinglish:
-                return "wispr_open:hinglish"
-            if has_hindi:
-                return "wispr_open:hi"
-            if has_english:
-                return "wispr_open:en"
+            if alias_lang is not None:
+                return f"wispr_open:{alias_lang}"
             return "wispr_open"
-    if "mode" in words or "use" in words or "proper" in words:
-        if has_hinglish:
-            return "wispr_lang:hinglish"
-        if has_hindi:
-            return "wispr_lang:hi"
-        if has_english:
-            return "wispr_lang:en"
+    if alias_lang is not None and ("mode" in words or "use" in words or "proper" in words):
+        return f"wispr_lang:{alias_lang}"
     if any(p in normalized for p in ("open with spear", "open with severe", "open this per", "open with her")):
         return "wispr_open"
     if any(p in normalized for p in ("close with spear", "close with severe", "close this per", "close with her")):
@@ -803,7 +810,7 @@ class TrayVoiceController:
         self._last_restart_attempt = 0.0
         self._started = False
         self.dictation_silence_timeout = float(DICTATION_SILENCE_TIMEOUT_SECONDS)
-        self.dictation_language = "hinglish"
+        self.dictation_language = DEFAULT_WISPR_LANGUAGE
         self.dictation_active = False
         self._dictation_start_requested = False
         self._dictation_stop_requested = False
@@ -1164,7 +1171,7 @@ class TrayVoiceController:
             nonlocal last_partial, dictation_last_activity, dictation_bleed_guard_until, dictation_speech_hold_until, dictation_pcm_bytes
             vosk_combined = " ".join(part for part in (*dictation_chunks, trailing) if part).strip()
             pcm_blob = b"".join(dictation_pcm_frames)
-            mode = self.dictation_language if self.dictation_language in WISPR_LANGUAGE_MODES else "hinglish"
+            mode = self.dictation_language if self.dictation_language in WISPR_LANGUAGE_MODES else DEFAULT_WISPR_LANGUAGE
             stopped_flag = bool(force_close_strip or reason == "command")
 
             dictation_chunks.clear()
@@ -1620,10 +1627,8 @@ class TrayVoiceController:
         self._send_command("VOICE_ON" if self.voice_enabled else "VOICE_OFF")
 
     def set_dictation_language(self, mode: str) -> str:
-        """Select OpenWhispr dictation language mode: 'hinglish', 'en', or 'hi'."""
-        key = str(mode or "hinglish").strip().lower()
-        if key not in WISPR_LANGUAGE_MODES:
-            key = "hinglish"
+        """Select OpenWhispr dictation language mode (defaults to 'en')."""
+        key = normalize_wispr_language(mode)
         self.dictation_language = key
         return key
 

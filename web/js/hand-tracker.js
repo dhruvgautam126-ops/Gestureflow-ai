@@ -32,6 +32,8 @@ class HandTracker {
     this.isMirror = true;
     this.sendingFrame = false;
     this.vfcHandle = null;
+    this.targetFps = 30;
+    this._lastSentAt = 0;
 
     this.selectedDeviceId = null;
     this.cameras = [];
@@ -237,10 +239,22 @@ class HandTracker {
     }
   }
 
+  setTargetFps(fps) {
+    this.targetFps = Number(fps) || 0;
+    return this.targetFps;
+  }
+
   startFramePump() {
     const processFrame = async () => {
       if (!this.isActive || !this.hands) return;
-      if (this.video.readyState >= 2 && !this.sendingFrame) {
+      const now = performance.now();
+      const minInterval = this.targetFps > 0 ? 1000 / this.targetFps : 0;
+      if (
+        this.video.readyState >= 2 &&
+        !this.sendingFrame &&
+        (minInterval <= 0 || now - this._lastSentAt >= minInterval)
+      ) {
+        this._lastSentAt = now;
         this.sendingFrame = true;
         try {
           await this.hands.send({ image: this.video });

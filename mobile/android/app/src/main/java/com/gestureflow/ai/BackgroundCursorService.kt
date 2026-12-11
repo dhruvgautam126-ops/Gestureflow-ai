@@ -445,11 +445,7 @@ class BackgroundCursorService : Service(), LifecycleOwner, GestureFlowRuntime.Cl
         }
     }
 
-    private fun shortLangTag(mode: String): String = when (VoiceCommandManager.normalizeLanguageMode(mode)) {
-        "en" -> "EN"
-        "hi" -> "हिन्दी"
-        else -> "Hinglish"
-    }
+    private fun shortLangTag(mode: String): String = VoiceCommandManager.shortLanguageTag(mode)
 
     private fun refreshMiniControls() {
         val ge = GestureFlowRuntime.gestureEngine ?: return
@@ -653,12 +649,19 @@ class BackgroundCursorService : Service(), LifecycleOwner, GestureFlowRuntime.Cl
             if (rightClickEvent) GestureFlowAccessibilityService.performBack()
             if (kotlin.math.abs(scrollDeltaY) > 12f) GestureFlowAccessibilityService.scrollBy(scrollDeltaY)
             when (extraAction) {
-                "VOLUME_UP" -> GestureFlowAccessibilityService.adjustVolume(this, true)
-                "VOLUME_DOWN" -> GestureFlowAccessibilityService.adjustVolume(this, false)
+                "MIDDLE_CLICK" -> GestureFlowAccessibilityService.tapCurrent()
                 "MEDIA_PLAY_PAUSE" -> GestureFlowAccessibilityService.mediaPlayPause(this)
-                "SWIPE_PREV" -> GestureFlowAccessibilityService.swipeHorizontal(false)
-                "SWIPE_NEXT" -> GestureFlowAccessibilityService.swipeHorizontal(true)
-                "SWITCH_APP" -> GestureFlowAccessibilityService.performSwitchApps()
+                "MUTE_AUDIO" -> GestureFlowAccessibilityService.toggleMute(this)
+                "APP_SWITCH_PREV" -> {
+                    if (!GestureFlowAccessibilityService.swipeHorizontal(false)) {
+                        GestureFlowAccessibilityService.performSwitchApps()
+                    }
+                }
+                "APP_SWITCH_NEXT" -> {
+                    if (!GestureFlowAccessibilityService.swipeHorizontal(true)) {
+                        GestureFlowAccessibilityService.performSwitchApps()
+                    }
+                }
             }
         }
     }

@@ -253,6 +253,15 @@ class GestureFlowAccessibilityService : AccessibilityService() {
             am.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, 0))
         }
 
+        fun toggleMute(context: Context) {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            am.adjustStreamVolume(
+                AudioManager.STREAM_MUSIC,
+                AudioManager.ADJUST_TOGGLE_MUTE,
+                AudioManager.FLAG_SHOW_UI,
+            )
+        }
+
         fun typeOrCopyText(text: String): Boolean {
             val svc = instance ?: return false
             return svc.insertTextIntoFocus(text)

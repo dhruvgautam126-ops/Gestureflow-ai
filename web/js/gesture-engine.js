@@ -152,14 +152,6 @@ class GestureEngine {
     ) {
       rawGesture = "THUMBS UP";
     } else if (
-      this.isThumbDown(lm, palmScale) &&
-      !isExtended.index &&
-      !isExtended.middle &&
-      !isExtended.ring &&
-      !isExtended.pinky
-    ) {
-      rawGesture = "THUMBS DOWN";
-    } else if (
       !isExtended.index &&
       !isExtended.middle &&
       !isExtended.ring &&
@@ -319,9 +311,6 @@ class GestureEngine {
     } else if (gesture === "ROCK ON") {
       this._emitPicked("ROCK ON", "Double click");
       if (this.onClickAction) this.onClickAction("double");
-    } else if (gesture === "THUMBS DOWN") {
-      this._emitPicked("THUMBS DOWN", "Back / Close");
-      if (this.onActionGesture) this.onActionGesture("BACK");
     } else if (gesture === "SHAKA") {
       this._emitPicked("SHAKA", "Pause / Resume");
       if (this.onActionGesture) this.onActionGesture("TOGGLE_PAUSE");
@@ -440,10 +429,6 @@ class GestureEngine {
       lm[3].y < lm[2].y &&
       lm[4].y < lm[0].y - palmScale * 0.50
     );
-  }
-
-  isThumbDown(lm, palmScale) {
-    return lm[4].y > lm[3].y && lm[4].y > lm[0].y + palmScale * 0.35;
   }
 
   resetDwell() {
