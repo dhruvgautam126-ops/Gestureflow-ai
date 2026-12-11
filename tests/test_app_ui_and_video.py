@@ -1574,15 +1574,20 @@ class TestOfflineVoiceAndTray(unittest.TestCase):
         try:
             win.pack(fill="both", expand=True)
             root.update()
+            self.assertEqual(win._active_info_tab, "wispr")
+            self.assertIn("wispr", win._tab_frames)
+            self.assertIsNotNone(getattr(win, "power_all_button", None))
+            self.assertIsNotNone(getattr(win, "settings_button", None))
             self.assertIsNotNone(getattr(win, "_wispr_search_icon", None))
             self.assertIn("privacy", win._tab_frames)
-            win._select_info_tab("privacy")
-            root.update()
-            self.assertEqual(win._active_info_tab, "privacy")
-            self.assertLessEqual(
-                win._hand_card.body.winfo_reqheight(),
-                win._hand_card.winfo_height() - 10,
-            )
+            for tkey in ("wispr", "privacy"):
+                win._select_info_tab(tkey)
+                root.update()
+                self.assertEqual(win._active_info_tab, tkey)
+                self.assertLessEqual(
+                    win._hand_card.body.winfo_reqheight(),
+                    win._hand_card.winfo_height() - 10,
+                )
             privacy_text = "\n".join(
                 child.cget("text")
                 for child in win._tab_frames["privacy"].winfo_children()

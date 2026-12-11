@@ -623,27 +623,49 @@ class LiquidGlassWindow(DetectionWindow):
 
         header_actions = ttk.Frame(header.body, style="Glass.TFrame")
         header_actions.grid(row=0, column=2, sticky="e")
-        self.expo_mode_button = PillButton(
+        self.power_all_button = PillButton(
             header_actions,
-            text="Fullscreen",
-            command=self._toggle_expo_mode,
-            variant="secondary",
-            width=102,
+            text="Start All",
+            command=self._toggle_all_power,
+            variant="primary",
+            width=92,
             height=30,
         )
-        self.expo_mode_button.grid(row=0, column=0, sticky="e", padx=(0, 8))
-        header.register_surface_widget(self.expo_mode_button)
+        self.power_all_button.grid(row=0, column=0, sticky="e", padx=(0, 8))
+        header.register_surface_widget(self.power_all_button)
 
         self.toggle_button = PillButton(
             header_actions,
             text="Turn Camera ON",
             command=self._toggle_camera,
-            variant="primary",
-            width=136,
+            variant="secondary",
+            width=128,
             height=30,
         )
-        self.toggle_button.grid(row=0, column=1, sticky="e")
+        self.toggle_button.grid(row=0, column=1, sticky="e", padx=(0, 8))
         header.register_surface_widget(self.toggle_button)
+
+        self.expo_mode_button = PillButton(
+            header_actions,
+            text="Fullscreen",
+            command=self._toggle_expo_mode,
+            variant="secondary",
+            width=94,
+            height=30,
+        )
+        self.expo_mode_button.grid(row=0, column=2, sticky="e", padx=(0, 8))
+        header.register_surface_widget(self.expo_mode_button)
+
+        self.settings_button = PillButton(
+            header_actions,
+            text="⚙ Settings",
+            command=lambda: self._select_info_tab("tune"),
+            variant="secondary",
+            width=92,
+            height=30,
+        )
+        self.settings_button.grid(row=0, column=3, sticky="e")
+        header.register_surface_widget(self.settings_button)
 
         # --- Clean Viewport Glass Card ---
         preview = GlassCard(
@@ -884,7 +906,7 @@ class LiquidGlassWindow(DetectionWindow):
         self.gesture_control_button.grid(row=0, column=2, sticky="e")
         card.register_surface_widget(self.gesture_control_button)
 
-        # Row 3: 4-tab workspace (Tune | Gestures | System | Privacy)
+        # Row 3: 5-tab workspace (OpenWhispr | Settings | Gestures | System | Privacy)
         info_panel = ttk.Frame(card.body, style="GlassInner.TFrame", padding=8)
         info_panel.grid(row=3, column=0, sticky="nsew")
         info_panel.columnconfigure(0, weight=1)
@@ -893,12 +915,13 @@ class LiquidGlassWindow(DetectionWindow):
         self._info_segmented = SegmentedPill(
             info_panel,
             options=(
-                ("tune", "Tune"),
+                ("wispr", "OpenWhispr"),
+                ("tune", "Settings"),
                 ("gestures", "Gestures"),
                 ("specs", "System"),
                 ("privacy", "Privacy"),
             ),
-            initial="tune",
+            initial="wispr",
             height=26,
             surface_bg=SURFACE_CARD,
             on_select=self._select_info_tab,
@@ -907,130 +930,18 @@ class LiquidGlassWindow(DetectionWindow):
 
         self._tab_frames: dict[str, ttk.Frame] = {}
 
-        # Tab 1: Tune (Scroll Mode + 4 sliders + Middle Click)
-        tune_tab = ttk.Frame(info_panel, style="GlassInner.TFrame")
-        tune_tab.columnconfigure((0, 1), weight=1)
+        # Tab 1: OpenWhispr Voice & Spacious 101-Language Search Bar (Main clean view)
+        wispr_tab = ttk.Frame(info_panel, style="GlassInner.TFrame")
+        wispr_tab.columnconfigure(0, weight=1)
 
         ttk.Label(
-            tune_tab,
-            text="OPEN-PALM SCROLL MODE",
-            style="InnerTitle.TLabel",
-        ).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 3))
-
-        self.scroll_mode_var = tk.StringVar(master=self, value="page")
-        self.scroll_mode_selector = SegmentedPill(
-            tune_tab,
-            options=(("page", "1-Slide / Page"), ("smooth", "Smooth Scroll")),
-            initial="page",
-            height=26,
-            surface_bg=SURFACE_CARD,
-            active_fill=MINT,
-            active_outline="#a7f3d0",
-            on_select=self._on_scroll_mode_select,
-        )
-        self.scroll_mode_selector.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, 5))
-
-        self.cursor_speed_slider = MonochromeSlider(
-            tune_tab,
-            label="Cursor Speed",
-            min_val=0.5,
-            max_val=3.5,
-            initial=1.90,
-            fmt="{:.2f}x",
-            bg_color=SURFACE_CARD,
-            accent_color=SKY,
-            on_change=lambda v: self._apply_tuning(cursor_gain=v),
-        )
-        self.cursor_speed_slider.grid(row=2, column=0, sticky="ew", padx=(0, 8), pady=(0, 4))
-
-        self.cursor_response_slider = MonochromeSlider(
-            tune_tab,
-            label="Response",
-            min_val=10.0,
-            max_val=100.0,
-            initial=66.0,
-            fmt="{:.0f}%",
-            bg_color=SURFACE_CARD,
-            accent_color=MINT,
-            on_change=lambda v: self._apply_tuning(cursor_smoothing=v / 100.0),
-        )
-        self.cursor_response_slider.grid(row=2, column=1, sticky="ew", padx=(8, 0), pady=(0, 4))
-
-        self.scroll_speed_slider = MonochromeSlider(
-            tune_tab,
-            label="Scroll Step",
-            min_val=0.4,
-            max_val=3.0,
-            initial=1.0,
-            fmt="{:.2f}x",
-            bg_color=SURFACE_CARD,
-            accent_color=VIOLET,
-            on_change=lambda v: self._apply_tuning(scroll_speed=v),
-        )
-        self.scroll_speed_slider.grid(row=3, column=0, sticky="ew", padx=(0, 8), pady=(0, 5))
-
-        self.ai_smooth_slider = MonochromeSlider(
-            tune_tab,
-            label="AI Stability",
-            min_val=0.0,
-            max_val=90.0,
-            initial=45.0,
-            fmt="{:.0f}%",
-            bg_color=SURFACE_CARD,
-            accent_color=AMBER,
-            on_change=lambda v: self._apply_tuning(landmark_smoothing=v / 100.0),
-        )
-        self.ai_smooth_slider.grid(row=3, column=1, sticky="ew", padx=(8, 0), pady=(0, 5))
-
-        tk.Frame(tune_tab, height=1, bg=DIVIDER).grid(
-            row=4, column=0, columnspan=2, sticky="ew", pady=(0, 4)
-        )
-
-        ttk.Label(
-            tune_tab,
-            text="MIDDLE CLICK ACTION",
-            style="InnerTitle.TLabel",
-        ).grid(row=5, column=0, columnspan=2, sticky="w", pady=(0, 2))
-
-        mid_row = ttk.Frame(tune_tab, style="GlassInner.TFrame")
-        mid_row.grid(row=6, column=0, columnspan=2, sticky="ew", pady=(0, 4))
-        mid_row.columnconfigure(0, weight=1)
-        self.middle_click_var = tk.StringVar(master=self, value="THREE FINGERS")
-        self.middle_click_selector = SegmentedPill(
-            mid_row,
-            options=(("THREE FINGERS", "3 Fingers"), ("OK SIGN", "OK"), ("ROCK ON", "Rock On")),
-            initial="THREE FINGERS",
-            height=26,
-            surface_bg=SURFACE_CARD,
-            active_fill=VIOLET,
-            active_outline="#ddd6fe",
-            on_select=self._on_middle_click_select,
-        )
-        self.middle_click_selector.grid(row=0, column=0, sticky="ew", padx=(0, 8))
-
-        self.middle_click_button = PillButton(
-            mid_row,
-            text="Test Click",
-            command=self._trigger_middle_click_action,
-            variant="primary",
-            surface_bg=SURFACE_CARD,
-            width=86,
-            height=26,
-        )
-        self.middle_click_button.grid(row=0, column=1, sticky="e")
-
-        tk.Frame(tune_tab, height=1, bg=DIVIDER).grid(
-            row=7, column=0, columnspan=2, sticky="ew", pady=(0, 4)
-        )
-
-        ttk.Label(
-            tune_tab,
+            wispr_tab,
             text='OFFLINE VOICE ("ARISE" / "OPEN WISPR") & TRAY',
             style="InnerTitle.TLabel",
-        ).grid(row=8, column=0, columnspan=2, sticky="w", pady=(0, 2))
+        ).grid(row=0, column=0, sticky="w", pady=(0, 4))
 
-        voice_row = ttk.Frame(tune_tab, style="GlassInner.TFrame")
-        voice_row.grid(row=9, column=0, columnspan=2, sticky="ew")
+        voice_row = ttk.Frame(wispr_tab, style="GlassInner.TFrame")
+        voice_row.grid(row=1, column=0, sticky="ew", pady=(0, 6))
         voice_row.columnconfigure(0, weight=1)
         self.voice_wake_switch = IOSToggleSwitch(
             voice_row,
@@ -1064,8 +975,8 @@ class LiquidGlassWindow(DetectionWindow):
         )
         self.tray_hide_button.grid(row=0, column=2, sticky="e")
 
-        # --- Compact OpenWhispr Language Selector (English default + Live Search + Scrollable 41-Language Grid) ---
-        self._wispr_lang_frame = ttk.Frame(tune_tab, style="GlassInner.TFrame")
+        # --- OpenWhispr Language Search Bar + Scrollable 101-Language Grid ---
+        self._wispr_lang_frame = ttk.Frame(wispr_tab, style="GlassInner.TFrame")
         self._wispr_lang_frame.columnconfigure(0, weight=1)
         self._wispr_lang_frame.rowconfigure(2, weight=1)
 
@@ -1075,7 +986,7 @@ class LiquidGlassWindow(DetectionWindow):
         self._wispr_search_placeholder_active = True
 
         lang_header = ttk.Frame(self._wispr_lang_frame, style="GlassInner.TFrame")
-        lang_header.grid(row=0, column=0, sticky="ew", pady=(0, 3))
+        lang_header.grid(row=0, column=0, sticky="ew", pady=(0, 4))
         lang_header.columnconfigure(1, weight=1)
 
         ttk.Label(
@@ -1105,22 +1016,22 @@ class LiquidGlassWindow(DetectionWindow):
         self._wispr_toggle_btn.grid(row=0, column=2, sticky="e")
 
         search_frame = ttk.Frame(self._wispr_lang_frame, style="GlassInner.TFrame")
-        search_frame.grid(row=1, column=0, sticky="ew", pady=(0, 4))
+        search_frame.grid(row=1, column=0, sticky="ew", pady=(0, 6))
         search_frame.columnconfigure(1, weight=1)
 
         self._wispr_search_icon = tk.Canvas(
             search_frame,
-            width=20,
-            height=20,
+            width=22,
+            height=22,
             bg="#081324",
             highlightthickness=1,
             highlightbackground=DIVIDER,
             bd=0,
             cursor="hand2",
         )
-        self._wispr_search_icon.create_oval(4, 4, 13, 13, outline=CYAN, width=1.6)
-        self._wispr_search_icon.create_line(12, 12, 17, 17, fill=CYAN, width=1.8, capstyle=tk.ROUND)
-        self._wispr_search_icon.grid(row=0, column=0, sticky="w", padx=(0, 4))
+        self._wispr_search_icon.create_oval(5, 5, 14, 14, outline=CYAN, width=1.7)
+        self._wispr_search_icon.create_line(13, 13, 18, 18, fill=CYAN, width=1.9, capstyle=tk.ROUND)
+        self._wispr_search_icon.grid(row=0, column=0, sticky="w", padx=(0, 5))
         self._wispr_search_icon.bind("<Button-1>", lambda _e: self._wispr_lang_search.focus_set())
 
         self._wispr_lang_search = tk.Entry(
@@ -1128,14 +1039,14 @@ class LiquidGlassWindow(DetectionWindow):
             bg="#081324",
             fg=MUTED,
             insertbackground="#22d3ee",
-            font=("Segoe UI", 8),
+            font=("Segoe UI", 9),
             relief="flat",
             borderwidth=1,
             highlightthickness=1,
             highlightbackground=DIVIDER,
             highlightcolor=CYAN,
         )
-        self._wispr_lang_search.grid(row=0, column=1, sticky="ew", ipady=2)
+        self._wispr_lang_search.grid(row=0, column=1, sticky="ew", ipady=3)
         self._wispr_lang_search.insert(0, self._wispr_search_placeholder)
         self._wispr_lang_search.bind("<FocusIn>", self._on_wispr_search_focus_in)
         self._wispr_lang_search.bind("<FocusOut>", self._on_wispr_search_focus_out)
@@ -1156,7 +1067,7 @@ class LiquidGlassWindow(DetectionWindow):
             variant="secondary",
             surface_bg=SURFACE_CARD,
             width=38,
-            height=22,
+            height=24,
             font=("Segoe UI", 7, "bold"),
         )
         self._wispr_search_clear_btn.grid(row=0, column=3, sticky="e")
@@ -1168,7 +1079,7 @@ class LiquidGlassWindow(DetectionWindow):
 
         self._wispr_lang_canvas = tk.Canvas(
             list_wrap,
-            height=56,
+            height=190,
             bg=SURFACE_CARD,
             highlightthickness=0,
             bd=0,
@@ -1203,8 +1114,122 @@ class LiquidGlassWindow(DetectionWindow):
         self._build_wispr_lang_list()
         self._filter_wispr_languages()
 
-        self._wispr_lang_frame.grid(row=10, column=0, columnspan=2, sticky="nsew", pady=(4, 0))
-        tune_tab.rowconfigure(10, weight=1)
+        self._wispr_lang_frame.grid(row=2, column=0, sticky="nsew", pady=(2, 0))
+        wispr_tab.rowconfigure(2, weight=1)
+        self._tab_frames["wispr"] = wispr_tab
+
+        # Tab 2: Settings (Scroll Mode + 4 sliders + Middle Click)
+        tune_tab = ttk.Frame(info_panel, style="GlassInner.TFrame")
+        tune_tab.columnconfigure((0, 1), weight=1)
+
+        ttk.Label(
+            tune_tab,
+            text="OPEN-PALM SCROLL MODE",
+            style="InnerTitle.TLabel",
+        ).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 3))
+
+        self.scroll_mode_var = tk.StringVar(master=self, value="page")
+        self.scroll_mode_selector = SegmentedPill(
+            tune_tab,
+            options=(("page", "1-Slide / Page"), ("smooth", "Smooth Scroll")),
+            initial="page",
+            height=26,
+            surface_bg=SURFACE_CARD,
+            active_fill=MINT,
+            active_outline="#a7f3d0",
+            on_select=self._on_scroll_mode_select,
+        )
+        self.scroll_mode_selector.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, 8))
+
+        self.cursor_speed_slider = MonochromeSlider(
+            tune_tab,
+            label="Cursor Speed",
+            min_val=0.5,
+            max_val=3.5,
+            initial=1.90,
+            fmt="{:.2f}x",
+            bg_color=SURFACE_CARD,
+            accent_color=SKY,
+            on_change=lambda v: self._apply_tuning(cursor_gain=v),
+        )
+        self.cursor_speed_slider.grid(row=2, column=0, sticky="ew", padx=(0, 8), pady=(0, 6))
+
+        self.cursor_response_slider = MonochromeSlider(
+            tune_tab,
+            label="Response",
+            min_val=10.0,
+            max_val=100.0,
+            initial=66.0,
+            fmt="{:.0f}%",
+            bg_color=SURFACE_CARD,
+            accent_color=MINT,
+            on_change=lambda v: self._apply_tuning(cursor_smoothing=v / 100.0),
+        )
+        self.cursor_response_slider.grid(row=2, column=1, sticky="ew", padx=(8, 0), pady=(0, 6))
+
+        self.scroll_speed_slider = MonochromeSlider(
+            tune_tab,
+            label="Scroll Step",
+            min_val=0.4,
+            max_val=3.0,
+            initial=1.0,
+            fmt="{:.2f}x",
+            bg_color=SURFACE_CARD,
+            accent_color=VIOLET,
+            on_change=lambda v: self._apply_tuning(scroll_speed=v),
+        )
+        self.scroll_speed_slider.grid(row=3, column=0, sticky="ew", padx=(0, 8), pady=(0, 8))
+
+        self.ai_smooth_slider = MonochromeSlider(
+            tune_tab,
+            label="AI Stability",
+            min_val=0.0,
+            max_val=90.0,
+            initial=45.0,
+            fmt="{:.0f}%",
+            bg_color=SURFACE_CARD,
+            accent_color=AMBER,
+            on_change=lambda v: self._apply_tuning(landmark_smoothing=v / 100.0),
+        )
+        self.ai_smooth_slider.grid(row=3, column=1, sticky="ew", padx=(8, 0), pady=(0, 8))
+
+        tk.Frame(tune_tab, height=1, bg=DIVIDER).grid(
+            row=4, column=0, columnspan=2, sticky="ew", pady=(0, 6)
+        )
+
+        ttk.Label(
+            tune_tab,
+            text="MIDDLE CLICK ACTION",
+            style="InnerTitle.TLabel",
+        ).grid(row=5, column=0, columnspan=2, sticky="w", pady=(0, 4))
+
+        mid_row = ttk.Frame(tune_tab, style="GlassInner.TFrame")
+        mid_row.grid(row=6, column=0, columnspan=2, sticky="ew", pady=(0, 4))
+        mid_row.columnconfigure(0, weight=1)
+        self.middle_click_var = tk.StringVar(master=self, value="THREE FINGERS")
+        self.middle_click_selector = SegmentedPill(
+            mid_row,
+            options=(("THREE FINGERS", "3 Fingers"), ("OK SIGN", "OK"), ("ROCK ON", "Rock On")),
+            initial="THREE FINGERS",
+            height=26,
+            surface_bg=SURFACE_CARD,
+            active_fill=VIOLET,
+            active_outline="#ddd6fe",
+            on_select=self._on_middle_click_select,
+        )
+        self.middle_click_selector.grid(row=0, column=0, sticky="ew", padx=(0, 8))
+
+        self.middle_click_button = PillButton(
+            mid_row,
+            text="Test Click",
+            command=self._trigger_middle_click_action,
+            variant="primary",
+            surface_bg=SURFACE_CARD,
+            width=86,
+            height=26,
+        )
+        self.middle_click_button.grid(row=0, column=1, sticky="e")
+
         self._tab_frames["tune"] = tune_tab
 
         # Tab 2: Clean Gesture Reference with live highlighting
@@ -1296,8 +1321,33 @@ class LiquidGlassWindow(DetectionWindow):
             ).grid(row=idx, column=0, sticky="w", pady=3)
         self._tab_frames["privacy"] = privacy_tab
 
-        self._select_info_tab("tune")
+        self._select_info_tab("wispr")
         return card
+
+    def _toggle_all_power(self) -> None:
+        """Toggle Camera, Hand AI, and Virtual Mouse together (unified On/Off switch)."""
+        cam_on = self.camera.snapshot().state == "on"
+        ai_on = self.coordinator.is_enabled(DetectorKind.HAND)
+        mouse_on = self.gesture_mouse.active
+        all_on = cam_on and ai_on and mouse_on
+        if all_on:
+            if self.gesture_mouse.active:
+                self._toggle_gesture_control()
+            if self.coordinator.is_enabled(DetectorKind.HAND):
+                self._set_detector(self._hand_kind(), False)
+            if self.camera.snapshot().state == "on":
+                self._toggle_camera()
+            self.power_all_button.configure_pill(text="Start All", variant="primary")
+            self._set_camera_notice("Turned OFF Camera, Hand AI, and Mouse.")
+        else:
+            if not cam_on:
+                self._toggle_camera()
+            if not ai_on:
+                self._set_detector(self._hand_kind(), True)
+            if not mouse_on and self.camera.snapshot().state == "on":
+                self._toggle_gesture_control()
+            self.power_all_button.configure_pill(text="Stop All", variant="secondary")
+            self._set_camera_notice("Started Camera, Hand AI, and Virtual Mouse.")
 
     def _on_scroll_mode_select(self, mode_key: str) -> None:
         self.scroll_mode_var.set(mode_key)
