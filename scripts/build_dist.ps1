@@ -38,7 +38,7 @@ foreach ($file in $TopFiles) {
     }
 }
 
-$DirsToCopy = @('gestureflow_ai', 'models', 'LICENSES')
+$DirsToCopy = @('gestureflow_ai', 'web', 'models', 'LICENSES')
 foreach ($dir in $DirsToCopy) {
     $srcDir = Join-Path $Root $dir
     $dstDir = Join-Path $PortableDir $dir
