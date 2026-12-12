@@ -75,6 +75,11 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
     private lateinit var wisprMainBtn: Button
     private lateinit var fpsOptionBtn: Button
     private lateinit var camSwitchBtn: Button
+    private lateinit var quickCamPill: Button
+    private lateinit var quickAiPill: Button
+    private lateinit var quickMousePill: Button
+    private lateinit var quickFpsPill: Button
+    private lateinit var headerVoiceChip: TextView
     private lateinit var settingsBtn: ImageButton
     private lateinit var settingsOverlay: FrameLayout
     private var mainScrollView: ScrollView? = null
@@ -342,6 +347,24 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
             paint.isFakeBoldText = true
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
+        headerVoiceChip = TextView(this).apply {
+            text = "● Voice"
+            setTextColor(MonochromeTheme.EMERALD)
+            textSize = 11f
+            paint.isFakeBoldText = true
+            setPadding(dp(10f), dp(5f), dp(10f), dp(5f))
+            background = MonochromeTheme.pillDrawable(this@MainActivity, fillColor = MonochromeTheme.BG_CARD_ALT)
+            setOnClickListener {
+                val next = !voiceManager.voiceEnabled
+                voiceManager.setVoiceWakeEnabled(next)
+                setNotice(if (next) "Offline Voice Wake ON" else "Offline Voice Wake Paused")
+                updateButtonStates()
+            }
+        }
+        header.addView(headerVoiceChip, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { rightMargin = dp(8f) })
+
         settingsBtn = ImageButton(this).apply {
             contentDescription = "Settings"
             setImageDrawable(MonochromeTheme.settingsGearDrawable(this@MainActivity, MonochromeTheme.INK_PRIMARY, 20f))
@@ -382,16 +405,47 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
         card.addView(previewBox, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
         ).apply {
-            bottomMargin = dp(10f)
+            bottomMargin = dp(8f)
         })
 
-        // ONLY 3 main-screen controls: On/Off Switch (Camera + AI + Mouse), OpenWhispr Commands, and Camera Finder
+        // Subsystem Quick Controls Strip (Cam | AI | Mouse | FPS) — individually toggleable + live status
+        val quickStrip = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        quickCamPill = makePillButton("Cam OFF") { toggleCamera(!gestureEngine.isCameraRunning()) }.apply {
+            textSize = 11f
+            setPadding(dp(4f), dp(2f), dp(4f), dp(2f))
+        }
+        quickAiPill = makePillButton("AI ON") { toggleAi(!gestureEngine.aiEnabled) }.apply {
+            textSize = 11f
+            setPadding(dp(4f), dp(2f), dp(4f), dp(2f))
+        }
+        quickMousePill = makePillButton("Mouse OFF") { toggleMouse(!gestureEngine.mouseEnabled) }.apply {
+            textSize = 11f
+            setPadding(dp(4f), dp(2f), dp(4f), dp(2f))
+        }
+        quickFpsPill = makePillButton("${gestureEngine.targetFps} FPS") { cycleFpsOption() }.apply {
+            textSize = 11f
+            setPadding(dp(4f), dp(2f), dp(4f), dp(2f))
+        }
+        quickStrip.addView(quickCamPill, LinearLayout.LayoutParams(0, dp(34f), 1f).apply { rightMargin = dp(6f) })
+        quickStrip.addView(quickAiPill, LinearLayout.LayoutParams(0, dp(34f), 0.9f).apply { rightMargin = dp(6f) })
+        quickStrip.addView(quickMousePill, LinearLayout.LayoutParams(0, dp(34f), 1.05f).apply { rightMargin = dp(6f) })
+        quickStrip.addView(quickFpsPill, LinearLayout.LayoutParams(0, dp(34f), 0.95f))
+        card.addView(quickStrip, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply {
+            bottomMargin = dp(8f)
+        })
+
+        // Primary Action Row (Start All | OpenWhispr | Switch Cam)
         val mainCtrlRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
 
-        startAllBtn = makePillButton("Start") { toggleStartAll() }.apply {
+        startAllBtn = makePillButton("Start All") { toggleStartAll() }.apply {
             paint.isFakeBoldText = true
             textSize = 13.5f
         }
@@ -1376,13 +1430,47 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
 
         if (::startAllBtn.isInitialized) {
             val allActive = camOn && aiOn && mouseOn
-            startAllBtn.text = if (allActive) "Stop" else "Start"
+            startAllBtn.text = if (allActive) "Stop All" else "Start All"
             startAllBtn.background = MonochromeTheme.pillDrawable(
                 this,
                 fillColor = if (allActive) MonochromeTheme.EMERALD else MonochromeTheme.CYAN_ACCENT,
                 borderColor = if (allActive) MonochromeTheme.EMERALD else MonochromeTheme.CYAN_ACCENT,
             )
             startAllBtn.setTextColor(MonochromeTheme.BG_OBSIDIAN)
+        }
+        if (::quickCamPill.isInitialized) {
+            quickCamPill.text = if (camOn) "Cam ON" else "Cam OFF"
+            quickCamPill.background = MonochromeTheme.pillDrawable(
+                this,
+                fillColor = if (camOn) MonochromeTheme.EMERALD else MonochromeTheme.BG_CARD_ALT,
+            )
+            quickCamPill.setTextColor(if (camOn) MonochromeTheme.BG_OBSIDIAN else MonochromeTheme.INK_PRIMARY)
+        }
+        if (::quickAiPill.isInitialized) {
+            quickAiPill.text = if (aiOn) "AI ON" else "AI OFF"
+            quickAiPill.background = MonochromeTheme.pillDrawable(
+                this,
+                fillColor = if (aiOn) MonochromeTheme.CYAN_ACCENT else MonochromeTheme.BG_CARD_ALT,
+            )
+            quickAiPill.setTextColor(if (aiOn) MonochromeTheme.BG_OBSIDIAN else MonochromeTheme.INK_PRIMARY)
+        }
+        if (::quickMousePill.isInitialized) {
+            quickMousePill.text = if (mouseOn) "Mouse ON" else "Mouse OFF"
+            quickMousePill.background = MonochromeTheme.pillDrawable(
+                this,
+                fillColor = if (mouseOn) MonochromeTheme.WHITE else MonochromeTheme.BG_CARD_ALT,
+            )
+            quickMousePill.setTextColor(if (mouseOn) MonochromeTheme.BG_OBSIDIAN else MonochromeTheme.INK_PRIMARY)
+        }
+        if (::quickFpsPill.isInitialized) {
+            val liveStr = if (camOn && latestFps > 0f) " · ${latestFps.toInt()}" else ""
+            quickFpsPill.text = "${gestureEngine.targetFps} FPS$liveStr"
+        }
+        if (::headerVoiceChip.isInitialized) {
+            headerVoiceChip.text = if (voiceManager.voiceEnabled) "● Voice" else "○ Muted"
+            headerVoiceChip.setTextColor(
+                if (voiceManager.voiceEnabled) MonochromeTheme.EMERALD else MonochromeTheme.INK_MUTED
+            )
         }
         if (::wisprMainBtn.isInitialized) {
             val wOpen = voiceManager.dictationActive
@@ -1581,10 +1669,11 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
         if (!isForegroundActive) return
 
         val nowMs = SystemClock.uptimeMillis()
-        if (::fpsOptionBtn.isInitialized && nowMs - lastFpsLabelUpdateAt >= 350L) {
+        if (nowMs - lastFpsLabelUpdateAt >= 350L) {
             lastFpsLabelUpdateAt = nowMs
             val liveStr = if (fps > 0f) " · ${fps.toInt()}" else ""
-            fpsOptionBtn.text = "${gestureEngine.targetFps} FPS$liveStr"
+            if (::fpsOptionBtn.isInitialized) fpsOptionBtn.text = "${gestureEngine.targetFps} FPS$liveStr"
+            if (::quickFpsPill.isInitialized) quickFpsPill.text = "${gestureEngine.targetFps} FPS$liveStr"
         }
 
         val showVirtualMouse = gestureEngine.mouseEnabled && !MonochromeTheme.hasHardwareMouse(this)
@@ -1759,6 +1848,16 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
             action == "mouse_on" -> toggleMouse(true)
             action == "mouse_off" -> toggleMouse(false)
             action == "mouse_toggle" -> toggleMouse(!gestureEngine.mouseEnabled)
+            action == "start_all" -> {
+                if (!hasPerm(Manifest.permission.CAMERA)) requestNeededPermissions(startSessionAfterGrant = true)
+                else startAllThree()
+            }
+            action == "stop_all" -> {
+                toggleMouse(false)
+                toggleAi(false)
+                toggleCamera(false)
+                setNotice("Stopped Camera, AI & Mouse.")
+            }
             action == "fullscreen_on" -> setFullscreen(true)
             action == "fullscreen_off" -> setFullscreen(false)
             action == "expand" -> setFullscreen(false)

@@ -15,7 +15,7 @@
   <link rel="apple-touch-icon" href="assets/icon-180.png">
   <link rel="icon" type="image/png" href="assets/icon-192.png">
 
-  <link rel="stylesheet" href="css/style.css?v=21">
+  <link rel="stylesheet" href="css/style.css?v=22">
   <link rel="stylesheet" href="css/brand-additions.css?v=21">
 
   <!-- Local Self-Contained Libraries -->
@@ -107,7 +107,7 @@
         <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9">
           <polygon points="6 4 20 12 6 20 6 4"/>
         </svg>
-        <span id="btn-start-all-text">Start</span>
+        <span id="btn-start-all-text">Start All</span>
       </button>
 
       <!-- Camera Toggle (Desktop) -->
@@ -273,6 +273,17 @@
     </div>
 
   </main>
+
+  <!-- Quick Multi-Control Pill Dock (Desktop, Mobile & Touch Devices — never just 1 Start button) -->
+  <nav id="quick-dock" class="quick-dock glass-card" aria-label="Quick GestureFlow Controls">
+    <button type="button" id="btn-dock-start-all" class="quick-dock-btn primary">Start All</button>
+    <button type="button" id="btn-dock-cam" class="quick-dock-btn">Cam OFF</button>
+    <button type="button" id="btn-dock-ai" class="quick-dock-btn active">AI ON</button>
+    <button type="button" id="btn-dock-mouse" class="quick-dock-btn active">Mouse ON</button>
+    <button type="button" id="btn-dock-fps" class="quick-dock-btn">30 FPS</button>
+    <button type="button" id="btn-dock-wispr" class="quick-dock-btn">OpenWhispr</button>
+    <button type="button" id="btn-dock-settings" class="quick-dock-btn">⚙ Settings</button>
+  </nav>
 
   <!-- ======================================================== -->
   <!-- 6. MOBILE APP, BACKGROUND SETTINGS & GITHUB DOWNLOADS    -->
@@ -542,7 +553,7 @@
           </div>
           <div class="tip-card">
             <h4>Gesture module &amp; offline engine</h4>
-            <p>Hybrid 3D landmark geometry, calibrated 26-feature MLP classifier, and MediaPipe Hands. Desktop app, native bottom-center captions, and Air-Grab work offline without internet.</p>
+            <p>Hybrid 3D landmark geometry, calibrated 36-feature 12-gesture MLP classifier, and MediaPipe Hands. Desktop app, native bottom-center captions, and Air-Grab work offline without internet.</p>
           </div>
           <div class="tip-card">
             <h4>Voice hardware &amp; OpenWhispr controls</h4>
@@ -565,15 +576,15 @@
   </div>
 
   <!-- Scripts -->
-  <script src="js/brand-script.js?v=21"></script>
-  <script src="js/audio-engine.js?v=21"></script>
-  <script src="js/jellyfish3d.js?v=21"></script>
-  <script src="js/pet-dog.js?v=21"></script>
-  <script src="js/gesture-engine.js?v=21"></script>
-  <script src="js/hand-tracker.js?v=21"></script>
-  <script src="js/virtual-cursor.js?v=21"></script>
-  <script src="js/desktop-bridge.js?v=21"></script>
-  <script src="js/voice-commands.js?v=21"></script>
-  <script src="js/app.js?v=21"></script>
+  <script src="js/brand-script.js?v=22"></script>
+  <script src="js/audio-engine.js?v=22"></script>
+  <script src="js/jellyfish3d.js?v=22"></script>
+  <script src="js/pet-dog.js?v=22"></script>
+  <script src="js/gesture-engine.js?v=22"></script>
+  <script src="js/hand-tracker.js?v=22"></script>
+  <script src="js/virtual-cursor.js?v=22"></script>
+  <script src="js/desktop-bridge.js?v=22"></script>
+  <script src="js/voice-commands.js?v=22"></script>
+  <script src="js/app.js?v=22"></script>
 </body>
 </html>

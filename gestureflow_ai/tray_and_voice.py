@@ -147,14 +147,32 @@ VOICE_CONTROL_PHRASES: tuple[str, ...] = (
     "turn on the camera",
     "turn off camera",
     "turn off the camera",
+    "start camera",
+    "start the camera",
+    "stop camera",
+    "stop the camera",
     "switch on the ai",
     "switch off the ai",
     "ai on",
     "ai off",
+    "start ai",
+    "start the ai",
+    "stop ai",
+    "stop the ai",
+    "turn on ai",
+    "turn off ai",
     "switch on the mouse",
     "switch off the mouse",
     "mouse on",
     "mouse off",
+    "start mouse",
+    "start the mouse",
+    "stop mouse",
+    "stop the mouse",
+    "start all",
+    "stop all",
+    "turn on all",
+    "turn off all",
     "camera on",
     "camera off",
     "voice on",
@@ -194,6 +212,8 @@ VOICE_CONTROL_PHRASES: tuple[str, ...] = (
     "open specs",
     "open settings",
     "open tune",
+    "open privacy",
+    "show privacy",
     "open share",
     "open share drop",
     "open whisper english",
@@ -228,6 +248,11 @@ _VOSK_NOISE_FILTER_PHRASES: frozenset[str] = frozenset(
         "uh rise",
         "high rise",
         "in the mic arise",
+        "shadow",
+        "sleep",
+        "mini",
+        "minimize",
+        "closed",
         "clothes",
         "clothes whisper",
         "ex it",
@@ -436,6 +461,13 @@ def parse_voice_phrase(
         if has_off:
             return "mouse_off"
 
+    # 5b. Start All / Stop All master controls
+    if "all" in words:
+        if any(w in ("start", "on", "enable", "activate") for w in words):
+            return "start_all"
+        if any(w in ("stop", "off", "disable", "deactivate") for w in words):
+            return "stop_all"
+
     # 6. Fullscreen & Expand (checked BEFORE generic "exit" / "close"!)
     if "full screen" in normalized or "fullscreen" in words:
         if any(w in ("exit", "leave", "off", "close", "stop", "disable", "normal", "restore") for w in words):
@@ -444,9 +476,11 @@ def parse_voice_phrase(
     if any(w in ("expand", "expanded", "maximize", "maximise") for w in words):
         return "expand"
 
-    # 7. Display / Guide, Tabs, Share Drop & Repository
+    # 7. Display / Guide, Tabs, Privacy, Share Drop & Repository
     if "display" in words or "guide" in words:
         return "guide_open"
+    if "privacy" in words and ("open" in words or "show" in words):
+        return "tab_privacy"
     if "gestures" in words and ("open" in words or "show" in words):
         return "tab_gestures"
     if any(w in ("specs", "settings") for w in words) and ("open" in words or "show" in words):
@@ -470,21 +504,27 @@ def parse_voice_phrase(
     if normalized in {normalize_voice_phrase(p) for p in VOICE_EXIT_PHRASES}:
         return "exit"
 
-    # Keyword fallback (including common acoustic variants of "arise")
+    # Keyword fallback (strict multi-word / explicit intent only — prevent ambient auto-minimize)
     if (
         any(w in ("arise", "arises", "rise", "arrive", "arrived", "arisen") for w in words)
         or any(p in normalized for p in ("a rise", "uh rise", "a rice", "her eyes", "are eyes", "high rise"))
     ):
         return "show"
-    if "shadow sleep" in normalized or "shadow" in words or "sleep" in words:
+    if "shadow sleep" in normalized or "sleep gestureflow" in normalized or "hide gestureflow" in normalized:
         return "hide"
     if "open" in words and ("gestureflow" in words or normalized == "open" or normalized == "open open"):
         return "show"
-    if "mini view" in normalized or "minimize" in words or "mini" in words or ("min" in words and "gestureflow" in words):
+    if (
+        "mini view" in normalized
+        or "mini mode" in normalized
+        or "minimize window" in normalized
+        or "minimize gestureflow" in normalized
+        or ("mini" in words and "gestureflow" in words)
+    ):
         return "mini"
-    if "exit" in words or ("quit" in words and ("gestureflow" in words or len(words) <= 2)):
+    if ("exit" in words or "quit" in words) and ("gestureflow" in words or normalized in ("exit", "quit")):
         return "exit"
-    if "close" in words and ("gestureflow" in words or len(words) <= 2):
+    if "close" in words and "gestureflow" in words:
         return "hide"
     return None
 
@@ -648,9 +688,8 @@ try {{
         $grammar.Priority = 10
         $engine.LoadGrammar($grammar)
         try {{
-            # Lower internal SAPI rejection threshold so short 1-word commands ("arise", "close", "exit")
-            # are delivered to SpeechRecognized rather than silently dropped on laptop mics.
-            $engine.UpdateRecognizerSetting("CFGConfidenceRejectionThreshold", 20)
+            # Require solid confidence so ambient noise / mumbling never triggers accidental minimize or close
+            $engine.UpdateRecognizerSetting("CFGConfidenceRejectionThreshold", 52)
         }} catch {{}}
         $engine.SetInputToDefaultAudioDevice()
         $engine.BabbleTimeout = [TimeSpan]::FromSeconds(2.5)
@@ -664,21 +703,6 @@ try {{
                     confidence=[Math]::Round([double]$args.Result.Confidence, 4)
                 }}
             }}
-        }})
-        $engine.Add_SpeechRecognitionRejected({{
-            param($sender, $args)
-            try {{
-                if ($null -ne $args -and $null -ne $args.Result -and $args.Result.Alternates.Count -gt 0) {{
-                    $best = $args.Result.Alternates[0]
-                    if ($null -ne $best -and $best.Confidence -ge 0.25) {{
-                        Emit-Json @{{
-                            type='voice'
-                            phrase=$best.Text
-                            confidence=[Math]::Round([double]$best.Confidence, 4)
-                        }}
-                    }}
-                }}
-            }} catch {{}}
         }})
         $engine.Add_RecognizeCompleted({{
             param($sender, $args)
@@ -778,7 +802,7 @@ class TrayVoiceController:
         enable_voice: bool = True,
         autostart_enabled: bool = False,
         icon_path: str | None = None,
-        min_confidence: float = 0.22,
+        min_confidence: float = 0.58,
         enabled: bool | None = None,
         cooldown_seconds: float = 1.4,
     ) -> None:
@@ -1130,6 +1154,7 @@ class TrayVoiceController:
         dictation_last_activity = 0.0
         dictation_bleed_guard_until = 0.0
         dictation_speech_hold_until = 0.0
+        cmd_speech_hold_until = 0.0
         cmd_last_partial = ""
         cmd_partial_changed_at = 0.0
         status_emitted = False
@@ -1148,7 +1173,7 @@ class TrayVoiceController:
             if parse_voice_phrase(_px, confidence=1.0, min_confidence=0.1) is None
         }
         _ambiguous_complete_prefixes = _all_prefixes - _incomplete_prefixes
-        _HIGH_CONF_SINGLE_WORDS = {"display", "exit", "quit", "repository", "repositories"}
+        _HIGH_CONF_SINGLE_WORDS = {"display", "exit", "quit", "repository", "repositories", "mini", "minimize", "close", "sleep", "shadow"}
 
         def _extract_result_text_and_conf(payload: dict, fallback_text: str = "") -> tuple[str, float]:
             text_raw = str(payload.get("text", "") or fallback_text).strip()
@@ -1159,7 +1184,9 @@ class TrayVoiceController:
                 for w in words_info
                 if str(w.get("word", "")).strip() not in ("", "[unk]")
             ]
-            avg_conf = (sum(confs) / len(confs)) if confs else (0.70 if text_clean else 0.0)
+            # Do not inflate missing word-confidence metadata to 0.70 — keep conservative 0.50
+            # so background ambient guesses cannot slip past single-word / minimize safety gates.
+            avg_conf = (sum(confs) / len(confs)) if confs else (0.50 if text_clean else 0.0)
             return text_clean, avg_conf
 
         def _commit_dictation(
@@ -1329,11 +1356,11 @@ class TrayVoiceController:
                             continue
                         if len(chunk) >= 4:
                             arr = np.frombuffer(chunk, dtype=np.int16).astype(np.float32)
-                            # Remove DC bias & gently boost soft laptop microphones
+                            # Remove DC bias & only gently boost genuine speech (never amplify quiet room hum)
                             arr = arr - float(np.mean(arr))
                             rms_raw = float(np.sqrt(np.mean(arr * arr))) if len(arr) else 0.0
-                            if 65.0 < rms_raw < 1400.0:
-                                gain = min(3.5, 1600.0 / rms_raw)
+                            if 115.0 < rms_raw < 1500.0:
+                                gain = min(2.6, 1550.0 / rms_raw)
                                 arr = np.clip(arr * gain, -32767.0, 32767.0)
                             if cap_rate != 16000:
                                 if cap_rate >= 32000 and len(arr) >= 4:
@@ -1409,7 +1436,12 @@ class TrayVoiceController:
                                 _commit_dictation(tail or last_partial, reason="timeout")
                             continue
 
-                        is_final = bool(cmd_rec.AcceptWaveform(chunk))
+                        rms_cmd = compute_rms_level(chunk)
+                        if rms_cmd >= 0.015:
+                            cmd_speech_hold_until = now + 0.42
+                        cmd_chunk = chunk if (rms_cmd >= 0.013 or now <= cmd_speech_hold_until) else (b"\x00" * len(chunk))
+
+                        is_final = bool(cmd_rec.AcceptWaveform(cmd_chunk))
                         spoken_clean = ""
                         avg_conf = 0.0
                         if is_final:
@@ -1425,13 +1457,13 @@ class TrayVoiceController:
                                     cmd_last_partial = ptxt_clean
                                     cmd_partial_changed_at = now
                                 elif ptxt_clean not in _incomplete_prefixes:
-                                    hold_sec = 0.62 if ptxt_clean in _ambiguous_complete_prefixes else 0.18
+                                    hold_sec = 0.68 if ptxt_clean in _ambiguous_complete_prefixes else 0.16
                                     if (now - cmd_partial_changed_at) >= hold_sec:
                                         fin_res = json.loads(cmd_rec.FinalResult() or "{}")
                                         spoken_clean, avg_conf = _extract_result_text_and_conf(fin_res, fallback_text=ptxt_clean)
                                         cmd_last_partial = ""
                                         is_final = True
-                            elif cmd_last_partial and (now - cmd_partial_changed_at) >= 1.4:
+                            elif cmd_last_partial and (now - cmd_partial_changed_at) >= 1.25:
                                 cmd_rec.Reset()
                                 cmd_last_partial = ""
                         if not is_final:
@@ -1441,14 +1473,17 @@ class TrayVoiceController:
                             continue
 
                         word_cnt = len(spoken_clean.split())
-                        if spoken_clean in _HIGH_CONF_SINGLE_WORDS:
+                        pre_action = parse_voice_phrase(spoken_clean, confidence=1.0, min_confidence=0.1)
+                        if pre_action in ("mini", "hide", "exit"):
+                            min_conf = 0.80 if word_cnt == 1 else 0.66
+                        elif spoken_clean in _HIGH_CONF_SINGLE_WORDS:
                             min_conf = 0.78
                         elif spoken_clean in _ambiguous_complete_prefixes:
-                            min_conf = 0.62
+                            min_conf = 0.64
                         elif word_cnt == 1:
-                            min_conf = 0.52
+                            min_conf = 0.60
                         else:
-                            min_conf = 0.45
+                            min_conf = 0.46
 
                         action = parse_voice_phrase(spoken_clean, confidence=avg_conf, min_confidence=min_conf)
                         if action is None:

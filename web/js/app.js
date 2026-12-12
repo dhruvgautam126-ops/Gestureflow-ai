@@ -64,6 +64,9 @@ document.addEventListener("DOMContentLoaded", () => {
     const label = tracker.targetFps > 0 ? `${tracker.targetFps}Hz` : "Max";
     if (fpsCapTag) fpsCapTag.textContent = label;
     if (settingsFpsTag) settingsFpsTag.textContent = label;
+    if (typeof btnDockFps !== "undefined" && btnDockFps) {
+      btnDockFps.textContent = tracker.targetFps > 0 ? `${tracker.targetFps} FPS` : "Max FPS";
+    }
   }
   function cycleFpsCap() {
     const order = [30, 60, 15];
@@ -339,11 +342,39 @@ document.addEventListener("DOMContentLoaded", () => {
   const btnCamActivate = document.getElementById("btn-cam-activate");
   const btnStartAll = document.getElementById("btn-start-all");
   const btnStartAllText = document.getElementById("btn-start-all-text");
+  const btnDockStartAll = document.getElementById("btn-dock-start-all");
+  const btnDockCam = document.getElementById("btn-dock-cam");
+  const btnDockAi = document.getElementById("btn-dock-ai");
+  const btnDockMouse = document.getElementById("btn-dock-mouse");
+  const btnDockFps = document.getElementById("btn-dock-fps");
+  const btnDockWispr = document.getElementById("btn-dock-wispr");
+  const btnDockSettings = document.getElementById("btn-dock-settings");
 
   function syncStartAllButton() {
     const allRunning = Boolean(tracker.isActive && isAiEnabled && isMouseEnabled);
-    if (btnStartAllText) btnStartAllText.textContent = allRunning ? "Stop" : "Start";
+    if (btnStartAllText) btnStartAllText.textContent = allRunning ? "Stop All" : "Start All";
     if (btnStartAll) btnStartAll.classList.toggle("btn-danger", allRunning);
+    if (btnDockStartAll) {
+      btnDockStartAll.textContent = allRunning ? "Stop All" : "Start All";
+      btnDockStartAll.classList.toggle("danger", allRunning);
+      btnDockStartAll.classList.toggle("primary", !allRunning);
+    }
+    if (btnDockCam) {
+      btnDockCam.textContent = tracker.isActive ? "Cam ON" : "Cam OFF";
+      btnDockCam.classList.toggle("active", Boolean(tracker.isActive));
+    }
+    if (btnDockAi) {
+      btnDockAi.textContent = isAiEnabled ? "AI ON" : "AI OFF";
+      btnDockAi.classList.toggle("active", Boolean(isAiEnabled));
+    }
+    if (btnDockMouse) {
+      btnDockMouse.textContent = isMouseEnabled ? "Mouse ON" : "Mouse OFF";
+      btnDockMouse.classList.toggle("active", Boolean(isMouseEnabled));
+    }
+    if (btnDockFps) {
+      const cap = typeof tracker?.targetFps === "number" ? tracker.targetFps : 30;
+      btnDockFps.textContent = `${cap} FPS`;
+    }
   }
 
   function syncCamToggleUI(started) {
@@ -395,6 +426,48 @@ document.addEventListener("DOMContentLoaded", () => {
   if (btnToggleCam) btnToggleCam.addEventListener("click", handleCamToggle);
   if (btnCamActivate) btnCamActivate.addEventListener("click", handleCamToggle);
   if (btnStartAll) btnStartAll.addEventListener("click", handleStartAllToggle);
+  if (btnDockStartAll) btnDockStartAll.addEventListener("click", handleStartAllToggle);
+  if (btnDockCam) btnDockCam.addEventListener("click", handleCamToggle);
+  if (btnDockAi) {
+    btnDockAi.addEventListener("click", () => {
+      isAiEnabled = !isAiEnabled;
+      const elAi = document.getElementById("setting-ai-enabled");
+      if (elAi) elAi.checked = isAiEnabled;
+      syncStartAllButton();
+      updateBottomCaption("AI", isAiEnabled ? "AI detection ON" : "AI detection OFF", true);
+    });
+  }
+  if (btnDockMouse) {
+    btnDockMouse.addEventListener("click", () => {
+      isMouseEnabled = !isMouseEnabled;
+      cursor.setEnabled(isMouseEnabled);
+      const elMouse = document.getElementById("setting-mouse-enabled");
+      if (elMouse) elMouse.checked = isMouseEnabled;
+      syncStartAllButton();
+      updateBottomCaption("MOUSE", isMouseEnabled ? "Virtual mouse arrow ON" : "Virtual mouse arrow OFF", true);
+    });
+  }
+  if (btnDockFps) {
+    btnDockFps.addEventListener("click", () => {
+      const fpsTrigger = document.getElementById("fps-pill") || document.getElementById("btn-settings-fps");
+      if (fpsTrigger) fpsTrigger.click();
+      syncStartAllButton();
+    });
+  }
+  if (btnDockWispr) {
+    btnDockWispr.addEventListener("click", () => {
+      if (window.gestureFlowVoice) {
+        if (window.gestureFlowVoice.wisprOpen) window.gestureFlowVoice.closeWispr(true);
+        else window.gestureFlowVoice.openWispr();
+      }
+    });
+  }
+  if (btnDockSettings) {
+    btnDockSettings.addEventListener("click", () => {
+      const btnSettings = document.getElementById("btn-devices-modal");
+      if (btnSettings) btnSettings.click();
+    });
+  }
   syncStartAllButton();
 
   const btnToggleAudio = document.getElementById("btn-toggle-audio");
@@ -813,13 +886,22 @@ document.addEventListener("DOMContentLoaded", () => {
             isAiEnabled = action === "ai_toggle" ? !isAiEnabled : action === "ai_on";
             const elAi = document.getElementById("setting-ai-enabled");
             if (elAi) elAi.checked = isAiEnabled;
+            syncStartAllButton();
             updateBottomCaption("AI", isAiEnabled ? "AI detection ON" : "AI detection OFF", true);
           } else if (action === "mouse_on" || action === "mouse_off" || action === "mouse_toggle") {
             isMouseEnabled = action === "mouse_toggle" ? !isMouseEnabled : action === "mouse_on";
             cursor.setEnabled(isMouseEnabled);
             const elMouse = document.getElementById("setting-mouse-enabled");
             if (elMouse) elMouse.checked = isMouseEnabled;
+            syncStartAllButton();
             updateBottomCaption("MOUSE", isMouseEnabled ? "Virtual mouse arrow ON" : "Virtual mouse arrow OFF", true);
+          } else if (action === "start_all" || action === "stop_all") {
+            const wantOn = action === "start_all";
+            const currentlyAll = Boolean(tracker.isActive && isAiEnabled && isMouseEnabled);
+            if (wantOn !== currentlyAll) {
+              await handleStartAllToggle();
+            }
+            updateBottomCaption("POWER", wantOn ? "Started Camera, AI & Mouse" : "Stopped Camera, AI & Mouse", true);
           } else if (action === "fullscreen_on") {
             document.body.classList.add("app-expanded");
             if (!document.fullscreenElement && document.documentElement.requestFullscreen) {

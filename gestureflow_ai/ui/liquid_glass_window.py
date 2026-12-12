@@ -935,11 +935,21 @@ class LiquidGlassWindow(DetectionWindow):
         wispr_tab = ttk.Frame(info_panel, style="GlassInner.TFrame")
         wispr_tab.columnconfigure(0, weight=1)
 
+        wispr_hdr = ttk.Frame(wispr_tab, style="GlassInner.TFrame")
+        wispr_hdr.grid(row=0, column=0, sticky="ew", pady=(0, 4))
+        wispr_hdr.columnconfigure(0, weight=1)
         ttk.Label(
-            wispr_tab,
+            wispr_hdr,
             text='OFFLINE VOICE ("ARISE" / "OPEN WISPR") & TRAY',
             style="InnerTitle.TLabel",
-        ).grid(row=0, column=0, sticky="w", pady=(0, 4))
+        ).grid(row=0, column=0, sticky="w")
+        self.voice_status_label = ttk.Label(
+            wispr_hdr,
+            text="● Voice Ready",
+            style="InnerActive.TLabel",
+            anchor="e",
+        )
+        self.voice_status_label.grid(row=0, column=1, sticky="e")
 
         voice_row = ttk.Frame(wispr_tab, style="GlassInner.TFrame")
         voice_row.grid(row=1, column=0, sticky="ew", pady=(0, 6))
@@ -1325,20 +1335,19 @@ class LiquidGlassWindow(DetectionWindow):
         self._select_info_tab("wispr")
         return card
 
-    def _toggle_all_power(self) -> None:
-        """Toggle Camera, Hand AI, and Virtual Mouse together (unified On/Off switch)."""
+    def _set_all_power(self, enable: bool) -> None:
+        """Turn Camera, Hand AI, and Virtual Mouse all ON or all OFF together."""
         cam_on = self.camera.snapshot().state == "on"
         ai_on = self.coordinator.is_enabled(DetectorKind.HAND)
         mouse_on = self.gesture_mouse.active
-        all_on = cam_on and ai_on and mouse_on
-        if all_on:
-            if self.gesture_mouse.active:
+        if not enable:
+            if mouse_on:
                 self._toggle_gesture_control()
-            if self.coordinator.is_enabled(DetectorKind.HAND):
+            if ai_on:
                 self._set_detector(self._hand_kind(), False)
-            if self.camera.snapshot().state == "on":
+            if cam_on:
                 self._toggle_camera()
-            self.power_all_button.configure_pill(text="Start All", variant="primary")
+            self.power_all_button.configure(text="Start All", variant="primary")
             self._set_camera_notice("Turned OFF Camera, Hand AI, and Mouse.")
         else:
             if not cam_on:
@@ -1347,8 +1356,15 @@ class LiquidGlassWindow(DetectionWindow):
                 self._set_detector(self._hand_kind(), True)
             if not mouse_on and self.camera.snapshot().state == "on":
                 self._toggle_gesture_control()
-            self.power_all_button.configure_pill(text="Stop All", variant="secondary")
+            self.power_all_button.configure(text="Stop All", variant="secondary")
             self._set_camera_notice("Started Camera, Hand AI, and Virtual Mouse.")
+
+    def _toggle_all_power(self) -> None:
+        """Toggle Camera, Hand AI, and Virtual Mouse together (unified On/Off switch)."""
+        cam_on = self.camera.snapshot().state == "on"
+        ai_on = self.coordinator.is_enabled(DetectorKind.HAND)
+        mouse_on = self.gesture_mouse.active
+        self._set_all_power(not (cam_on and ai_on and mouse_on))
 
     def _on_scroll_mode_select(self, mode_key: str) -> None:
         self.scroll_mode_var.set(mode_key)
@@ -1694,6 +1710,13 @@ class LiquidGlassWindow(DetectionWindow):
         self.voice_wake_switch.set(self._voice_wake_enabled)
         self.tray_voice.set_voice_enabled(self._voice_wake_enabled)
         state = "ON" if self._voice_wake_enabled else "OFF"
+        if hasattr(self, "voice_status_label"):
+            self._configure_cached(
+                "voice_status_lbl",
+                self.voice_status_label,
+                text="● Voice Ready" if self._voice_wake_enabled else "○ Voice Paused",
+                style="InnerActive.TLabel" if self._voice_wake_enabled else "InnerMuted.TLabel",
+            )
         self._set_camera_notice(
             f"Offline Voice Wake {state} ('arise' / 'shadow sleep' / 'open wispr' · Ctrl+Alt+A/S/W)."
         )
@@ -1939,9 +1962,25 @@ class LiquidGlassWindow(DetectionWindow):
                 self._set_camera_notice("GestureFlow AI brought to front.")
             for ev in self.tray_voice.poll_events():
                 if ev.kind == "status":
+                    if hasattr(self, "voice_status_label"):
+                        st_txt = (
+                            "● Vosk Active"
+                            if (ev.voice_available and ev.voice_listening)
+                            else ("○ Voice Paused" if ev.voice_available else f"⚠ {ev.reason or 'Mic N/A'}"[:24])
+                        )
+                        st_style = "InnerActive.TLabel" if (ev.voice_available and ev.voice_listening) else "InnerMuted.TLabel"
+                        self._configure_cached("voice_status_lbl", self.voice_status_label, text=st_txt, style=st_style)
                     if self._voice_wake_enabled and ev.voice_available is False and ev.reason:
                         self._set_camera_notice(f"System Tray ready · Voice note: {ev.reason}")
-                elif ev.kind == "wispr":
+                    continue
+                if ev.kind == "voice" and ev.action and ev.phrase and hasattr(self, "voice_status_label"):
+                    self._configure_cached(
+                        "voice_status_lbl",
+                        self.voice_status_label,
+                        text=f'● Heard "{ev.phrase[:18]}"',
+                        style="InnerActive.TLabel",
+                    )
+                if ev.kind == "wispr":
                     if ev.action == "open":
                         self._start_wispr_ui()
                     elif ev.action == "partial" and ev.text:
@@ -2012,6 +2051,16 @@ class LiquidGlassWindow(DetectionWindow):
                     self._set_mouse_enabled(False)
                 elif ev.action == "mouse_toggle":
                     self._set_mouse_enabled(None)
+                elif ev.action == "start_all":
+                    self._set_all_power(True)
+                elif ev.action == "stop_all":
+                    self._set_all_power(False)
+                elif ev.action == "voice_on":
+                    if not self._voice_wake_enabled:
+                        self._toggle_voice_wake()
+                elif ev.action == "voice_off":
+                    if self._voice_wake_enabled:
+                        self._toggle_voice_wake()
                 elif ev.action == "fullscreen_on":
                     self._set_fullscreen(True)
                 elif ev.action == "fullscreen_off":
@@ -2029,6 +2078,9 @@ class LiquidGlassWindow(DetectionWindow):
                 elif ev.action == "tab_tune":
                     self._restore_from_tray(to_mini=False)
                     self._select_info_tab("tune")
+                elif ev.action == "tab_privacy":
+                    self._restore_from_tray(to_mini=False)
+                    self._select_info_tab("privacy")
                 elif ev.action == "share_open":
                     self._restore_from_tray(to_mini=False)
                     self._open_device_share()

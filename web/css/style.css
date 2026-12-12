@@ -1277,7 +1277,61 @@ button.fps-pill:hover {
   box-shadow: 0 2px 12px rgba(0, 0, 0, 0.45), 0 0 10px rgba(255, 255, 255, 0.65);
 }
 
-@media (max-width: 900px), (pointer: coarse) {
+.quick-dock {
+  position: fixed;
+  left: 50%;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 52px);
+  transform: translateX(-50%);
+  z-index: 880;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: rgba(6, 12, 24, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  max-width: calc(100vw - 16px);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.quick-dock::-webkit-scrollbar {
+  display: none;
+}
+
+.quick-dock-btn {
+  flex-shrink: 0;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(15, 28, 48, 0.78);
+  color: #e2e8f0;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.quick-dock-btn.primary {
+  background: #22d3ee;
+  border-color: #22d3ee;
+  color: #050a14;
+}
+
+.quick-dock-btn.active {
+  background: rgba(52, 211, 153, 0.2);
+  border-color: #34d399;
+  color: #f8fafc;
+}
+
+.quick-dock-btn.danger {
+  background: rgba(248, 113, 113, 0.22);
+  border-color: #f87171;
+  color: #ffffff;
+}
+
+@media (max-width: 900px) {
   .app-header {
     left: 10px;
     right: 10px;
@@ -1293,7 +1347,7 @@ button.fps-pill:hover {
     order: 3;
     gap: 5px;
   }
-  /* Mobile main screen: keep ONLY On/Off Start, OpenWhispr Voice Commands, Camera Finder/Switch, and top-right Settings gear */
+  /* Narrow mobile screens keep clean header + Quick Dock holds Camera, AI, Mouse, FPS, OpenWhispr & Settings */
   #device-pill,
   #fps-pill,
   #btn-toggle-camera,
@@ -1311,9 +1365,12 @@ button.fps-pill:hover {
   #mini-hud-footer {
     display: none !important;
   }
+  .quick-dock {
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 12px);
+  }
   .camera-floating-window {
     right: 12px;
-    bottom: calc(env(safe-area-inset-bottom, 0px) + 18px);
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 64px);
     width: 220px;
   }
 }

@@ -1630,6 +1630,107 @@ class TestOfflineVoiceAndTray(unittest.TestCase):
         self.assertIn("btn-settings-fps", web_html)
         self.assertIn("btn-settings-privacy", web_html)
 
+    def test_enhanced_12_gesture_model_voice_hardening_and_multi_control_ui(self) -> None:
+        import numpy as np
+        from gestureflow_ai.hand_gesture_advanced import SUPPORTED_GESTURES
+        from gestureflow_ai.pose_classifier import (
+            FEATURE_DIM,
+            POSE_LABELS,
+            _load_weights,
+            extract_pose_features,
+            predict_trained_pose,
+        )
+        from gestureflow_ai.tray_and_voice import (
+            TrayVoiceController,
+            build_powershell_host_script,
+            build_vosk_command_grammar,
+        )
+        from scripts.train_gesture_classifier import _synth_hand
+
+        # 1. All 12 gestures supported end-to-end in tracker & 36-feature 3-layer neural classifier
+        self.assertEqual(FEATURE_DIM, 36)
+        self.assertEqual(len(POSE_LABELS), 12)
+        for g in ("THUMB TAP", "APP SWITCH", "POINTING", "PINCH", "OPEN HAND", "CLOSED FIST"):
+            self.assertIn(g, POSE_LABELS)
+            self.assertIn(g, SUPPORTED_GESTURES)
+
+        _load_weights.cache_clear()
+        rng = np.random.default_rng(1234)
+        for label in POSE_LABELS:
+            hits = 0
+            for _ in range(10):
+                img, world = _synth_hand(label, rng)
+                feats = extract_pose_features(img, world)
+                self.assertIsNotNone(feats)
+                self.assertEqual(len(feats), 36)
+                pred, conf = predict_trained_pose(img, world, min_confidence=0.60)
+                if pred == label and conf >= 0.60:
+                    hits += 1
+            self.assertGreaterEqual(hits, 9, f"Low neural accuracy for {label}: {hits}/10")
+
+        # 2. Voice anti-false-minimize + full control recognition across Desktop/Android/Web
+        for noisy in (
+            "i need a mini break today",
+            "going to sleep now goodnight",
+            "look at that dark shadow",
+            "the door is pretty close to the wall",
+        ):
+            self.assertIsNone(parse_voice_phrase(noisy, 0.95), f"Unexpected match on: {noisy}")
+
+        self.assertEqual(parse_voice_phrase("start ai", 0.88), "ai_on")
+        self.assertEqual(parse_voice_phrase("stop ai", 0.88), "ai_off")
+        self.assertEqual(parse_voice_phrase("start mouse", 0.88), "mouse_on")
+        self.assertEqual(parse_voice_phrase("stop mouse", 0.88), "mouse_off")
+        self.assertEqual(parse_voice_phrase("start all", 0.88), "start_all")
+        self.assertEqual(parse_voice_phrase("stop all", 0.88), "stop_all")
+        self.assertEqual(parse_voice_phrase("open privacy", 0.88), "tab_privacy")
+        self.assertEqual(parse_voice_phrase("mini view", 0.90), "mini")
+        self.assertEqual(parse_voice_phrase("shadow sleep", 0.90), "hide")
+
+        grammar = set(build_vosk_command_grammar())
+        for expected in ("start ai", "stop ai", "start all", "stop all", "open privacy"):
+            self.assertIn(expected, grammar)
+        for trap in ("shadow", "sleep", "mini", "minimize"):
+            self.assertNotIn(trap, grammar)
+
+        ctrl = TrayVoiceController(enabled=False)
+        self.assertGreaterEqual(ctrl.min_confidence, 0.50)
+        sapi_script = build_powershell_host_script(enable_voice=True, enable_sapi_engine=True)
+        self.assertNotIn("Add_SpeechRecognitionRejected", sapi_script)
+        self.assertIn('"CFGConfidenceRejectionThreshold", 52', sapi_script)
+
+        # 3. Desktop multi-control + live voice badge + Web/Android Quick Dock parity
+        root = tk.Tk()
+        root.geometry("1320x700+20+20")
+        configure_glass_style(root)
+        win = LiquidGlassWindow(root)
+        try:
+            win.pack(fill="both", expand=True)
+            root.update()
+            self.assertTrue(hasattr(win, "voice_status_label"))
+            with patch.object(win, "_toggle_camera") as mock_cam, patch.object(win, "_set_detector") as mock_ai:
+                with patch.object(win.camera, "snapshot", return_value=SimpleNamespace(state="off")):
+                    win._set_all_power(True)
+                    mock_cam.assert_called_once()
+                    mock_ai.assert_called_once()
+            for tkey in ("wispr", "tune", "gestures", "specs", "privacy"):
+                win._select_info_tab(tkey)
+                root.update()
+                self.assertLessEqual(
+                    win._hand_card.body.winfo_reqheight(),
+                    win._hand_card.winfo_height() - 10,
+                )
+        finally:
+            win._on_close()
+
+        app_root = get_app_root()
+        web_html = (app_root / "web" / "index.html").read_text(encoding="utf-8")
+        for dock_id in ("quick-dock", "btn-dock-start-all", "btn-dock-cam", "btn-dock-ai", "btn-dock-mouse", "btn-dock-fps", "btn-dock-wispr", "btn-dock-settings"):
+            self.assertIn(dock_id, web_html)
+        kt_main = (app_root / "mobile" / "android" / "app" / "src" / "main" / "java" / "com" / "gestureflow" / "ai" / "MainActivity.kt").read_text(encoding="utf-8")
+        for kt_sym in ("quickCamPill", "quickAiPill", "quickMousePill", "quickFpsPill", "headerVoiceChip"):
+            self.assertIn(kt_sym, kt_main)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -249,11 +249,18 @@
     if (/\b(?:switch on and switch off|switch on off|toggle)\s+(?:the\s+)?(?:mouse|cursor)\b/.test(clean)) {
       return "mouse_toggle";
     }
-    if (/\b(?:switch on|turn on|activate|enable)\s+(?:the\s+)?(?:mouse|cursor)\b|\b(?:mouse|cursor) on\b/.test(clean)) {
+    if (/\b(?:switch on|turn on|activate|enable|start)\s+(?:the\s+)?(?:mouse|cursor)\b|\b(?:mouse|cursor) on\b/.test(clean)) {
       return "mouse_on";
     }
-    if (/\b(?:switch off|turn off|deactivate|disable|close)\s+(?:the\s+)?(?:mouse|cursor)\b|\b(?:mouse|cursor)\s+(?:off|close)\b/.test(clean)) {
+    if (/\b(?:switch off|turn off|deactivate|disable|close|stop)\s+(?:the\s+)?(?:mouse|cursor)\b|\b(?:mouse|cursor)\s+(?:off|close)\b/.test(clean)) {
       return "mouse_off";
+    }
+
+    if (/\b(?:start|turn on|enable|activate)\s+(?:all|everything)\b/.test(clean)) {
+      return "start_all";
+    }
+    if (/\b(?:stop|turn off|disable|deactivate)\s+(?:all|everything)\b/.test(clean)) {
+      return "stop_all";
     }
 
     if (/\b(?:full\s*to\s*full\s*screen|full\s*screen|fullscreen)\b/.test(clean)) {
@@ -273,10 +280,10 @@
       return "repo_open";
     }
 
-    if (/\b(?:mini|minimize|mini view|mini viewer|gestureflow mini)\b/.test(clean)) {
+    if (/^(?:mini|minimize)$/.test(clean) || /\b(?:mini view|mini mode|mini viewer|minimize window|minimize gestureflow|gestureflow mini)\b/.test(clean)) {
       return "mini";
     }
-    if (/\b(?:shadow sleep|sleep|close|hide|gestureflow close)\b/.test(clean)) {
+    if (/^(?:close|hide|sleep)$/.test(clean) || /\b(?:shadow sleep|hide gestureflow|close gestureflow|close app|close window|hide app|hide window|go to tray)\b/.test(clean)) {
       return "hide";
     }
     if (/\b(?:arise|arises|a rise|uh rise|rise|arrive|arrived|her eyes|a rice|open|show|gestureflow arise|open gestureflow)\b/.test(clean)) {
@@ -438,8 +445,10 @@
         rec.onresult = (event) => {
           for (let i = event.resultIndex; i < event.results.length; i++) {
             const res = event.results[i];
-            const transcript = res && res[0] ? res[0].transcript : "";
-            this.handleTranscript(transcript, Boolean(res.isFinal));
+            const best = res && res[0] ? res[0] : null;
+            const transcript = best ? best.transcript : "";
+            const conf = best && typeof best.confidence === "number" ? best.confidence : 1.0;
+            this.handleTranscript(transcript, Boolean(res.isFinal), conf);
           }
         };
         rec.onerror = (err) => {
@@ -550,7 +559,7 @@
       }, 6000);
     }
 
-    handleTranscript(rawTranscript, isFinal = true) {
+    handleTranscript(rawTranscript, isFinal = true, confidence = 1.0) {
       if (!rawTranscript || !String(rawTranscript).trim()) return null;
 
       if (this.wisprOpen) {
@@ -572,10 +581,14 @@
         return "wispr_dictation";
       }
 
+      if (isFinal && typeof confidence === "number" && confidence > 0 && confidence < 0.56) {
+        return null;
+      }
+
       const norm = normalizeVoicePhrase(rawTranscript);
       if (
         !isFinal &&
-        /^(?:open|close|exit|full|full\s+to|enable|disable|switch(?:\s+(?:on|off)(?:\s+and(?:\s+switch)?(?:\s+off)?)?)?|turn(?:\s+(?:on|off))?|activate|deactivate|select(?:\s+the)?(?:\s+camera(?:\s+number)?)?|camera(?:\s+number)?|gesture|gestureflow)$/.test(
+        /^(?:open|close|exit|mini|minimize|sleep|shadow|full|full\s+to|enable|disable|switch(?:\s+(?:on|off)(?:\s+and(?:\s+switch)?(?:\s+off)?)?)?|turn(?:\s+(?:on|off))?|start|stop|activate|deactivate|select(?:\s+the)?(?:\s+camera(?:\s+number)?)?|camera(?:\s+number)?|gesture|gestureflow)$/.test(
           norm
         )
       ) {
@@ -584,6 +597,9 @@
 
       const cmd = parseVoiceCommand(rawTranscript);
       if (!cmd) return null;
+      if (!isFinal && (cmd === "mini" || cmd === "hide" || cmd === "exit")) {
+        return null;
+      }
 
       const now = performance.now();
       if (cmd === this.lastActionKey && now - this.lastActionAt < 900) {

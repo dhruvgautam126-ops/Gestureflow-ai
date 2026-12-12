@@ -2,7 +2,8 @@
 
 Synthesizes anatomically realistic 3D hand poses with full 3D SO(3) tilts,
 finger articulation variance, camera-scale jitter, and sensor noise across all
-10 distinct gesture classes, trains a 2-layer MLP (26 -> 48 -> 10) with AdamW,
+12 distinct gesture classes (including THUMB TAP and APP SWITCH), trains a
+3-layer MLP (36 -> 80 -> 40 -> 12) with AdamW + cosine schedule + label smoothing,
 evaluates held-out validation accuracy & per-class metrics, and exports weights to
 ``models/gesture/pose_classifier.npz``.
 """
@@ -54,6 +55,8 @@ def _synth_hand(label: str, rng: np.random.Generator) -> tuple[np.ndarray, np.nd
         "OK SIGN": [False, True, True, True],
         "POINTING": [True, False, False, False],
         "PINCH": [False, False, False, False],
+        "THUMB TAP": [True, False, False, False],
+        "APP SWITCH": [True, True, True, True],
     }[label]
 
     seg_lens = np.array([0.36, 0.28, 0.24]) * palm_len
@@ -61,7 +64,7 @@ def _synth_hand(label: str, rng: np.random.Generator) -> tuple[np.ndarray, np.nd
     for idx, mcp in enumerate(finger_roots):
         mx, my = knuckle_x[idx], knuckle_y[idx]
         world[mcp] = [mx, my, rng.normal(0.0, 0.002)]
-        splay = (idx - 1.5) * rng.uniform(0.04, 0.12)
+        splay = (idx - 1.5) * rng.uniform(0.04, 0.14)
         if idx == 0 and label in ("PINCH", "OK SIGN"):
             # Curve index toward thumb pinch target cleanly
             l1, l2, l3 = seg_lens
@@ -70,13 +73,13 @@ def _synth_hand(label: str, rng: np.random.Generator) -> tuple[np.ndarray, np.nd
             tip = dip + np.array([0.03 * scale, -0.05 * l3, -0.75 * l3])
             world[6], world[7], world[8] = pip, dip, tip
         elif ext_flags[idx]:
-            bend1 = rng.uniform(-0.22, 0.24)
-            bend2 = rng.uniform(-0.18, 0.20)
+            bend1 = rng.uniform(-0.20, 0.24)
+            bend2 = rng.uniform(-0.18, 0.22)
             pos = world[mcp].copy()
             for j, l in enumerate(seg_lens):
                 ang = bend1 * (j + 1)
                 step = np.array(
-                    [math.sin(splay) * l, math.cos(ang) * l, math.sin(bend2) * l * 0.45],
+                    [math.sin(splay) * l, math.cos(ang) * l, math.sin(bend2) * l * 0.42],
                     dtype=np.float64,
                 )
                 pos = pos + step
@@ -105,7 +108,17 @@ def _synth_hand(label: str, rng: np.random.Generator) -> tuple[np.ndarray, np.nd
         world[2] = world[1] + np.array([-0.22 * scale, 0.32 * palm_len, -0.15 * scale])
         world[3] = 0.5 * (world[2] + target) + np.array([-0.08 * scale, 0.05 * scale, 0.0])
         world[4] = target
-    elif label in ("THUMBS UP", "SHAKA"):
+    elif label == "THUMB TAP":
+        # Tap along the side/shaft of the index finger (PIP..DIP span, t in [0.20, 0.72])
+        t_pos = rng.uniform(0.18, 0.72)
+        shaft_target = world[6] * (1.0 - t_pos) + world[7] * t_pos
+        target = shaft_target + np.array(
+            [rng.uniform(-0.18, 0.05) * scale, rng.uniform(-0.06, 0.06) * scale, rng.uniform(0.04, 0.20) * scale]
+        )
+        world[2] = world[1] + np.array([-0.14 * scale, 0.30 * palm_len, 0.08 * scale])
+        world[3] = 0.5 * (world[2] + target) + np.array([-0.06 * scale, 0.08 * scale, 0.06 * scale])
+        world[4] = target
+    elif label in ("THUMBS UP", "SHAKA", "APP SWITCH"):
         world[2] = world[1] + np.array([-0.28 * scale, 0.30 * palm_len, 0.0])
         world[3] = world[2] + np.array([-0.18 * scale, 0.32 * palm_len, 0.0])
         world[4] = world[3] + np.array([-0.10 * scale, 0.34 * palm_len, 0.0])
@@ -114,15 +127,15 @@ def _synth_hand(label: str, rng: np.random.Generator) -> tuple[np.ndarray, np.nd
         world[3] = world[2] + np.array([-0.26 * scale, 0.24 * palm_len, 0.0])
         world[4] = world[3] + np.array([-0.22 * scale, 0.22 * palm_len, 0.0])
     elif label in ("POINTING", "PEACE", "THREE FINGERS", "ROCK ON"):
-        # Allow relaxed or tucked or moderately out thumb
+        # Allow relaxed or tucked or moderately out thumb (but kept away from index shaft on POINTING)
         if rng.random() < 0.5:
-            world[2] = world[1] + np.array([-0.14 * scale, 0.24 * palm_len, 0.16 * scale])
-            world[3] = world[2] + np.array([0.14 * scale, 0.18 * palm_len, 0.22 * scale])
-            world[4] = world[3] + np.array([0.18 * scale, 0.06 * palm_len, 0.18 * scale])
+            world[2] = world[1] + np.array([-0.18 * scale, 0.22 * palm_len, 0.14 * scale])
+            world[3] = world[2] + np.array([0.08 * scale, 0.12 * palm_len, 0.22 * scale])
+            world[4] = world[3] + np.array([0.14 * scale, 0.02 * palm_len, 0.20 * scale])
         else:
-            world[2] = world[1] + np.array([-0.22 * scale, 0.24 * palm_len, 0.05 * scale])
-            world[3] = world[2] + np.array([-0.14 * scale, 0.24 * palm_len, 0.05 * scale])
-            world[4] = world[3] + np.array([-0.08 * scale, 0.20 * palm_len, 0.05 * scale])
+            world[2] = world[1] + np.array([-0.28 * scale, 0.24 * palm_len, 0.05 * scale])
+            world[3] = world[2] + np.array([-0.20 * scale, 0.24 * palm_len, 0.05 * scale])
+            world[4] = world[3] + np.array([-0.14 * scale, 0.18 * palm_len, 0.05 * scale])
     else:  # CLOSED FIST
         world[2] = world[1] + np.array([0.05 * scale, 0.25 * palm_len, 0.22 * scale])
         world[3] = world[2] + np.array([0.22 * scale, 0.16 * palm_len, 0.16 * scale])
@@ -135,6 +148,14 @@ def _synth_hand(label: str, rng: np.random.Generator) -> tuple[np.ndarray, np.nd
             rng.uniform(-0.85, 0.85),
             rng.uniform(-0.42, 0.42),
         )
+    elif label == "APP SWITCH":
+        # Vertical sideways blade hand rotated ~75-105 deg in Z (pointing sideways/forward) + thumb up
+        side_sign = -1.0 if rng.random() < 0.5 else 1.0
+        rot = _rotation_matrix(
+            rng.uniform(-0.25, 0.25),
+            side_sign * rng.uniform(0.95, 1.42),
+            side_sign * rng.uniform(1.18, 1.62),
+        )
     else:
         rot = _rotation_matrix(
             rng.uniform(-0.65, 0.65),
@@ -142,7 +163,7 @@ def _synth_hand(label: str, rng: np.random.Generator) -> tuple[np.ndarray, np.nd
             rng.uniform(-0.65, 0.65),
         )
     world = world @ rot.T
-    world += rng.normal(0.0, 0.048 * scale, size=world.shape)
+    world += rng.normal(0.0, 0.045 * scale, size=world.shape)
 
     # Project onto [0, 1] webcam image plane (y increases downward)
     center_xy = rng.uniform(0.20, 0.80, size=2)
@@ -171,9 +192,9 @@ def _build_dataset(samples_per_class: int, seed: int):
 
 
 def train_and_evaluate() -> None:
-    print("Building 3D articulated training (30,000 samples) and validation (6,000 samples) sets...")
-    X_train, y_train = _build_dataset(3000, seed=42)
-    X_val, y_val = _build_dataset(600, seed=99)
+    print("Building 12-class 3D articulated training (48,000 samples) and validation (9,600 samples) sets...")
+    X_train, y_train = _build_dataset(4000, seed=42)
+    X_val, y_val = _build_dataset(800, seed=99)
 
     mean = X_train.mean(axis=0)
     std = np.maximum(X_train.std(axis=0), 1e-4)
@@ -182,20 +203,23 @@ def train_and_evaluate() -> None:
 
     rng = np.random.default_rng(7)
     n_classes = len(POSE_LABELS)
-    hidden = 48
-    w1 = (rng.normal(0.0, math.sqrt(2.0 / FEATURE_DIM), size=(FEATURE_DIM, hidden))).astype(np.float32)
-    b1 = np.zeros(hidden, dtype=np.float32)
-    w2 = (rng.normal(0.0, math.sqrt(2.0 / hidden), size=(hidden, n_classes))).astype(np.float32)
-    b2 = np.zeros(n_classes, dtype=np.float32)
+    h1_dim, h2_dim = 80, 40
+    w1 = (rng.normal(0.0, math.sqrt(2.0 / FEATURE_DIM), size=(FEATURE_DIM, h1_dim))).astype(np.float32)
+    b1 = np.zeros(h1_dim, dtype=np.float32)
+    w2 = (rng.normal(0.0, math.sqrt(2.0 / h1_dim), size=(h1_dim, h2_dim))).astype(np.float32)
+    b2 = np.zeros(h2_dim, dtype=np.float32)
+    w3 = (rng.normal(0.0, math.sqrt(2.0 / h2_dim), size=(h2_dim, n_classes))).astype(np.float32)
+    b3 = np.zeros(n_classes, dtype=np.float32)
 
-    params = [w1, b1, w2, b2]
+    params = [w1, b1, w2, b2, w3, b3]
     m_states = [np.zeros_like(p) for p in params]
     v_states = [np.zeros_like(p) for p in params]
 
-    epochs = 65
+    epochs = 75
     batch_size = 256
-    lr_base = 0.0045
+    lr_base = 0.0042
     weight_decay = 1e-4
+    label_smoothing = 0.04
     step = 0
 
     for epoch in range(1, epochs + 1):
@@ -208,33 +232,39 @@ def train_and_evaluate() -> None:
 
             z1 = xb @ w1 + b1
             h1 = np.maximum(0.0, z1)
-            logits = h1 @ w2 + b2
+            z2 = h1 @ w2 + b2
+            h2 = np.maximum(0.0, z2)
+            logits = h2 @ w3 + b3
             logits -= logits.max(axis=1, keepdims=True)
             exp = np.exp(logits)
             probs = exp / exp.sum(axis=1, keepdims=True)
 
-            dlogits = probs.copy()
-            dlogits[np.arange(len(yb)), yb] -= 1.0
-            dlogits /= float(len(yb))
+            target_dist = np.full_like(probs, label_smoothing / float(n_classes))
+            target_dist[np.arange(len(yb)), yb] += 1.0 - label_smoothing
+            dlogits = (probs - target_dist) / float(len(yb))
 
-            gw2 = h1.T @ dlogits + weight_decay * w2
-            gb2 = dlogits.sum(axis=0)
-            dh1 = dlogits @ w2.T
+            gw3 = h2.T @ dlogits + weight_decay * w3
+            gb3 = dlogits.sum(axis=0)
+            dh2 = dlogits @ w3.T
+            dz2 = dh2 * (z2 > 0)
+            gw2 = h1.T @ dz2 + weight_decay * w2
+            gb2 = dz2.sum(axis=0)
+            dh1 = dz2 @ w2.T
             dz1 = dh1 * (z1 > 0)
             gw1 = xb.T @ dz1 + weight_decay * w1
             gb1 = dz1.sum(axis=0)
 
-            for i, (p, g) in enumerate(zip(params, (gw1, gb1, gw2, gb2))):
+            for i, (p, g) in enumerate(zip(params, (gw1, gb1, gw2, gb2, gw3, gb3))):
                 m_states[i] = 0.9 * m_states[i] + 0.1 * g
                 v_states[i] = 0.999 * v_states[i] + 0.001 * (g * g)
                 m_hat = m_states[i] / (1.0 - 0.9 ** step)
                 v_hat = v_states[i] / (1.0 - 0.999 ** step)
                 p -= lr * m_hat / (np.sqrt(v_hat) + 1e-8)
 
-        if epoch in (1, 15, 30, 50, epochs):
-            z1v = X_va @ w1 + b1
-            h1v = np.maximum(0.0, z1v)
-            pred = np.argmax(h1v @ w2 + b2, axis=1)
+        if epoch in (1, 15, 35, 55, epochs):
+            h1v = np.maximum(0.0, X_va @ w1 + b1)
+            h2v = np.maximum(0.0, h1v @ w2 + b2)
+            pred = np.argmax(h2v @ w3 + b3, axis=1)
             acc = float(np.mean(pred == y_val)) * 100.0
             print(f"Epoch {epoch:2d}/{epochs} | Val Accuracy: {acc:.2f}%")
 
@@ -242,12 +272,16 @@ def train_and_evaluate() -> None:
     t0 = time.perf_counter()
     for _ in range(1000):
         x0 = X_va[0]
-        _ = np.argmax(np.maximum(0.0, x0 @ w1 + b1) @ w2 + b2)
+        h1_0 = np.maximum(0.0, x0 @ w1 + b1)
+        h2_0 = np.maximum(0.0, h1_0 @ w2 + b2)
+        _ = np.argmax(h2_0 @ w3 + b3)
     us_per_hand = (time.perf_counter() - t0) * 1000.0  # us
 
-    pred_final = np.argmax(np.maximum(0.0, X_va @ w1 + b1) @ w2 + b2, axis=1)
+    h1v_f = np.maximum(0.0, X_va @ w1 + b1)
+    h2v_f = np.maximum(0.0, h1v_f @ w2 + b2)
+    pred_final = np.argmax(h2v_f @ w3 + b3, axis=1)
     overall_acc = float(np.mean(pred_final == y_val)) * 100.0
-    print(f"\nHeld-Out Accuracy (5,000 samples): {overall_acc:.2f}% | Latency: {us_per_hand:.2f} us/hand")
+    print(f"\nHeld-Out Accuracy (9,600 samples): {overall_acc:.2f}% | Latency: {us_per_hand:.2f} us/hand")
     for ci, cname in enumerate(POSE_LABELS):
         mask = y_val == ci
         c_acc = float(np.mean(pred_final[mask] == y_val[mask])) * 100.0
@@ -262,6 +296,8 @@ def train_and_evaluate() -> None:
         b1=b1,
         w2=w2,
         b2=b2,
+        w3=w3,
+        b3=b3,
         labels=np.asarray(POSE_LABELS),
     )
     print(f"\nSaved trained pose weights to {MODEL_OUT} ({MODEL_OUT.stat().st_size} bytes).")

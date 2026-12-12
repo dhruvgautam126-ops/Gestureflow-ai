@@ -398,6 +398,7 @@ class GestureEngine {
   isFingerExtended(lm, tipIdx, pipIdx, mcpIdx) {
     const tip = lm[tipIdx];
     const pip = lm[pipIdx];
+    const dip = lm[tipIdx - 1];
     const mcp = lm[mcpIdx];
     const wrist = lm[0];
 
@@ -411,9 +412,21 @@ class GestureEngine {
     const mag2 = Math.hypot(v2x, v2y, v2z) || 1e-6;
     const cosAngle = (v1x * v2x + v1y * v2y + v1z * v2z) / (mag1 * mag2);
 
+    const dipCos = (() => {
+      const a1x = pip.x - dip.x;
+      const a1y = pip.y - dip.y;
+      const a1z = (pip.z || 0) - (dip.z || 0);
+      const a2x = tip.x - dip.x;
+      const a2y = tip.y - dip.y;
+      const a2z = (tip.z || 0) - (dip.z || 0);
+      const am1 = Math.hypot(a1x, a1y, a1z) || 1e-6;
+      const am2 = Math.hypot(a2x, a2y, a2z) || 1e-6;
+      return -(a1x * a2x + a1y * a2y + a1z * a2z) / (am1 * am2);
+    })();
+
     const dTip = Math.hypot(tip.x - wrist.x, tip.y - wrist.y, (tip.z || 0) - (wrist.z || 0));
     const dPip = Math.hypot(pip.x - wrist.x, pip.y - wrist.y, (pip.z || 0) - (wrist.z || 0));
-    return dTip > dPip * 1.04 && cosAngle > 0.28;
+    return dTip > dPip * 1.04 && cosAngle > 0.25 && dipCos > 0.15;
   }
 
   isThumbExtended(lm, pts3d, palmWidth) {

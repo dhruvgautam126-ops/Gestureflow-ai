@@ -86,6 +86,8 @@ SUPPORTED_GESTURES = (
     "OK SIGN",
     "POINTING",
     "PINCH",
+    "THUMB TAP",
+    "APP SWITCH",
     UNKNOWN,
 )
 
@@ -856,13 +858,13 @@ def _classify_3d_hand_pose(
         thumb_vertical_up = dy <= -0.05 and abs(dx) <= abs(dy) * 1.15
         if thumb_out and (neural_label == "THUMBS UP" or thumb_vertical_up):
             return "THUMBS UP"
-        if neural_label == "CLOSED FIST" or (not thumb_out and thumb_palm <= 0.80):
+        if neural_label == "CLOSED FIST" or (not thumb_out and thumb_palm <= 0.84):
             return "CLOSED FIST"
 
-    trained_label, _conf = predict_trained_pose(
+    trained_label, conf = predict_trained_pose(
         image,
         world,
-        min_confidence=0.68,
+        min_confidence=0.60,
     )
     if trained_label is not None:
         return trained_label

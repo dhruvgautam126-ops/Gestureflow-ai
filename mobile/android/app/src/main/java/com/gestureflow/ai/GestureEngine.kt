@@ -151,6 +151,8 @@ class GestureEngine(
     private var dwellStartedAt: Long = 0L
     private var dwellFired: Boolean = false
     private var smoothedLandmarks: MutableList<Pair<Float, Float>>? = null
+    private val gestureVoteHistory = ArrayDeque<String>()
+    private var stableGestureLabel: String = "UNKNOWN"
     private var fpsFrameCount: Int = 0
     private var fpsWindowStart: Long = SystemClock.uptimeMillis()
     private var currentFps: Float = 0f
@@ -430,6 +432,8 @@ class GestureEngine(
             lastPalmY = null
             appSwitchHits = 0
             appSwitchAnchorX = null
+            gestureVoteHistory.clear()
+            stableGestureLabel = "UNKNOWN"
             listener.onGestureFrame(
                 hands = emptyList(),
                 primaryGesture = "UNKNOWN",
@@ -717,87 +721,171 @@ class GestureEngine(
         return prev
     }
 
+    private fun isFingerExtended3D(
+        lms: List<NormalizedLandmark>,
+        mcpIdx: Int,
+        pipIdx: Int,
+        dipIdx: Int,
+        tipIdx: Int,
+    ): Boolean {
+        val wrist = lms[0]
+        val mcp = lms[mcpIdx]
+        val pip = lms[pipIdx]
+        val tip = lms[tipIdx]
+
+        val v1x = pip.x() - mcp.x()
+        val v1y = pip.y() - mcp.y()
+        val v1z = pip.z() - mcp.z()
+        val v2x = tip.x() - pip.x()
+        val v2y = tip.y() - pip.y()
+        val v2z = tip.z() - pip.z()
+        val m1 = kotlin.math.sqrt(v1x * v1x + v1y * v1y + v1z * v1z).coerceAtLeast(1e-5f)
+        val m2 = kotlin.math.sqrt(v2x * v2x + v2y * v2y + v2z * v2z).coerceAtLeast(1e-5f)
+        val cosStraight = (v1x * v2x + v1y * v2y + v1z * v2z) / (m1 * m2)
+
+        val dTip = kotlin.math.sqrt(
+            (tip.x() - wrist.x()) * (tip.x() - wrist.x()) +
+                (tip.y() - wrist.y()) * (tip.y() - wrist.y()) +
+                (tip.z() - wrist.z()) * (tip.z() - wrist.z())
+        )
+        val dPip = kotlin.math.sqrt(
+            (pip.x() - wrist.x()) * (pip.x() - wrist.x()) +
+                (pip.y() - wrist.y()) * (pip.y() - wrist.y()) +
+                (pip.z() - wrist.z()) * (pip.z() - wrist.z())
+        )
+        return dTip > dPip * 1.04f && cosStraight > 0.28f
+    }
+
+    private fun pointSegDist2D(
+        px: Float, py: Float,
+        ax: Float, ay: Float,
+        bx: Float, by: Float,
+    ): Pair<Float, Float> {
+        val sx = bx - ax
+        val sy = by - ay
+        val lenSq = sx * sx + sy * sy
+        if (lenSq < 1e-8f) return hypot(px - ax, py - ay) to 0f
+        val t = (((px - ax) * sx + (py - ay) * sy) / lenSq).coerceIn(0f, 1f)
+        return hypot(px - (ax + t * sx), py - (ay + t * sy)) to t
+    }
+
+    private fun stabilizeGesture(rawGesture: String): String {
+        gestureVoteHistory.addLast(rawGesture)
+        while (gestureVoteHistory.size > 4) gestureVoteHistory.removeFirst()
+        if (rawGesture == "POINTING" || rawGesture == "PINCH" || rawGesture == "THUMB TAP" || rawGesture == "APP SWITCH") {
+            stableGestureLabel = rawGesture
+            return rawGesture
+        }
+        val counts = HashMap<String, Int>()
+        for (g in gestureVoteHistory) {
+            counts[g] = (counts[g] ?: 0) + 1
+        }
+        val best = counts.maxByOrNull { it.value }
+        if (best != null && best.value >= 2) {
+            stableGestureLabel = best.key
+        }
+        return if (stableGestureLabel != "UNKNOWN") stableGestureLabel else rawGesture
+    }
+
     private fun classifyGesture(
         lms: List<NormalizedLandmark>,
         cannedName: String,
     ): Triple<String, String, Float> {
-        val indexUp = lms[8].y() < lms[6].y() - 0.02f
-        val middleUp = lms[12].y() < lms[10].y() - 0.02f
-        val ringUp = lms[16].y() < lms[14].y() - 0.02f
-        val pinkyUp = lms[20].y() < lms[18].y() - 0.02f
-        val thumbIndexDist = hypot(lms[4].x() - lms[8].x(), lms[4].y() - lms[8].y())
+        val indexUp = isFingerExtended3D(lms, 5, 6, 7, 8)
+        val middleUp = isFingerExtended3D(lms, 9, 10, 11, 12)
+        val ringUp = isFingerExtended3D(lms, 13, 14, 15, 16)
+        val pinkyUp = isFingerExtended3D(lms, 17, 18, 19, 20)
+        val palmWidth3d = kotlin.math.sqrt(
+            (lms[5].x() - lms[17].x()) * (lms[5].x() - lms[17].x()) +
+                (lms[5].y() - lms[17].y()) * (lms[5].y() - lms[17].y()) +
+                (lms[5].z() - lms[17].z()) * (lms[5].z() - lms[17].z())
+        ).coerceAtLeast(0.05f)
+        val thumbIndexDist = kotlin.math.sqrt(
+            (lms[4].x() - lms[8].x()) * (lms[4].x() - lms[8].x()) +
+                (lms[4].y() - lms[8].y()) * (lms[4].y() - lms[8].y()) +
+                (lms[4].z() - lms[8].z()) * (lms[4].z() - lms[8].z())
+        )
         val thumbIndexPipDist = hypot(lms[4].x() - lms[6].x(), lms[4].y() - lms[6].y())
-        val thumbIndexDipDist = hypot(lms[4].x() - lms[7].x(), lms[4].y() - lms[7].y())
         val palmScale = hypot(lms[0].x() - lms[9].x(), lms[0].y() - lms[9].y()).coerceAtLeast(0.08f)
-        val normPinch = thumbIndexDist / (palmScale * 2.2f)
-        val tipGapRatio = thumbIndexDist / palmScale
-        val thumbOnShaft = indexUp &&
-            minOf(thumbIndexPipDist, thumbIndexDipDist) < thumbIndexDist * 0.92f &&
-            tipGapRatio > 0.22f
-        val thumbOut = hypot(lms[4].x() - lms[17].x(), lms[4].y() - lms[17].y()) > palmScale * 1.15f &&
-            hypot(lms[4].x() - lms[5].x(), lms[4].y() - lms[5].y()) > palmScale * 0.55f
+        val palm2d = hypot(lms[5].x() - lms[17].x(), lms[5].y() - lms[17].y()).coerceAtLeast(0.04f)
+        val normPinch = thumbIndexDist / (palmWidth3d * 2.25f)
+        val (segDist, segT) = pointSegDist2D(
+            lms[4].x(), lms[4].y(),
+            lms[6].x(), lms[6].y(),
+            lms[8].x(), lms[8].y(),
+        )
+        val closerShaft = hypot(lms[4].x() - lms[7].x(), lms[4].y() - lms[7].y()) <=
+            hypot(lms[4].x() - lms[9].x(), lms[4].y() - lms[9].y()) * 1.15f
+        val thumbOnShaft = indexUp && (
+            (segDist / palm2d <= 0.34f && segT >= 0.12f && segT <= 0.88f && closerShaft) ||
+                thumbIndexPipDist < palmScale * 0.44f
+            )
+        val thumbOut = hypot(lms[4].x() - lms[17].x(), lms[4].y() - lms[17].y()) > palmWidth3d * 0.95f &&
+            hypot(lms[4].x() - lms[5].x(), lms[4].y() - lms[5].y()) > palmWidth3d * 0.46f
         val countUp = listOf(indexUp, middleUp, ringUp, pinkyUp).count { it }
 
-        // Exact Desktop 12-gesture classification (no mobile-only gestures)
-        if (normPinch < 0.24f && middleUp && ringUp && pinkyUp) {
-            return Triple("OK SIGN", "Mute Audio", normPinch)
-        }
-        if (normPinch < 0.23f && !middleUp && !ringUp && !pinkyUp && !thumbOnShaft) {
-            return Triple("PINCH", "Drag / Tip Click", normPinch)
-        }
+        val actionLabels = mapOf(
+            "OK SIGN" to "Mute Audio",
+            "PINCH" to "Drag / Tip Click",
+            "APP SWITCH" to "Switch Apps (L/R)",
+            "OPEN HAND" to "1-Slide / Scroll",
+            "THREE FINGERS" to "Middle Click",
+            "PEACE" to "Right Click (V)",
+            "ROCK ON" to "Double Click",
+            "SHAKA" to "Play / Pause",
+            "THUMB TAP" to "Left Click (Tap 1st)",
+            "POINTING" to "Aim (Palm Anchor)",
+            "THUMBS UP" to "Left Click (Alt)",
+            "CLOSED FIST" to "Lock Cursor",
+            "UNKNOWN" to "Form Clear Gesture",
+        )
 
-        // Vertical sideways blade palm (4 fingers + thumb up) -> APP SWITCH
-        if (indexUp && middleUp && ringUp && pinkyUp && thumbOut) {
-            val thumbBladeUp = lms[4].y() <= lms[2].y() - 0.04f && lms[4].y() <= lms[5].y() - 0.04f
+        var raw = "UNKNOWN"
+        // Exact Desktop 12-gesture classification (orientation-invariant 3D joint geometry)
+        if (normPinch < 0.24f && middleUp && ringUp && pinkyUp) {
+            raw = "OK SIGN"
+        } else if (normPinch < 0.23f && !middleUp && !ringUp && !pinkyUp && !thumbOnShaft) {
+            raw = "PINCH"
+        } else if (indexUp && middleUp && ringUp && pinkyUp && thumbOut) {
+            val thumbBladeUp = lms[4].y() <= lms[2].y() - 0.035f && lms[4].y() <= lms[5].y() - 0.035f
             val knuckleDy = lms[17].y() - lms[5].y()
             val knuckleDx = abs(lms[17].x() - lms[5].x())
-            val knucklesVertical = knuckleDy >= maxOf(0.05f, knuckleDx * 1.15f)
-            if (thumbBladeUp && knucklesVertical) {
-                return Triple("APP SWITCH", "Switch Apps (L/R)", normPinch)
+            val knucklesVertical = knuckleDy >= maxOf(0.045f, knuckleDx * 1.12f)
+            raw = if (thumbBladeUp && knucklesVertical) "APP SWITCH" else "OPEN HAND"
+        } else if (indexUp && middleUp && ringUp && pinkyUp) {
+            raw = "OPEN HAND"
+        } else if (indexUp && middleUp && ringUp && !pinkyUp) {
+            raw = "THREE FINGERS"
+        } else if (indexUp && middleUp && !ringUp && !pinkyUp) {
+            raw = "PEACE"
+        } else if (indexUp && !middleUp && !ringUp && pinkyUp) {
+            raw = "ROCK ON"
+        } else if (!indexUp && !middleUp && !ringUp && pinkyUp && thumbOut) {
+            raw = "SHAKA"
+        } else if (indexUp && !middleUp && !ringUp && !pinkyUp && thumbOnShaft) {
+            raw = "THUMB TAP"
+        } else if (indexUp && !middleUp && !ringUp && !pinkyUp) {
+            raw = "POINTING"
+        } else if (countUp == 0 && thumbOut && lms[4].y() < lms[3].y() - 0.030f && lms[4].y() < lms[5].y() - 0.015f) {
+            raw = "THUMBS UP"
+        } else {
+            val mappedCanned = when (cannedName) {
+                "Closed_Fist" -> "CLOSED FIST"
+                "Open_Palm" -> "OPEN HAND"
+                "Pointing_Up" -> "POINTING"
+                "Thumb_Up" -> "THUMBS UP"
+                "Victory" -> "PEACE"
+                "ILoveYou" -> "ROCK ON"
+                else -> null
             }
-            return Triple("OPEN HAND", "1-Slide / Scroll", normPinch)
-        }
-        if (indexUp && middleUp && ringUp && pinkyUp) {
-            return Triple("OPEN HAND", "1-Slide / Scroll", normPinch)
-        }
-        if (indexUp && middleUp && ringUp && !pinkyUp) {
-            return Triple("THREE FINGERS", "Middle Click", normPinch)
-        }
-        if (indexUp && middleUp && !ringUp && !pinkyUp) {
-            return Triple("PEACE", "Right Click (V)", normPinch)
-        }
-        if (indexUp && !middleUp && !ringUp && pinkyUp) {
-            return Triple("ROCK ON", "Double Click", normPinch)
-        }
-        if (!indexUp && !middleUp && !ringUp && pinkyUp && thumbOut) {
-            return Triple("SHAKA", "Play / Pause", normPinch)
-        }
-        if (indexUp && !middleUp && !ringUp && !pinkyUp && (thumbIndexPipDist < palmScale * 0.45f || thumbOnShaft)) {
-            return Triple("THUMB TAP", "Left Click (Tap 1st)", normPinch)
-        }
-        if (indexUp && !middleUp && !ringUp && !pinkyUp) {
-            return Triple("POINTING", "Aim (Palm Anchor)", normPinch)
-        }
-        if (countUp == 0 && thumbOut && lms[4].y() < lms[3].y() - 0.032f && lms[4].y() < lms[5].y() - 0.015f) {
-            return Triple("THUMBS UP", "Left Click (Alt)", normPinch)
+            if (mappedCanned != null) {
+                raw = mappedCanned
+            } else if (countUp == 0) {
+                raw = "CLOSED FIST"
+            }
         }
 
-        val mappedCanned = when (cannedName) {
-            "Closed_Fist" -> "CLOSED FIST" to "Lock Cursor"
-            "Open_Palm" -> "OPEN HAND" to "1-Slide / Scroll"
-            "Pointing_Up" -> "POINTING" to "Aim (Palm Anchor)"
-            "Thumb_Up" -> "THUMBS UP" to "Left Click (Alt)"
-            "Victory" -> "PEACE" to "Right Click (V)"
-            "ILoveYou" -> "ROCK ON" to "Double Click"
-            else -> null
-        }
-        if (mappedCanned != null) {
-            return Triple(mappedCanned.first, mappedCanned.second, normPinch)
-        }
-
-        return when {
-            countUp == 0 -> Triple("CLOSED FIST", "Lock Cursor", normPinch)
-            else -> Triple("UNKNOWN", "Form Clear Gesture", normPinch)
-        }
+        val finalGesture = stabilizeGesture(raw)
+        return Triple(finalGesture, actionLabels[finalGesture] ?: "Form Clear Gesture", normPinch)
     }
 }

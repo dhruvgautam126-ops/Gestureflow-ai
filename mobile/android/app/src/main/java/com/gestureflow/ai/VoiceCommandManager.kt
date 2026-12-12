@@ -79,13 +79,13 @@ class VoiceCommandManager(
         "arise", "arise now", "open", "open app",
         "gesture flow arise", "arise gesture flow", "gesture flow open", "open gesture flow", "show gesture flow",
         "wake up", "wake up gesture flow",
-        "shadow", "shadow sleep", "sleep", "close", "close app", "close window", "close the window",
+        "shadow sleep", "close app", "close window", "close the window",
         "hide app", "hide window", "go to tray",
         "gesture flow shadow sleep", "gesture flow sleep", "gesture flow close",
         "close gesture flow", "close the gesture flow", "hide gesture flow", "gesture flow hide",
-        "mini", "mini view", "mini mode", "go mini", "open mini",
+        "mini view", "mini mode", "go mini", "open mini",
         "gesture flow mini", "gesture flow mini view", "mini view gesture flow",
-        "minimize", "minimize window", "minimize gesture flow",
+        "minimize window", "minimize gesture flow",
         "find", "find camera", "find cameras", "search camera", "scan camera",
         "select camera zero", "select camera one", "select camera two",
         "select camera number zero", "select camera number one", "select camera number two",
@@ -96,11 +96,15 @@ class VoiceCommandManager(
         "activate camera", "activate the camera", "open camera", "open the camera", "camera on",
         "close camera", "close the camera", "deactivate camera", "camera off",
         "turn on camera", "turn on the camera", "turn off camera", "turn off the camera",
+        "start camera", "start the camera", "stop camera", "stop the camera",
         "switch on the ai", "switch off the ai", "turn on the ai", "turn off the ai",
         "ai on", "ai off", "pause ai", "resume ai",
+        "start ai", "start the ai", "stop ai", "stop the ai", "turn on ai", "turn off ai",
         "enable the ai", "disable the ai", "switch on and off the ai", "switch on and switch off the ai",
         "switch on the mouse", "switch off the mouse", "switch on and switch off the mouse",
         "mouse on", "mouse off", "mouse enable", "mouse disable",
+        "start mouse", "start the mouse", "stop mouse", "stop the mouse",
+        "start all", "stop all", "turn on all", "turn off all",
         "enable the mouse", "enable mouse", "turn on the mouse", "turn on mouse",
         "close the mouse", "close mouse", "disable the mouse", "turn off the mouse", "turn off mouse",
         "voice on", "voice off", "turn on voice", "turn off voice", "mute", "unmute",
@@ -110,7 +114,7 @@ class VoiceCommandManager(
         "expand", "expand window", "expand the window", "maximize", "maximize window",
         "display", "open display", "display guide", "show guide", "open guide",
         "repository", "repositories", "open repositories", "open repository",
-        "open gestures", "show gestures", "open share drop", "open share", "open tune", "open settings", "open specs",
+        "open gestures", "show gestures", "open share drop", "open share", "open tune", "open settings", "open specs", "open privacy", "show privacy",
         "exit", "exit gesture flow", "exit app", "quit gesture flow",
         "[unk]",
     )
@@ -395,6 +399,8 @@ class VoiceCommandManager(
             }
 
             val shortBuf = ShortArray(1280) // 80ms @ 16kHz
+            val silenceBuf = ShortArray(1280)
+            var cmdSpeechHoldUntil = 0L
             var cmdLastPartial = ""
             var cmdPartialChangedAt = 0L
             val dictationParts = ArrayList<String>()
@@ -522,8 +528,12 @@ class VoiceCommandManager(
                     continue
                 }
 
-                // Command Mode: ultra-low latency with prefix protection & confidence gating
-                var isFinal = cmdRec.acceptWaveForm(shortBuf, read)
+                // Command Mode: acoustic RMS gate + prefix protection & strict minimize/hide gating
+                if (rms >= 0.015f) {
+                    cmdSpeechHoldUntil = now + 420L
+                }
+                val cmdInput = if (rms >= 0.013f || now <= cmdSpeechHoldUntil) shortBuf else silenceBuf
+                var isFinal = cmdRec.acceptWaveForm(cmdInput, read)
                 var spokenClean = ""
                 var avgConf = 0f
 
@@ -540,7 +550,7 @@ class VoiceCommandManager(
                             cmdLastPartial = ptxt
                             cmdPartialChangedAt = now
                         } else if (!incompletePrefixes.contains(ptxt) && parseVoicePhrase(ptxt, 1.0f, 0.1f) != null) {
-                            val holdMs = if (ambiguousCompletePrefixes.contains(ptxt)) 650L else 220L
+                            val holdMs = if (ambiguousCompletePrefixes.contains(ptxt)) 680L else 180L
                             if ((now - cmdPartialChangedAt) >= holdMs) {
                                 val (t, c) = extractResultAndConf(cmdRec.finalResult, ptxt)
                                 spokenClean = t
@@ -549,7 +559,7 @@ class VoiceCommandManager(
                                 isFinal = true
                             }
                         }
-                    } else if (cmdLastPartial.isNotEmpty() && (now - cmdPartialChangedAt) >= 1400L) {
+                    } else if (cmdLastPartial.isNotEmpty() && (now - cmdPartialChangedAt) >= 1250L) {
                         cmdRec.reset()
                         cmdLastPartial = ""
                     }
@@ -561,15 +571,14 @@ class VoiceCommandManager(
                     continue
                 }
 
-                // Ignore bare single-word "open" / "show" while MainActivity is already open
-                // so multi-word commands like "open camera" / "open whisper" never get swallowed.
                 val wordCount = spokenClean.split(" ").size
+                val preAction = parseVoicePhrase(spokenClean, 1.0f, 0.1f)
                 val minConf = when {
-                    spokenClean == "exit" || spokenClean == "quit" -> 0.50f
-                    highConfSingleWords.contains(spokenClean) -> 0.42f
-                    ambiguousCompletePrefixes.contains(spokenClean) -> 0.36f
-                    wordCount == 1 -> 0.30f
-                    else -> 0.22f
+                    preAction == "mini" || preAction == "hide" || preAction == "exit" -> if (wordCount == 1) 0.78f else 0.64f
+                    highConfSingleWords.contains(spokenClean) -> 0.70f
+                    ambiguousCompletePrefixes.contains(spokenClean) -> 0.60f
+                    wordCount == 1 -> 0.56f
+                    else -> 0.44f
                 }
 
                 var action = parseVoicePhrase(spokenClean, avgConf, minConf)
@@ -792,7 +801,9 @@ class VoiceCommandManager(
         if (raw.isBlank() || !voiceEnabled) return
         val norm = normalizeVoicePhrase(raw)
         if (!isFinal && (incompletePrefixes.contains(norm) || ambiguousCompletePrefixes.contains(norm))) return
-        val action = parseVoicePhrase(raw, conf, 0.55f) ?: return
+        val minFallbackConf = if (norm in setOf("mini", "close", "hide", "sleep", "shadow", "exit", "quit")) 0.72f else 0.56f
+        val action = parseVoicePhrase(raw, conf, minFallbackConf) ?: return
+        if (!isFinal && action in setOf("mini", "hide", "exit")) return
         val now = SystemClock.uptimeMillis()
         if (action.startsWith("wispr_lang:")) {
             if (now - lastActionAt < 450L) return
@@ -855,7 +866,7 @@ class VoiceCommandManager(
                     }
                 }
             }
-            val conf = if (cnt > 0) (sum / cnt).toFloat() else if (txt.isNotBlank()) 0.70f else 0f
+            val conf = if (cnt > 0) (sum / cnt).toFloat() else if (txt.isNotBlank()) 0.50f else 0f
             txt to conf
         } catch (_: Exception) {
             fallback to if (fallback.isNotBlank()) 0.70f else 0f
@@ -1155,6 +1166,11 @@ class VoiceCommandManager(
                 if (off) return "mouse_off"
             }
 
+            if (words.contains("all")) {
+                if (words.any { it in setOf("start", "on", "enable", "activate") }) return "start_all"
+                if (words.any { it in setOf("stop", "off", "disable", "deactivate") }) return "stop_all"
+            }
+
             if (norm.contains("full screen")) {
                 return if (words.any { it in setOf("exit", "leave", "off", "close", "stop", "disable", "normal", "restore") }) {
                     "fullscreen_off"
@@ -1173,9 +1189,29 @@ class VoiceCommandManager(
             if (hasOpenOrShow && (words.contains("settings") || words.contains("specs"))) return "tab_specs"
             if (words.contains("privacy") || words.contains("terms")) return "tab_privacy"
 
-            if (words.any { it in setOf("mini", "minimize") }) return "mini"
-            if (words.contains("exit") || (words.contains("quit") && (words.contains("gestureflow") || words.size <= 2))) return "exit"
-            if (words.any { it in setOf("shadow", "sleep", "close", "hide") } || norm == "go to tray") return "hide"
+            if (
+                norm == "mini" || norm == "minimize" ||
+                norm.contains("mini view") || norm.contains("mini mode") ||
+                norm.contains("minimize window") || norm.contains("minimize gestureflow") ||
+                (words.contains("mini") && words.contains("gestureflow"))
+            ) {
+                return "mini"
+            }
+            if (
+                norm == "exit" || norm == "quit" ||
+                ((words.contains("exit") || words.contains("quit")) && words.contains("gestureflow"))
+            ) {
+                return "exit"
+            }
+            if (
+                norm == "close" || norm == "hide" || norm == "sleep" ||
+                norm.contains("shadow sleep") || norm == "go to tray" ||
+                norm.contains("close gestureflow") || norm.contains("hide gestureflow") ||
+                norm.contains("close app") || norm.contains("close window") ||
+                norm.contains("hide app") || norm.contains("hide window")
+            ) {
+                return "hide"
+            }
             if (words.any { it in setOf("arise", "arises", "wake", "show") } || norm == "open" || norm == "open app" || (words.contains("open") && words.contains("gestureflow"))) {
                 return "show"
             }

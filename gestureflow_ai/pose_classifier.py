@@ -21,9 +21,11 @@ POSE_LABELS: tuple[str, ...] = (
     "OK SIGN",
     "POINTING",
     "PINCH",
+    "THUMB TAP",
+    "APP SWITCH",
 )
 
-FEATURE_DIM = 26
+FEATURE_DIM = 36
 _FINGER_CHAINS = (
     (5, 6, 7, 8),     # Index
     (9, 10, 11, 12),  # Middle
@@ -42,11 +44,22 @@ def _cosine_at(a: np.ndarray, b: np.ndarray, c: np.ndarray) -> float:
     return float(max(-1.0, min(1.0, float(np.dot(v1, v2)) / denom)))
 
 
+def _seg_dist_and_t_3d(p: np.ndarray, a: np.ndarray, b: np.ndarray) -> tuple[float, float]:
+    """Return (distance_from_segment_ab, clamped_t_in_0_1)."""
+    ab = b - a
+    ab_len2 = float(np.dot(ab, ab))
+    if ab_len2 < 1e-12:
+        return float(np.linalg.norm(p - a)), 0.0
+    t = max(0.0, min(1.0, float(np.dot(p - a, ab) / ab_len2)))
+    proj = a + t * ab
+    return float(np.linalg.norm(p - proj)), t
+
+
 def extract_pose_features(
     image_points: np.ndarray,
     world_points: np.ndarray,
 ) -> np.ndarray | None:
-    """Extract a scale-invariant 26-float biomechanical feature vector from 21 3D landmarks."""
+    """Extract a scale-invariant 36-float biomechanical feature vector from 21 3D landmarks."""
     image = np.asarray(image_points, dtype=np.float64)
     world = np.asarray(world_points, dtype=np.float64)
     if (
@@ -88,6 +101,24 @@ def extract_pose_features(
     )
     thumb_pinky_span = min(3.5, float(np.linalg.norm(world[4] - world[17])) * inv_palm)
 
+    # Extra 10 discriminative features: Thumb-Tap shaft vs Pinch, Blade App-Switch, Finger Splay
+    shaft_gap_pip = min(3.2, float(np.linalg.norm(world[4] - world[6])) * inv_palm)
+    shaft_gap_dip = min(3.2, float(np.linalg.norm(world[4] - world[7])) * inv_palm)
+    seg_dist, seg_t = _seg_dist_and_t_3d(world[4], world[6], world[8])
+    thumb_to_index_seg = min(3.2, seg_dist * inv_palm)
+    knuckle_verticality = float(
+        max(-2.5, min(2.5, (image[17, 1] - image[5, 1]) / palm_px))
+    )
+    palm_nrm = np.cross(world[5] - world[0], world[17] - world[0])
+    nrm_len = float(np.linalg.norm(palm_nrm))
+    palm_sideways_nx = float(abs(palm_nrm[0]) / nrm_len) if nrm_len > 1e-6 else 0.0
+    hand_x_span = float(np.max(image[:21, 0]) - np.min(image[:21, 0]))
+    hand_y_span = max(1e-4, float(np.max(image[:21, 1]) - np.min(image[:21, 1])))
+    blade_aspect_ratio = min(3.0, hand_x_span / hand_y_span)
+    index_middle_splay = min(3.0, float(np.linalg.norm(world[8] - world[12])) * inv_palm)
+    middle_ring_splay = min(3.0, float(np.linalg.norm(world[12] - world[16])) * inv_palm)
+    ring_pinky_gap = min(3.0, float(np.linalg.norm(world[16] - world[20])) * inv_palm)
+
     feats.extend(
         (
             thumb_cos,
@@ -96,6 +127,16 @@ def extract_pose_features(
             tip_gap,
             thumb_vertical_up,
             thumb_pinky_span,
+            shaft_gap_pip,
+            shaft_gap_dip,
+            thumb_to_index_seg,
+            seg_t,
+            knuckle_verticality,
+            palm_sideways_nx,
+            blade_aspect_ratio,
+            index_middle_splay,
+            middle_ring_splay,
+            ring_pinky_gap,
         )
     )
     return np.asarray(feats, dtype=np.float32)
@@ -112,6 +153,8 @@ def _load_weights(weights_path: str | None = None):
         return None
     data = np.load(str(path), allow_pickle=False)
     labels = tuple(str(x) for x in data["labels"])
+    w3 = data["w3"].astype(np.float32) if "w3" in data else None
+    b3 = data["b3"].astype(np.float32) if "b3" in data else None
     return (
         data["mean"].astype(np.float32),
         data["std"].astype(np.float32),
@@ -119,6 +162,8 @@ def _load_weights(weights_path: str | None = None):
         data["b1"].astype(np.float32),
         data["w2"].astype(np.float32),
         data["b2"].astype(np.float32),
+        w3,
+        b3,
         labels,
     )
 
@@ -137,10 +182,16 @@ def predict_trained_pose(
     feats = extract_pose_features(image_points, world_points)
     if feats is None:
         return None, 0.0
-    mean, std, w1, b1, w2, b2, labels = bundle
+    mean, std, w1, b1, w2, b2, w3, b3, labels = bundle
+    if len(feats) != len(mean):
+        return None, 0.0
     x = (feats - mean) / std
-    h = np.maximum(0.0, x @ w1 + b1)
-    logits = h @ w2 + b2
+    h1 = np.maximum(0.0, x @ w1 + b1)
+    if w3 is not None and b3 is not None:
+        h2 = np.maximum(0.0, h1 @ w2 + b2)
+        logits = h2 @ w3 + b3
+    else:
+        logits = h1 @ w2 + b2
     logits = logits - float(np.max(logits))
     exp = np.exp(logits)
     probs = exp / float(np.sum(exp))
