@@ -46,7 +46,7 @@ jobs:
         shell: pwsh
         run: |
           python -m PyInstaller --noconfirm --distpath dist --workpath build scripts/GestureFlowAI.spec
-          Copy-Item "Run_GestureFlow_AI.bat", "Run_Desktop_Bridge.bat", "Install_GestureFlow_AI.bat", "GUIDE.md", "README.md", "CONTRIBUTORS.md" -Destination "dist/GestureFlowAI/" -Force
+          Copy-Item "Run_GestureFlow_AI.bat", "Run_Desktop_Bridge.bat", "Install_GestureFlow_AI.bat", "requirements.txt", "GUIDE.md", "README.md", "CONTRIBUTORS.md" -Destination "dist/GestureFlowAI/" -Force
           Compress-Archive -Path "dist/GestureFlowAI/*" -DestinationPath "GestureFlowAI-Windows-Desktop.zip" -Force
       - uses: actions/upload-artifact@v4
         with:
@@ -86,22 +86,36 @@ jobs:
           rm -f vosk-us.zip
           curl -fsSL --max-time 90 "https://alphacephei.com/vosk/models/vosk-model-small-en-in-0.4.zip" -o vosk-in.zip && unzip -q vosk-in.zip -d mobile/android/app/src/main/assets && mv mobile/android/app/src/main/assets/vosk-model-small-en-in-0.4 mobile/android/app/src/main/assets/model-en-in && rm -f vosk-in.zip || true
           curl -fsSL --max-time 90 "https://alphacephei.com/vosk/models/vosk-model-small-hi-0.22.zip" -o vosk-hi.zip && unzip -q vosk-hi.zip -d mobile/android/app/src/main/assets && mv mobile/android/app/src/main/assets/vosk-model-small-hi-0.22 mobile/android/app/src/main/assets/model-hi && rm -f vosk-hi.zip || true
-      - name: Build Android APK (Mobile & Tablet)
+      - name: Configure persistent Android release keystore
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_B64" ]; then
+            echo "$ANDROID_KEYSTORE_B64" | base64 -d > /tmp/release.p12
+            echo "GESTUREFLOW_KEYSTORE_PATH=/tmp/release.p12" >> "$GITHUB_ENV"
+          fi
+      - name: Build Signed Android Release APK (Mobile & Tablet)
         working-directory: mobile/android
         run: |
           set -o pipefail
-          gradle :app:assembleDebug --no-daemon --console=plain 2>&1 | tee /tmp/gradle.log || {
+          gradle :app:assembleRelease --no-daemon --console=plain 2>&1 | tee /tmp/gradle.log || {
             grep -E "^e: |Compilation error|Execution failed|Caused by:" /tmp/gradle.log | head -n 8 | while IFS= read -r errline; do
               echo "::error::${errline}"
             done
             exit 1
           }
-      - name: Verify APK contains offline MediaPipe and Vosk models
+      - name: Verify APK signature, manifest, and offline MediaPipe/Vosk models
         run: |
-          unzip -l mobile/android/app/build/outputs/apk/debug/app-debug.apk | grep -q "assets/gesture_recognizer.task"
-          unzip -l mobile/android/app/build/outputs/apk/debug/app-debug.apk | grep -q "assets/model-en-us/am/final.mdl"
+          APK="mobile/android/app/build/outputs/apk/release/app-release.apk"
+          test -f "$APK"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          BT="$(ls -1 "$SDK_ROOT/build-tools" | sort -V | tail -n 1)"
+          "$SDK_ROOT/build-tools/$BT/apksigner" verify --verbose --print-certs "$APK"
+          "$SDK_ROOT/build-tools/$BT/aapt2" dump badging "$APK" | head -n 10
+          unzip -l "$APK" | grep -q "assets/gesture_recognizer.task"
+          unzip -l "$APK" | grep -q "assets/model-en-us/am/final.mdl"
       - name: Stage Android APK release asset
-        run: cp mobile/android/app/build/outputs/apk/debug/app-debug.apk GestureFlowAI-Android-Mobile-and-Tablet.apk
+        run: cp mobile/android/app/build/outputs/apk/release/app-release.apk GestureFlowAI-Android-Mobile-and-Tablet.apk
       - uses: actions/upload-artifact@v4
         with:
           name: GestureFlowAI-Android-Mobile-and-Tablet

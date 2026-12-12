@@ -11,12 +11,29 @@ android {
         applicationId = "com.gestureflow.ai"
         minSdk = 26
         targetSdk = 34
-        versionCode = 23
-        versionName = "2.0.23"
+        versionCode = 24
+        versionName = "2.0.24"
+
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
+    }
+
+    signingConfigs {
+        create("release") {
+            val envPath = System.getenv("GESTUREFLOW_KEYSTORE_PATH")
+            val ksFile = if (!envPath.isNullOrBlank()) file(envPath) else rootProject.file("keystore/gestureflow-community.p12")
+            storeFile = ksFile
+            storeType = "PKCS12"
+            storePassword = System.getenv("GESTUREFLOW_KEYSTORE_PASS") ?: "gestureflow-community"
+            keyAlias = System.getenv("GESTUREFLOW_KEY_ALIAS") ?: "gestureflow"
+            keyPassword = System.getenv("GESTUREFLOW_KEY_PASS") ?: "gestureflow-community"
+        }
     }
 
     buildTypes {
         release {
+            signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
@@ -47,6 +64,7 @@ android {
 
     packaging {
         jniLibs {
+            useLegacyPackaging = true
             pickFirsts += listOf("**/libc++_shared.so", "**/libjnidispatch.so")
         }
     }

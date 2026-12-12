@@ -613,7 +613,7 @@ class LiquidGlassWindow(DetectionWindow):
         )
         ttk.Label(
             brand,
-            text="Offline Hand Gesture & Air Handoff · v2.0.23",
+            text="Offline Hand Gesture & Air Handoff · v2.0.24",
             style="Subtitle.TLabel",
         ).grid(row=1, column=0, sticky="w", pady=(2, 0))
 
