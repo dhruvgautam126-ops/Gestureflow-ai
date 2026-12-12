@@ -170,9 +170,30 @@ jobs:
           name: GestureFlowAI-iOS-Mobile-and-Tablet
           path: GestureFlowAI-iOS-Mobile-and-Tablet.ipa
 
+  build-portable-and-source:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Stage Portable & Complete Source + Web release ZIPs
+        run: |
+          mkdir -p pkg_portable/scripts pkg_complete
+          cp README.md GUIDE.md EXHIBITION_PROJECT.md GestureFlow_AI_Complete_Exhibition_Project.pdf requirements.txt requirements-macos.txt SECURITY.md Run_GestureFlow_AI.bat Run_Desktop_Bridge.bat Install_GestureFlow_AI.bat Install_GestureFlow_AI_macOS.command pkg_portable/ || true
+          cp -R gestureflow_ai web models LICENSES pkg_portable/
+          cp scripts/build_dist.ps1 scripts/build_macos_app.sh scripts/GestureFlowAI.spec pkg_portable/scripts/
+          (cd pkg_portable && zip -qr ../GestureFlow-AI-Portable.zip .)
+          zip -qr GestureFlowAI-Complete-Source-and-Web.zip gestureflow_ai web mobile models LICENSES scripts tests releases *.md *.bat *.command *.txt *.pdf .gitignore -x "*/__pycache__/*" "*.pyc" "*/build/*" "*/dist/*"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GestureFlow-AI-Portable
+          path: GestureFlow-AI-Portable.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GestureFlowAI-Complete-Source-and-Web
+          path: GestureFlowAI-Complete-Source-and-Web.zip
+
   publish-release:
-    needs: [build-windows, build-android, build-apple]
-    if: always() && startsWith(github.ref, 'refs/tags/v') && (needs.build-windows.result == 'success' || needs.build-android.result == 'success' || needs.build-apple.result == 'success')
+    needs: [build-windows, build-android, build-apple, build-portable-and-source]
+    if: always() && startsWith(github.ref, 'refs/tags/v') && (needs.build-windows.result == 'success' || needs.build-android.result == 'success' || needs.build-apple.result == 'success' || needs.build-portable-and-source.result == 'success')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
