@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' blob: data:; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://cdn.jsdelivr.net blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' http://127.0.0.1:* https://127.0.0.1:* http://localhost:* https://localhost:* http://192.168.*:* http://10.*:* http://172.*:* https://cdn.jsdelivr.net https://dhruvgautam126-ops.github.io; object-src 'none'; base-uri 'self'; form-action 'self';">
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
   <meta name="theme-color" content="#070d18">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -349,9 +350,9 @@
           <section class="privacy-terms-card" id="privacy-terms-card" aria-label="Privacy and Terms and Conditions">
             <h4>Privacy &amp; Terms and Conditions</h4>
             <ul>
-              <li><strong>100% Offline App (Background Optional):</strong> Hand tracking, Virtual Mouse, and OpenWhispr run directly on your own phone or desktop device — including when background mode is active.</li>
+              <li><strong>100% Offline App &amp; Background Camera Lock:</strong> Hand tracking, Virtual Mouse, and OpenWhispr run directly on your own phone or desktop device; the camera automatically stops when hidden in the background so no hidden process can access it.</li>
               <li><strong>Turn ON or OFF Anytime:</strong> Enable or stop camera, AI, virtual cursor, voice commands, or background execution whenever you choose.</li>
-              <li><strong>Zero Data Sharing:</strong> Your data is never uploaded, sold, logged, or shared with anyone; all preferences and runtime state stay securely on your own device.</li>
+              <li><strong>AES-256-GCM Encrypted &amp; Zero Data Sharing:</strong> Local LAN bridges and file handoffs use AES-256-GCM encryption + brute-force lockout; nothing is ever uploaded, sold, or shared externally.</li>
               <li><strong>No Face Recording or Tracking:</strong> Camera frames stay briefly in volatile local RAM solely for hand-gesture control and are discarded immediately with zero face storage or identity tracking.</li>
               <li><strong>Terms &amp; Conditions:</strong> Provided for touchless accessibility and productivity; optional permissions (Camera, Mic, Accessibility, Overlay, LAN) remain strictly local and under your control.</li>
             </ul>

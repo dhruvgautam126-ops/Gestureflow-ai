@@ -7,6 +7,7 @@ small, non-sensitive files and should not be exposed to the public internet.
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import http.client
 import http.server
@@ -17,13 +18,132 @@ import queue
 import re
 import secrets
 import socket
+import struct
 import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import BinaryIO
 from urllib.parse import quote, unquote
 
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
 from gestureflow_ai.paths import get_app_root
+
+SHARE_CIPHER_HEADER = "aes-256-gcm-v1"
+_SHARE_CHUNK_SIZE = 256 * 1024
+_SHARE_PBKDF2_ITERS = 100_000
+_SHARE_MAX_AUTH_FAILURES = 5
+_SHARE_LOCKOUT_SECONDS = 30.0
+
+
+def _derive_share_key(code: str, salt: bytes) -> bytes:
+    return hashlib.pbkdf2_hmac(
+        "sha256",
+        code.strip().encode("utf-8"),
+        salt,
+        _SHARE_PBKDF2_ITERS,
+        dklen=32,
+    )
+
+
+def _share_encrypted_wire_size(plaintext_size: int, chunk_size: int = _SHARE_CHUNK_SIZE) -> int:
+    """Compute exact byte length of the AES-256-GCM framed stream without buffering."""
+    full_chunks = (plaintext_size + chunk_size - 1) // chunk_size if plaintext_size > 0 else 0
+    return 24 + full_chunks * (4 + 16) + plaintext_size + (4 + 16)
+
+
+def iter_encrypted_share_chunks(
+    source: BinaryIO,
+    code: str,
+    chunk_size: int = _SHARE_CHUNK_SIZE,
+):
+    """Yield framed AES-256-GCM encrypted chunks + authenticated EOF record."""
+    salt = os.urandom(16)
+    nonce_prefix = os.urandom(8)
+    aes = AESGCM(_derive_share_key(code, salt))
+    header = salt + nonce_prefix
+    seq = 0
+    while chunk := source.read(chunk_size):
+        nonce = nonce_prefix + struct.pack(">I", seq)
+        aad = struct.pack(">I", seq)
+        ct = aes.encrypt(nonce, chunk, aad)
+        rec = struct.pack(">I", len(ct)) + ct
+        if seq == 0:
+            rec = header + rec
+        yield rec
+        seq += 1
+    eof_nonce = nonce_prefix + struct.pack(">I", seq)
+    eof_aad = struct.pack(">I", seq | 0x80000000)
+    eof_ct = aes.encrypt(eof_nonce, b"", eof_aad)
+    eof_rec = struct.pack(">I", len(eof_ct)) + eof_ct
+    if seq == 0:
+        eof_rec = header + eof_rec
+    yield eof_rec
+
+
+def _read_exact(stream: BinaryIO, n: int, remaining_limit: int | None = None) -> bytes:
+    chunks: list[bytes] = []
+    read_so_far = 0
+    while read_so_far < n:
+        to_read = n - read_so_far
+        if remaining_limit is not None and to_read > remaining_limit:
+            raise ValueError("Encrypted stream exceeded declared Content-Length")
+        part = stream.read(to_read)
+        if not part:
+            raise ConnectionError("Unexpected EOF during encrypted transfer")
+        chunks.append(part)
+        read_so_far += len(part)
+        if remaining_limit is not None:
+            remaining_limit -= len(part)
+    return b"".join(chunks)
+
+
+def decrypt_share_stream_to_file(
+    source: BinaryIO,
+    dest_file: BinaryIO,
+    code: str,
+    declared_wire_size: int | None = None,
+) -> int:
+    """Read, authenticate, and decrypt an AES-256-GCM framed stream to disk."""
+    rem = declared_wire_size
+    header = _read_exact(source, 24, rem)
+    if rem is not None:
+        rem -= 24
+    salt, nonce_prefix = header[:16], header[16:24]
+    aes = AESGCM(_derive_share_key(code, salt))
+    seq = 0
+    plaintext_bytes = 0
+    while True:
+        len_raw = _read_exact(source, 4, rem)
+        if rem is not None:
+            rem -= 4
+        rec_len = struct.unpack(">I", len_raw)[0]
+        if rec_len < 16 or rec_len > _SHARE_CHUNK_SIZE + 64:
+            raise ValueError("Invalid encrypted record length")
+        rec = _read_exact(source, rec_len, rem)
+        if rem is not None:
+            rem -= rec_len
+        nonce = nonce_prefix + struct.pack(">I", seq)
+        # First try authenticated EOF marker (rec_len == 16)
+        if rec_len == 16:
+            try:
+                aes.decrypt(nonce, rec, struct.pack(">I", seq | 0x80000000))
+                if rem is not None and rem != 0:
+                    raise ValueError("Trailing bytes after encrypted EOF")
+                return plaintext_bytes
+            except InvalidTag:
+                pass
+        try:
+            plain = aes.decrypt(nonce, rec, struct.pack(">I", seq))
+        except InvalidTag as exc:
+            raise ValueError("Encrypted stream authentication failed") from exc
+        if not plain:
+            raise ValueError("Unexpected empty encrypted data frame")
+        dest_file.write(plain)
+        plaintext_bytes += len(plain)
+        seq += 1
 
 
 MAX_FILE_BYTES = 500 * 1024 * 1024
@@ -160,8 +280,29 @@ class DeviceShareReceiver:
         self._pending: queue.Queue[IncomingShare] = queue.Queue()
         self._requests: dict[str, IncomingShare] = {}
         self._lock = threading.Lock()
+        self._auth_failures: dict[str, list[float]] = {}
         self._remote_gesture: dict | None = None
         self._grabbed_item: dict | None = None
+
+    def _is_rate_limited(self, client_ip: str) -> bool:
+        now = time.monotonic()
+        with self._lock:
+            recent = [t for t in self._auth_failures.get(client_ip, []) if now - t < _SHARE_LOCKOUT_SECONDS]
+            if recent:
+                self._auth_failures[client_ip] = recent
+            else:
+                self._auth_failures.pop(client_ip, None)
+            return len(recent) >= _SHARE_MAX_AUTH_FAILURES
+
+    def _record_auth(self, client_ip: str, ok: bool) -> None:
+        now = time.monotonic()
+        with self._lock:
+            if ok:
+                self._auth_failures.pop(client_ip, None)
+            else:
+                recent = [t for t in self._auth_failures.get(client_ip, []) if now - t < _SHARE_LOCKOUT_SECONDS]
+                recent.append(now)
+                self._auth_failures[client_ip] = recent
 
     @property
     def running(self) -> bool:
@@ -189,6 +330,10 @@ class DeviceShareReceiver:
                 try:
                     self.send_response(status)
                     self.send_header("Content-Type", "text/plain; charset=utf-8")
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("X-Frame-Options", "DENY")
+                    self.send_header("X-Share-Cipher", SHARE_CIPHER_HEADER)
                     self.send_header("Content-Length", str(len(payload)))
                     self.send_header("Connection", "close")
                     self.end_headers()
@@ -259,6 +404,10 @@ class DeviceShareReceiver:
                         pass
                     return
                 if self.path == "/grab":
+                    client_ip = str(self.client_address[0]) if self.client_address else "unknown"
+                    if receiver._is_rate_limited(client_ip):
+                        self._reply(429, "Too many failed pickup code attempts; retry shortly")
+                        return
                     with receiver._lock:
                         grab = dict(receiver._grabbed_item) if receiver._grabbed_item else None
                     if grab is None:
@@ -266,8 +415,10 @@ class DeviceShareReceiver:
                         return
                     supplied_code = self.headers.get("X-Share-Code", "").strip()
                     if not hmac.compare_digest(supplied_code, grab["code"]):
+                        receiver._record_auth(client_ip, False)
                         self._reply(401, "Pickup code was not accepted")
                         return
+                    receiver._record_auth(client_ip, True)
                     src_path = Path(grab["path"])
                     if not src_path.is_file():
                         self._reply(404, "Grabbed file is no longer available")
@@ -277,15 +428,25 @@ class DeviceShareReceiver:
                         if size <= 0 or size > MAX_FILE_BYTES:
                             self._reply(413, f"Grabbed file exceeds {MAX_FILE_BYTES // (1024 * 1024)} MB limit")
                             return
+                        want_enc = (self.headers.get("X-Share-Encrypted") or "").strip().lower() == SHARE_CIPHER_HEADER
+                        wire_size = _share_encrypted_wire_size(size) if want_enc else size
                         self.send_response(200)
                         self.send_header("Content-Type", "application/octet-stream")
-                        self.send_header("Content-Length", str(size))
+                        self.send_header("Content-Length", str(wire_size))
                         self.send_header("X-File-Name", quote(grab["filename"], safe=""))
+                        self.send_header("X-Content-Type-Options", "nosniff")
+                        self.send_header("Cache-Control", "no-store")
+                        if want_enc:
+                            self.send_header("X-Share-Encrypted", SHARE_CIPHER_HEADER)
                         self.send_header("Connection", "close")
                         self.end_headers()
                         with src_path.open("rb") as src:
-                            while chunk := src.read(256 * 1024):
-                                self.wfile.write(chunk)
+                            if want_enc:
+                                for enc_chunk in iter_encrypted_share_chunks(src, grab["code"]):
+                                    self.wfile.write(enc_chunk)
+                            else:
+                                while chunk := src.read(256 * 1024):
+                                    self.wfile.write(chunk)
                         self.wfile.flush()
                         self.close_connection = True
                     except OSError:
@@ -294,11 +455,17 @@ class DeviceShareReceiver:
                 self._reply(404, "Not found")
 
             def do_POST(self):
+                client_ip = str(self.client_address[0]) if self.client_address else "unknown"
                 if self.path == "/gesture":
+                    if receiver._is_rate_limited(client_ip):
+                        self._reply(429, "Too many failed pairing code attempts; retry shortly", drain_body=True)
+                        return
                     supplied_code = self.headers.get("X-Share-Code", "")
                     if not hmac.compare_digest(supplied_code, receiver.code):
-                        self._reply(401, "Pairing code was not accepted")
+                        receiver._record_auth(client_ip, False)
+                        self._reply(401, "Pairing code was not accepted", drain_body=True)
                         return
+                    receiver._record_auth(client_ip, True)
                     try:
                         length = int(self.headers.get("Content-Length", "0"))
                         if not 1 <= length <= 4096:
@@ -324,17 +491,25 @@ class DeviceShareReceiver:
                 if self.path != "/share":
                     self._reply(404, "Not found")
                     return
+                if receiver._is_rate_limited(client_ip):
+                    self._reply(429, "Too many failed pairing code attempts; retry shortly", drain_body=True)
+                    return
                 supplied_code = self.headers.get("X-Share-Code", "")
                 if not hmac.compare_digest(supplied_code, receiver.code):
+                    receiver._record_auth(client_ip, False)
                     self._reply(401, "Pairing code was not accepted", drain_body=True)
                     return
+                receiver._record_auth(client_ip, True)
+                enc_header = (self.headers.get("X-Share-Encrypted") or "").strip().lower()
+                is_encrypted = enc_header == SHARE_CIPHER_HEADER
+                max_wire_size = _share_encrypted_wire_size(MAX_FILE_BYTES) if is_encrypted else MAX_FILE_BYTES
                 try:
                     size = int(self.headers.get("Content-Length", "0"))
                 except ValueError:
                     self._reply(400, "Invalid file size", drain_body=True)
                     return
-                if size <= 0 or size > MAX_FILE_BYTES:
-                    self._reply(413, "File must be between 1 byte and 100 MB", drain_body=True)
+                if size <= 0 or size > max_wire_size:
+                    self._reply(413, "File must be between 1 byte and 500 MB", drain_body=True)
                     return
 
                 raw_name = unquote(self.headers.get("X-File-Name", "shared-file"))
@@ -345,24 +520,33 @@ class DeviceShareReceiver:
                     return
 
                 staged = receiver.receive_directory / f".incoming-{secrets.token_hex(12)}.part"
-                remaining = size
                 try:
                     with staged.open("xb") as output:
-                        while remaining:
-                            chunk = self.rfile.read(min(1024 * 1024, remaining))
-                            if not chunk:
-                                raise ConnectionError("Sender disconnected during transfer")
-                            output.write(chunk)
-                            remaining -= len(chunk)
+                        if is_encrypted:
+                            plain_bytes = decrypt_share_stream_to_file(
+                                self.rfile,
+                                output,
+                                receiver.code,
+                                declared_wire_size=size,
+                            )
+                        else:
+                            remaining = size
+                            while remaining:
+                                chunk = self.rfile.read(min(1024 * 1024, remaining))
+                                if not chunk:
+                                    raise ConnectionError("Sender disconnected during transfer")
+                                output.write(chunk)
+                                remaining -= len(chunk)
+                            plain_bytes = size
                 except Exception:
                     staged.unlink(missing_ok=True)
-                    self._reply(400, "Could not receive the complete file")
+                    self._reply(400, "Could not receive or authenticate the complete file")
                     return
 
                 request = IncomingShare(
                     request_id=secrets.token_hex(12),
                     filename=filename,
-                    size=size,
+                    size=plain_bytes,
                     sender=self.client_address[0],
                     staged_path=staged,
                 )
@@ -708,38 +892,57 @@ def discover_receivers(timeout: float = 1.2) -> list[dict]:
     return sorted(devices.values(), key=lambda item: (item["name"], item["host"], item["port"]))
 
 
-def send_file(host: str, port: int | str, code: str, path: str | Path, timeout: int = 150) -> str:
-    """Send one user-selected file and wait for the receiving user's decision."""
+def send_file(host: str, port: int | str, code: str, path: str | Path, timeout: int = 150, *, encrypt: bool = True) -> str:
+    """Send one user-selected file (AES-256-GCM encrypted by default) and wait for approval."""
     file_path = Path(path).expanduser().resolve(strict=True)
     if not file_path.is_file():
         raise ValueError("Select a file to share")
     size = file_path.stat().st_size
     if size <= 0 or size > MAX_FILE_BYTES:
-        raise ValueError("Choose a file between 1 byte and 100 MB")
+        raise ValueError("Choose a file between 1 byte and 500 MB")
     normalized_host, port_num = _normalize_target(host, port)
     clean_code = code.strip()
     if not clean_code:
         raise ValueError("Enter the pairing code shown on the receiving device")
 
+    wire_size = _share_encrypted_wire_size(size) if encrypt else size
     connection = http.client.HTTPConnection(normalized_host, port_num, timeout=timeout)
     try:
         connection.connect()
         _enable_keepalive(connection.sock)
         connection.putrequest("POST", "/share")
         connection.putheader("Host", f"{normalized_host}:{port_num}")
-        connection.putheader("Content-Length", str(size))
+        connection.putheader("Content-Length", str(wire_size))
         connection.putheader("Content-Type", "application/octet-stream")
         connection.putheader("X-Share-Code", clean_code)
         connection.putheader("X-File-Name", quote(file_path.name, safe=""))
-        connection.endheaders()
+        if encrypt:
+            connection.putheader("X-Share-Encrypted", SHARE_CIPHER_HEADER)
         write_error: OSError | None = None
         try:
             with file_path.open("rb") as source:
-                while chunk := source.read(1024 * 1024):
-                    connection.send(chunk)
+                if encrypt:
+                    chunks = list(iter_encrypted_share_chunks(source, clean_code)) if size <= 4 * 1024 * 1024 else None
+                    if chunks is not None:
+                        first_payload = b"".join(chunks)
+                        if len(first_payload) <= 512 * 1024:
+                            connection.endheaders(message_body=first_payload)
+                        else:
+                            connection.endheaders()
+                            for c in chunks:
+                                connection.send(c)
+                    else:
+                        it = iter_encrypted_share_chunks(source, clean_code)
+                        first_chunk = next(it, b"")
+                        connection.endheaders(message_body=first_chunk or None)
+                        for enc_chunk in it:
+                            connection.send(enc_chunk)
+                else:
+                    first_chunk = source.read(1024 * 1024)
+                    connection.endheaders(message_body=first_chunk or None)
+                    while chunk := source.read(1024 * 1024):
+                        connection.send(chunk)
         except OSError as exc:
-            # If the server rejected headers (e.g. 401 pairing code) and closed
-            # early, read its HTTP status/message before treating this as a drop.
             write_error = exc
 
         try:
@@ -811,8 +1014,9 @@ def pull_grabbed_file(
     destination_dir: str | Path,
     *,
     timeout: int = 120,
+    encrypt: bool = True,
 ) -> Path:
-    """Pull a grabbed file from another device over LAN using its pickup code."""
+    """Pull a grabbed file from another device over LAN (AES-256-GCM encrypted by default)."""
     normalized_host, port_num = _normalize_target(host, port)
     clean_code = code.strip()
     if not clean_code:
@@ -826,7 +1030,10 @@ def pull_grabbed_file(
     try:
         connection.connect()
         _enable_keepalive(connection.sock)
-        connection.request("GET", "/grab", headers={"X-Share-Code": clean_code})
+        headers = {"X-Share-Code": clean_code}
+        if encrypt:
+            headers["X-Share-Encrypted"] = SHARE_CIPHER_HEADER
+        connection.request("GET", "/grab", headers=headers)
         response = connection.getresponse()
         if response.status != 200:
             msg = response.read(1024).decode("utf-8", errors="replace").strip()
@@ -834,22 +1041,35 @@ def pull_grabbed_file(
 
         raw_name = unquote(response.getheader("X-File-Name", "grabbed-file"))
         safe_name = sanitize_filename(raw_name)
+        resp_enc = (response.getheader("X-Share-Encrypted") or "").strip().lower() == SHARE_CIPHER_HEADER
+        if encrypt and not resp_enc:
+            raise RuntimeError("Remote receiver refused encrypted transfer")
         try:
             expected_size = int(response.getheader("Content-Length", "0"))
         except ValueError:
             expected_size = 0
-        if expected_size > MAX_FILE_BYTES:
+        max_wire = _share_encrypted_wire_size(MAX_FILE_BYTES) if resp_enc else MAX_FILE_BYTES
+        if expected_size > max_wire:
             raise RuntimeError(f"Grabbed file exceeds {MAX_FILE_BYTES // (1024 * 1024)} MB limit")
 
-        written = 0
-        with staged.open("xb") as out:
-            while chunk := response.read(256 * 1024):
-                written += len(chunk)
-                if written > MAX_FILE_BYTES:
-                    raise RuntimeError(f"Grabbed file exceeds {MAX_FILE_BYTES // (1024 * 1024)} MB limit")
-                out.write(chunk)
-        if written <= 0 or (expected_size > 0 and written != expected_size):
-            raise RuntimeError("Incomplete file download during Air-Grab transfer")
+        if resp_enc:
+            with staged.open("xb") as out:
+                decrypt_share_stream_to_file(
+                    response,
+                    out,
+                    clean_code,
+                    declared_wire_size=expected_size if expected_size > 0 else None,
+                )
+        else:
+            written = 0
+            with staged.open("xb") as out:
+                while chunk := response.read(256 * 1024):
+                    written += len(chunk)
+                    if written > MAX_FILE_BYTES:
+                        raise RuntimeError(f"Grabbed file exceeds {MAX_FILE_BYTES // (1024 * 1024)} MB limit")
+                    out.write(chunk)
+            if written <= 0 or (expected_size > 0 and written != expected_size):
+                raise RuntimeError("Incomplete file download during Air-Grab transfer")
 
         final_dest = _available_destination(dest_root / safe_name)
         os.replace(staged, final_dest)

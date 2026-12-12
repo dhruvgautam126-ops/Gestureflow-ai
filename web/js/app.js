@@ -568,6 +568,27 @@ document.addEventListener("DOMContentLoaded", () => {
   let bgRunning = false;
   let bgWakeLock = null;
   let bgHeartbeatTimer = null;
+  let resumeCameraOnVisible = false;
+
+  // Hard security guard: stop camera tracks automatically when hidden/backgrounded
+  // so no background tab or webview session can silently keep the camera sensor active.
+  function lockCameraForBackground() {
+    if (tracker && tracker.isActive) {
+      resumeCameraOnVisible = true;
+      tracker.stopCamera();
+      syncCamToggleUI(false);
+    }
+  }
+  window.gestureFlowPauseCameraBackground = lockCameraForBackground;
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      lockCameraForBackground();
+    } else if (resumeCameraOnVisible) {
+      resumeCameraOnVisible = false;
+      tracker.startCamera().then((started) => syncCamToggleUI(started)).catch(() => {});
+    }
+  });
+  window.addEventListener("pagehide", lockCameraForBackground);
 
   function syncBackgroundUI() {
     const allowed = Boolean(chkAllowBg && chkAllowBg.checked);

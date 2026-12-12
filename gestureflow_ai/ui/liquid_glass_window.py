@@ -821,6 +821,7 @@ class LiquidGlassWindow(DetectionWindow):
             self.parent.bind("<Control-Alt-s>", lambda _e: self._hide_to_tray())
             self.parent.bind("<Control-Alt-m>", lambda _e: self._restore_from_tray(to_mini=True))
             self.parent.bind("<Control-Alt-w>", lambda _e: self._toggle_wispr_dictation())
+            self.parent.bind("<Unmap>", self._on_parent_unmap, add="+")
         except Exception:
             pass
         self.after(100, self._poll_camera_scan)
@@ -1305,9 +1306,9 @@ class LiquidGlassWindow(DetectionWindow):
             style="InnerTitle.TLabel",
         ).grid(row=0, column=0, sticky="w", pady=(0, 6))
         privacy_points = (
-            ("100% Offline & On-Device", "Runs offline on your desktop or phone (and in background/tray mode when enabled)."),
+            ("100% Offline & On-Device", "Runs offline on your desktop or phone; camera stops automatically when minimized or hidden to tray."),
             ("Turn On / Off Anytime", "You are always in control—switch Camera, AI, Mouse, Voice, or Background mode ON or OFF whenever you want."),
-            ("Zero Data Sharing", "GestureFlow AI never uploads, sells, or shares your camera frames, voice audio, or files with anyone."),
+            ("AES-256-GCM Encrypted & Zero Data Sharing", "Optional LAN transfers & Desktop Bridge payloads use AES-256-GCM encryption + brute-force lockout; nothing is sent to external servers."),
             ("No Face Recording or Tracking", "Your face and body are never stored or identified; frames stay ephemerally in local memory solely for hand control."),
             ("Terms & Conditions", "Provided for touchless productivity and accessibility. Optional Wi-Fi LAN Share Drop only runs on your local network with your explicit approval."),
         )
@@ -1510,6 +1511,25 @@ class LiquidGlassWindow(DetectionWindow):
             pass
         _bring_window_to_front(self.parent)
         self._refresh()
+
+    def _on_parent_unmap(self, event=None) -> None:
+        """Stop camera sensor automatically if window is minimized/hidden without Mini View."""
+        if event is not None and getattr(event, "widget", None) is not self.parent:
+            return
+        if self._closing or self._mini_mode or getattr(self, "_hidden_to_tray", False):
+            return
+        try:
+            if str(self.parent.state()) == "iconic" and self.camera.snapshot().state == "on":
+                self._resume_camera_on_restore = True
+                self._hidden_to_tray = True
+                if self.gesture_mouse.active:
+                    self.gesture_mouse.stop()
+                self.camera.stop()
+                self.hand_detection.set_enabled(False)
+                self.coordinator.disable(DetectorKind.HAND)
+                self._set_camera_notice("Camera locked while minimized (zero background capture).")
+        except Exception:
+            pass
 
     def _hide_to_tray(self) -> None:
         """Hide GestureFlow AI cleanly into the taskbar system tray (voice still listens)."""

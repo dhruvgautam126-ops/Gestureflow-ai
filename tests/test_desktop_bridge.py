@@ -166,3 +166,87 @@ class TestDesktopBridgeSecurityAndMapping:
                 state.stop()
                 server.shutdown()
                 server.server_close()
+
+    def test_encrypted_bridge_payload_nan_guard_and_rate_limit(self):
+        from gestureflow_ai.desktop_bridge import (
+            BRIDGE_CIPHER_HEADER,
+            decrypt_bridge_payload,
+            encrypt_bridge_payload,
+        )
+
+        # Default token must be high-entropy (>= 24 chars, not 8-char hex)
+        default_state = DesktopBridgeState(controller=MagicMock())
+        assert len(default_state.token) >= 24
+
+        mock_ctrl = MagicMock()
+        mock_ctrl.active = True
+        mock_ctrl._pointer_state_mode = "pointing"
+        mock_ctrl.start.return_value = True
+        mock_ctrl.update.return_value = "Encrypted Aim"
+
+        server, state = start_bridge_server(port=0, token="StrongSecret-192bit!", controller=mock_ctrl, auto_start=False)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+
+        try:
+            payload = {"landmarks": _sample_landmarks(), "gesture": "POINTING", "mirror": True, "seq": 1}
+            enc_bytes = encrypt_bridge_payload("StrongSecret-192bit!", payload)
+            assert b"POINTING" not in enc_bytes
+            assert decrypt_bridge_payload("StrongSecret-192bit!", enc_bytes)["gesture"] == "POINTING"
+
+            # Valid AES-256-GCM envelope accepted
+            req_enc = urllib.request.Request(
+                f"http://127.0.0.1:{port}/v1/landmarks",
+                data=enc_bytes,
+                method="POST",
+                headers={
+                    "Content-Type": "application/json",
+                    "X-GestureFlow-Token": "StrongSecret-192bit!",
+                    "X-GestureFlow-Encrypted": BRIDGE_CIPHER_HEADER,
+                },
+            )
+            with urllib.request.urlopen(req_enc, timeout=3) as resp:
+                assert resp.status == 200
+                assert resp.headers.get("X-Content-Type-Options") == "nosniff"
+                assert resp.headers.get("X-Frame-Options") == "DENY"
+
+            # Tampered ciphertext rejected with 400
+            tampered = bytearray(enc_bytes)
+            tampered[-6] ^= 0x5A
+            req_tamper = urllib.request.Request(
+                f"http://127.0.0.1:{port}/v1/landmarks",
+                data=bytes(tampered),
+                method="POST",
+                headers={
+                    "Content-Type": "application/json",
+                    "X-GestureFlow-Token": "StrongSecret-192bit!",
+                    "X-GestureFlow-Encrypted": BRIDGE_CIPHER_HEADER,
+                },
+            )
+            try:
+                urllib.request.urlopen(req_tamper, timeout=3)
+                raise AssertionError("Tampered ciphertext must fail")
+            except urllib.error.HTTPError as exc:
+                assert exc.code == 400
+
+            # 5 invalid token attempts trigger 429 rate-limit lockout
+            for idx in range(6):
+                req_bad = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/v1/release",
+                    data=b"{}",
+                    method="POST",
+                    headers={"Content-Type": "application/json", "X-GestureFlow-Token": "wrong"},
+                )
+                try:
+                    urllib.request.urlopen(req_bad, timeout=3)
+                    raise AssertionError("Expected 401/429")
+                except urllib.error.HTTPError as exc:
+                    if idx < 5:
+                        assert exc.code == 401
+                    else:
+                        assert exc.code == 429
+        finally:
+            state.stop()
+            server.shutdown()
+            server.server_close()

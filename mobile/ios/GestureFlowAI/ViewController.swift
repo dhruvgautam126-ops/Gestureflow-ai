@@ -160,12 +160,24 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         } else {
             webView.load(URLRequest(url: appURL))
         }
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleDidEnterBackground),
+            name: UIApplication.didEnterBackgroundNotification,
+            object: nil
+        )
     }
 
     deinit {
+        NotificationCenter.default.removeObserver(self)
         stopNativeVoice()
         localServer?.stop()
         webView?.configuration.userContentController.removeScriptMessageHandler(forName: "gestureFlowiOS")
+    }
+
+    @objc private func handleDidEnterBackground() {
+        webView?.evaluateJavaScript("window.gestureFlowPauseCameraBackground && window.gestureFlowPauseCameraBackground();", completionHandler: nil)
     }
 
     // MARK: - WKScriptMessageHandler
@@ -221,7 +233,12 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
     ) {
         if let url = navigationAction.request.url {
-            let host = url.host ?? ""
+            let scheme = (url.scheme ?? "").lowercased()
+            let host = (url.host ?? "").lowercased()
+            if scheme != "http" && scheme != "https" {
+                decisionHandler(.cancel)
+                return
+            }
             if host == "dhruvgautam126-ops.github.io" || host == "localhost" || host == "127.0.0.1" {
                 decisionHandler(.allow)
                 return
@@ -231,8 +248,10 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
                 decisionHandler(.cancel)
                 return
             }
+            decisionHandler(.cancel)
+            return
         }
-        decisionHandler(.allow)
+        decisionHandler(.cancel)
     }
 
     func webView(
@@ -242,7 +261,12 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         type: WKMediaCaptureType,
         decisionHandler: @escaping (WKPermissionDecision) -> Void
     ) {
-        decisionHandler(.grant)
+        let host = origin.host.lowercased()
+        if host == "127.0.0.1" || host == "localhost" || host == "dhruvgautam126-ops.github.io" {
+            decisionHandler(.grant)
+        } else {
+            decisionHandler(.deny)
+        }
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {

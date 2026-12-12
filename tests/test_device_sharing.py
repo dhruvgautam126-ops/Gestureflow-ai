@@ -274,6 +274,87 @@ class TestAirGrabResolution(unittest.TestCase):
             self.assertEqual(txt_file.suffix, ".txt")
             self.assertIn("hello", txt_file.read_text(encoding="utf-8"))
 
+    def test_aes256_gcm_stream_tamper_rate_limit_and_platform_security_contracts(self) -> None:
+        import io
+        import urllib.error
+        import urllib.request
+        from gestureflow_ai.device_sharing import (
+            DeviceShareReceiver,
+            _share_encrypted_wire_size,
+            decrypt_share_stream_to_file,
+            iter_encrypted_share_chunks,
+        )
+        from gestureflow_ai.paths import get_app_root
+
+        # 1. Verify AES-256-GCM wire stream hides plaintext & rejects wrong key / bit-flip tamper
+        plain = b"Sensitive Secret GestureFlow Payload " * 40
+        wire = b"".join(iter_encrypted_share_chunks(io.BytesIO(plain), "87654321", chunk_size=256))
+        self.assertEqual(len(wire), _share_encrypted_wire_size(len(plain), chunk_size=256))
+        self.assertNotIn(b"Sensitive Secret", wire)
+
+        out = io.BytesIO()
+        dec_len = decrypt_share_stream_to_file(io.BytesIO(wire), out, "87654321", declared_wire_size=len(wire))
+        self.assertEqual(dec_len, len(plain))
+        self.assertEqual(out.getvalue(), plain)
+
+        with self.assertRaises(ValueError):
+            decrypt_share_stream_to_file(io.BytesIO(wire), io.BytesIO(), "00000000", declared_wire_size=len(wire))
+
+        tampered = bytearray(wire)
+        tampered[40] ^= 0xFF
+        with self.assertRaises(ValueError):
+            decrypt_share_stream_to_file(io.BytesIO(tampered), io.BytesIO(), "87654321", declared_wire_size=len(tampered))
+
+        # 2. Verify brute-force pairing code rate-limiting returns HTTP 429 after 5 wrong guesses
+        with tempfile.TemporaryDirectory() as tmp:
+            recv = DeviceShareReceiver(receive_directory=Path(tmp), port=0, enable_discovery=False)
+            _addr, r_port, _code = recv.start()
+            try:
+                for idx in range(6):
+                    req = urllib.request.Request(
+                        f"http://127.0.0.1:{r_port}/gesture",
+                        data=b'{"state":"holding","filename":"x.txt"}',
+                        method="POST",
+                        headers={"Content-Type": "application/json", "X-Share-Code": "99999999"},
+                    )
+                    with self.assertRaises(urllib.error.HTTPError) as ctx:
+                        urllib.request.urlopen(req, timeout=3)
+                    self.assertEqual(ctx.exception.code, 401 if idx < 5 else 429)
+            finally:
+                recv.stop()
+
+        # 3. Verify Android, iOS, Web & Desktop camera-lock and anti-tamper security contracts
+        root = get_app_root()
+        manifest = (root / "mobile" / "android" / "app" / "src" / "main" / "AndroidManifest.xml").read_text(encoding="utf-8")
+        gradle = (root / "mobile" / "android" / "app" / "build.gradle.kts").read_text(encoding="utf-8")
+        net_cfg = (root / "mobile" / "android" / "app" / "src" / "main" / "res" / "xml" / "network_security_config.xml").read_text(encoding="utf-8")
+        kt_grab = (root / "mobile" / "android" / "app" / "src" / "main" / "java" / "com" / "gestureflow" / "ai" / "LanAirGrabManager.kt").read_text(encoding="utf-8")
+        kt_rt = (root / "mobile" / "android" / "app" / "src" / "main" / "java" / "com" / "gestureflow" / "ai" / "GestureFlowRuntime.kt").read_text(encoding="utf-8")
+        self.assertIn('android:allowBackup="false"', manifest)
+        self.assertIn("network_security_config", manifest)
+        self.assertNotIn("usesCleartextTraffic", manifest)
+        self.assertIn("isMinifyEnabled = true", gradle)
+        self.assertIn('cleartextTrafficPermitted="false"', net_cfg)
+        self.assertIn("AES/GCM/NoPadding", kt_grab)
+        self.assertIn("isPrivateOrLoopbackHost", kt_grab)
+        self.assertIn("lockCameraForBackground", kt_rt)
+
+        ios_vc = (root / "mobile" / "ios" / "GestureFlowAI" / "ViewController.swift").read_text(encoding="utf-8")
+        ios_plist = (root / "mobile" / "ios" / "GestureFlowAI" / "Info.plist").read_text(encoding="utf-8")
+        self.assertIn("didEnterBackgroundNotification", ios_vc)
+        self.assertIn("decisionHandler(.deny)", ios_vc)
+        self.assertIn("<key>NSAllowsArbitraryLoads</key>\n    <false/>", ios_plist.replace("\r\n", "\n"))
+
+        web_html = (root / "web" / "index.html").read_text(encoding="utf-8")
+        web_app = (root / "web" / "js" / "app.js").read_text(encoding="utf-8")
+        web_bridge = (root / "web" / "js" / "desktop-bridge.js").read_text(encoding="utf-8")
+        self.assertIn("Content-Security-Policy", web_html)
+        self.assertIn("gestureFlowPauseCameraBackground", web_app)
+        self.assertIn("AES-GCM", web_bridge)
+
+        desktop_ui = (root / "gestureflow_ai" / "ui" / "liquid_glass_window.py").read_text(encoding="utf-8")
+        self.assertIn("_on_parent_unmap", desktop_ui)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -12,6 +12,103 @@ class DesktopBridgeClient {
     this.seq = 0;
     this.lastStatus = "Disconnected";
     this.onStatusChange = null;
+    this._aesKey = null;
+    this._aesKeyToken = "";
+  }
+
+  _isAllowedBridgeHost(hostname) {
+    const h = String(hostname || "").toLowerCase();
+    if (h === "127.0.0.1" || h === "localhost" || h === "::1" || h.endsWith(".local")) {
+      return true;
+    }
+    const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+    if (!ipv4) return false;
+    const a = Number(ipv4[1]);
+    const b = Number(ipv4[2]);
+    if (a === 10 || a === 127) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 169 && b === 254) return true;
+    return false;
+  }
+
+  async _getAesKey() {
+    if (!this.token || !window.isSecureContext || !window.crypto || !window.crypto.subtle) {
+      return null;
+    }
+    if (this._aesKey && this._aesKeyToken === this.token) {
+      return this._aesKey;
+    }
+    try {
+      const enc = new TextEncoder();
+      const baseKey = await window.crypto.subtle.importKey(
+        "raw",
+        enc.encode(this.token),
+        "PBKDF2",
+        false,
+        ["deriveKey"]
+      );
+      const aesKey = await window.crypto.subtle.deriveKey(
+        {
+          name: "PBKDF2",
+          salt: enc.encode("GestureFlowBridge-Salt-v1"),
+          iterations: 200000,
+          hash: "SHA-256",
+        },
+        baseKey,
+        { name: "AES-GCM", length: 256 },
+        false,
+        ["encrypt"]
+      );
+      this._aesKey = aesKey;
+      this._aesKeyToken = this.token;
+      return aesKey;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async _encodePost(payload) {
+    const key = await this._getAesKey();
+    const rawJson = JSON.stringify(payload || {});
+    if (!key) {
+      return {
+        body: rawJson,
+        headers: {
+          "Content-Type": "application/json",
+          "X-GestureFlow-Token": this.token,
+        },
+      };
+    }
+    const enc = new TextEncoder();
+    const nonce = window.crypto.getRandomValues(new Uint8Array(12));
+    const ctBuf = await window.crypto.subtle.encrypt(
+      {
+        name: "AES-GCM",
+        iv: nonce,
+        additionalData: enc.encode("gestureflow-bridge-v1"),
+      },
+      key,
+      enc.encode(rawJson)
+    );
+    const toB64 = (bytes) => {
+      let s = "";
+      for (let i = 0; i < bytes.length; i += 1) s += String.fromCharCode(bytes[i]);
+      return btoa(s);
+    };
+    return {
+      body: JSON.stringify({
+        v: 1,
+        alg: "aes-256-gcm-v1",
+        nonce: toB64(nonce),
+        ct: toB64(new Uint8Array(ctBuf)),
+      }),
+      headers: {
+        "Content-Type": "application/json",
+        "X-GestureFlow-Token": this.token,
+        "X-GestureFlow-Encrypted": "aes-256-gcm-v1",
+      },
+    };
   }
 
   setBaseUrl(rawUrl) {
@@ -19,7 +116,16 @@ class DesktopBridgeClient {
     if (clean && !/^https?:\/\//i.test(clean)) {
       clean = `http://${clean}`;
     }
-    this.baseUrl = clean || "http://127.0.0.1:8765";
+    try {
+      const parsed = new URL(clean || "http://127.0.0.1:8765");
+      if (!this._isAllowedBridgeHost(parsed.hostname)) {
+        this.baseUrl = "http://127.0.0.1:8765";
+        return this.baseUrl;
+      }
+      this.baseUrl = `${parsed.protocol}//${parsed.host}`;
+    } catch (_) {
+      this.baseUrl = "http://127.0.0.1:8765";
+    }
     return this.baseUrl;
   }
 
@@ -101,21 +207,21 @@ class DesktopBridgeClient {
     this.inFlight = true;
     this.seq += 1;
 
-    fetch(`${this.baseUrl}/v1/landmarks`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-GestureFlow-Token": this.token,
-      },
-      body: JSON.stringify({
-        landmarks,
-        worldLandmarks: worldLandmarks || null,
-        gesture,
-        handedness,
-        mirror: isMirrored,
-        seq: this.seq,
-      }),
+    this._encodePost({
+      landmarks,
+      worldLandmarks: worldLandmarks || null,
+      gesture,
+      handedness,
+      mirror: isMirrored,
+      seq: this.seq,
     })
+      .then((packet) =>
+        fetch(`${this.baseUrl}/v1/landmarks`, {
+          method: "POST",
+          headers: packet.headers,
+          body: packet.body,
+        })
+      )
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (data && data.status && this.onStatusChange && data.status !== this.lastStatus) {
@@ -131,27 +237,28 @@ class DesktopBridgeClient {
 
   sendPointer(dx = 0, dy = 0, click = "", scroll = 0) {
     if (!this.connected) return;
-    fetch(`${this.baseUrl}/v1/pointer`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-GestureFlow-Token": this.token,
-      },
-      body: JSON.stringify({ dx, dy, click, scroll }),
-    }).catch(() => {});
+    this._encodePost({ dx, dy, click, scroll })
+      .then((packet) =>
+        fetch(`${this.baseUrl}/v1/pointer`, {
+          method: "POST",
+          headers: packet.headers,
+          body: packet.body,
+        })
+      )
+      .catch(() => {});
   }
 
   notifyNoHand() {
     if (!this.connected || this.inFlight) return;
     this.inFlight = true;
-    fetch(`${this.baseUrl}/v1/release`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-GestureFlow-Token": this.token,
-      },
-      body: "{}",
-    })
+    this._encodePost({})
+      .then((packet) =>
+        fetch(`${this.baseUrl}/v1/release`, {
+          method: "POST",
+          headers: packet.headers,
+          body: packet.body,
+        })
+      )
       .catch(() => {})
       .finally(() => {
         this.inFlight = false;

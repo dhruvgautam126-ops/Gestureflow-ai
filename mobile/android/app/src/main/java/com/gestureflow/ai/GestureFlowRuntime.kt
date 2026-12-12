@@ -49,6 +49,8 @@ object GestureFlowRuntime : GestureEngine.Listener, VoiceCommandManager.Listener
         private set
 
     @Volatile var miniModeActive: Boolean = false
+    @Volatile var allowBackgroundCamera: Boolean = false
+    @Volatile var resumeCameraOnForeground: Boolean = false
     @Volatile var latestCaptionPrimary: String = "STANDBY"
     @Volatile var latestCaptionSecondary: String = "Hold hand in camera"
     @Volatile var latestCaptionPicked: Boolean = false
@@ -98,7 +100,17 @@ object GestureFlowRuntime : GestureEngine.Listener, VoiceCommandManager.Listener
     }
 
     fun bindCameraTo(owner: LifecycleOwner, previewView: PreviewView) {
+        if (!miniModeActive && !allowBackgroundCamera && owner is BackgroundCursorService) return
         gestureEngine?.startCamera(owner, previewView)
+    }
+
+    fun lockCameraForBackground() {
+        allowBackgroundCamera = false
+        val ge = gestureEngine ?: return
+        if (ge.isCameraRunning()) {
+            resumeCameraOnForeground = true
+            ge.stopCamera()
+        }
     }
 
     override fun onCameraStateChanged(active: Boolean, label: String, error: String?) {

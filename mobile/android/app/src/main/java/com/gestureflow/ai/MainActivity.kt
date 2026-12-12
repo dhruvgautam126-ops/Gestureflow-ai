@@ -223,7 +223,10 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
             BackgroundCursorService.start(this, showMini = false)
         }
         updateSpecsAndBadges()
-        if (hasPerm(Manifest.permission.CAMERA) && gestureEngine.isCameraRunning()) {
+        if (hasPerm(Manifest.permission.CAMERA) &&
+            (gestureEngine.isCameraRunning() || GestureFlowRuntime.resumeCameraOnForeground)
+        ) {
+            GestureFlowRuntime.resumeCameraOnForeground = false
             gestureEngine.startCamera(this, previewView)
         }
         if (hasPerm(Manifest.permission.RECORD_AUDIO) && voiceManager.voiceEnabled) {
@@ -237,6 +240,13 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
             appMouseCursor.updatePointer(0.5f, 0.5f, false, false)
         }
         super.onPause()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations && !GestureFlowRuntime.miniModeActive && !GestureFlowRuntime.allowBackgroundCamera) {
+            GestureFlowRuntime.lockCameraForBackground()
+        }
     }
 
     override fun onDestroy() {
@@ -1244,9 +1254,11 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
 
     private fun enterShadowSleep() {
         GestureFlowRuntime.miniModeActive = false
+        GestureFlowRuntime.lockCameraForBackground()
         BackgroundCursorService.start(this, showMini = false)
         moveTaskToBack(true)
-        setNotice("GestureFlow AI running 24/7 in background notification.")
+        setNotice("Shadow Sleep: camera stopped & locked; offline voice wake ('arise') ready.")
+        updateButtonStates()
     }
 
     private fun enterMiniMode() {

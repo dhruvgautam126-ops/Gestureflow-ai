@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import ctypes
+import functools
+import hashlib
 import hmac
 import ipaddress
 import json
+import math
 import os
 import secrets
 import socket
@@ -18,14 +22,62 @@ from typing import Any
 from urllib.parse import urlparse
 
 import numpy as np
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from gestureflow_ai.gesture_mouse_control import GestureMouseController, ctypes_user32
 from gestureflow_ai.hand_gesture_advanced import _HandCandidate, _HandTrack
 
 DEFAULT_BRIDGE_HOST = "127.0.0.1"
 DEFAULT_BRIDGE_PORT = 8765
+BRIDGE_CIPHER_HEADER = "aes-256-gcm-v1"
+_BRIDGE_AAD = b"gestureflow-bridge-v1"
+_MAX_AUTH_FAILURES = 5
+_AUTH_LOCKOUT_SECONDS = 30.0
 ALLOWED_ORIGIN_HOSTS = frozenset({"localhost", "127.0.0.1", "dhruvgautam126-ops.github.io"})
 ALLOWED_APP_SCHEMES = frozenset({"http", "https", "capacitor", "ionic"})
+
+
+@functools.lru_cache(maxsize=8)
+def _derive_bridge_aes_key(token: str) -> bytes:
+    return hashlib.pbkdf2_hmac(
+        "sha256",
+        token.encode("utf-8"),
+        b"GestureFlowBridge-Salt-v1",
+        200_000,
+        dklen=32,
+    )
+
+
+def encrypt_bridge_payload(token: str, payload: dict[str, Any]) -> bytes:
+    """Encrypt a bridge JSON payload using AES-256-GCM bound to the session token."""
+    raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    nonce = os.urandom(12)
+    ct = AESGCM(_derive_bridge_aes_key(token)).encrypt(nonce, raw, _BRIDGE_AAD)
+    return json.dumps(
+        {
+            "v": 1,
+            "alg": BRIDGE_CIPHER_HEADER,
+            "nonce": base64.b64encode(nonce).decode("ascii"),
+            "ct": base64.b64encode(ct).decode("ascii"),
+        },
+        separators=(",", ":"),
+    ).encode("utf-8")
+
+
+def decrypt_bridge_payload(token: str, raw_envelope: bytes) -> dict[str, Any]:
+    """Verify and decrypt an AES-256-GCM bridge envelope."""
+    env = json.loads(raw_envelope.decode("utf-8"))
+    if not isinstance(env, dict) or env.get("alg") != BRIDGE_CIPHER_HEADER:
+        raise ValueError("Unsupported bridge encryption envelope")
+    nonce = base64.b64decode(str(env["nonce"]), validate=True)
+    ct = base64.b64decode(str(env["ct"]), validate=True)
+    if len(nonce) != 12:
+        raise ValueError("Invalid nonce length")
+    plaintext = AESGCM(_derive_bridge_aes_key(token)).decrypt(nonce, ct, _BRIDGE_AAD)
+    parsed = json.loads(plaintext.decode("utf-8"))
+    if not isinstance(parsed, dict):
+        raise ValueError("Decrypted payload must be a JSON object")
+    return parsed
 
 _GESTURE_ALIASES = {
     "VICTORY": "PEACE",
@@ -80,11 +132,13 @@ def build_hand_pair_from_payload(payload: dict[str, Any]) -> tuple[list[_HandCan
     for idx in range(21):
         pt = raw_lm[idx]
         x = float(pt.get("x", 0.0))
-        if mirror:
-            x = 1.0 - x
         y = float(pt.get("y", 0.0))
         z = float(pt.get("z", 0.0))
-        pts[idx] = (x, y, z)
+        if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)):
+            raise ValueError("Non-finite landmark coordinate rejected")
+        if mirror:
+            x = 1.0 - x
+        pts[idx] = (max(-0.5, min(1.5, x)), max(-0.5, min(1.5, y)), max(-2.0, min(2.0, z)))
 
     raw_world = payload.get("worldLandmarks")
     if isinstance(raw_world, list) and len(raw_world) >= 21:
@@ -92,7 +146,11 @@ def build_hand_pair_from_payload(payload: dict[str, Any]) -> tuple[list[_HandCan
         for idx in range(21):
             wpt = raw_world[idx]
             wx = float(wpt.get("x", 0.0))
-            world[idx] = (-wx if mirror else wx, float(wpt.get("y", 0.0)), float(wpt.get("z", 0.0)))
+            wy = float(wpt.get("y", 0.0))
+            wz = float(wpt.get("z", 0.0))
+            if not (math.isfinite(wx) and math.isfinite(wy) and math.isfinite(wz)):
+                raise ValueError("Non-finite world landmark coordinate rejected")
+            world[idx] = (-wx if mirror else wx, wy, wz)
     else:
         # Synthesize aspect-consistent pseudo-world coordinates around wrist for pinch scaling.
         world = (pts - pts[0:1]) * np.array([0.64, 0.48, 0.48], dtype=np.float32)
@@ -137,9 +195,10 @@ class DesktopBridgeState:
     """Thread-safe holder coordinating web landmark updates and 60 Hz pointer glide."""
 
     def __init__(self, token: str | None = None, controller: GestureMouseController | None = None) -> None:
-        self.token = token or secrets.token_hex(4).upper()
+        self.token = token or secrets.token_urlsafe(24)
         self.controller = controller or GestureMouseController(window=None, protected_widgets=())
         self.lock = threading.Lock()
+        self._auth_failures: dict[str, list[float]] = {}
         self.last_status = "Waiting for browser hand landmarks..."
         self.last_update_at = 0.0
         self._stop_event = threading.Event()
@@ -163,6 +222,26 @@ class DesktopBridgeState:
         if not provided:
             return False
         return hmac.compare_digest(self.token.encode("utf-8"), str(provided).strip().encode("utf-8"))
+
+    def is_rate_limited(self, client_ip: str) -> bool:
+        now = time.monotonic()
+        with self.lock:
+            recent = [t for t in self._auth_failures.get(client_ip, []) if now - t < _AUTH_LOCKOUT_SECONDS]
+            if recent:
+                self._auth_failures[client_ip] = recent
+            else:
+                self._auth_failures.pop(client_ip, None)
+            return len(recent) >= _MAX_AUTH_FAILURES
+
+    def record_auth_result(self, client_ip: str, ok: bool) -> None:
+        now = time.monotonic()
+        with self.lock:
+            if ok:
+                self._auth_failures.pop(client_ip, None)
+            else:
+                recent = [t for t in self._auth_failures.get(client_ip, []) if now - t < _AUTH_LOCKOUT_SECONDS]
+                recent.append(now)
+                self._auth_failures[client_ip] = recent
 
     def process_landmarks(self, payload: dict[str, Any]) -> dict[str, Any]:
         cands, tracks, seq = build_hand_pair_from_payload(payload)
@@ -257,7 +336,7 @@ def _make_handler(state: DesktopBridgeState):
                 self.send_header("Access-Control-Allow-Origin", origin)
                 self.send_header("Vary", "Origin")
             self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-GestureFlow-Token")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-GestureFlow-Token, X-GestureFlow-Encrypted")
             if self.headers.get("Access-Control-Request-Private-Network", "").lower() == "true":
                 self.send_header("Access-Control-Allow-Private-Network", "true")
             else:
@@ -269,6 +348,10 @@ def _make_handler(state: DesktopBridgeState):
             self.send_response(status_code)
             self._send_cors_headers()
             self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("Content-Length", str(len(raw)))
             self.end_headers()
             self.wfile.write(raw)
@@ -301,29 +384,44 @@ def _make_handler(state: DesktopBridgeState):
             if not is_allowed_origin(self.headers.get("Origin")):
                 self._write_json(403, {"ok": False, "error": "Origin not permitted"})
                 return
+            client_ip = str(self.client_address[0]) if self.client_address else "unknown"
+            if state.is_rate_limited(client_ip):
+                self._write_json(429, {"ok": False, "error": "Too many authentication failures; retry shortly"})
+                return
             if not state.verify_token(self.headers.get("X-GestureFlow-Token")):
+                state.record_auth_result(client_ip, False)
                 self._write_json(401, {"ok": False, "error": "Invalid or missing X-GestureFlow-Token"})
                 return
+            state.record_auth_result(client_ip, True)
 
             length = min(65536, max(0, int(self.headers.get("Content-Length", "0") or 0)))
             raw_body = self.rfile.read(length) if length > 0 else b"{}"
             try:
-                payload = json.loads(raw_body.decode("utf-8"))
+                enc_header = (self.headers.get("X-GestureFlow-Encrypted") or "").strip().lower()
+                if enc_header == BRIDGE_CIPHER_HEADER:
+                    payload = decrypt_bridge_payload(state.token, raw_body)
+                else:
+                    payload = json.loads(raw_body.decode("utf-8"))
+                if not isinstance(payload, dict):
+                    raise ValueError("Payload must be a JSON object")
             except Exception:
-                self._write_json(400, {"ok": False, "error": "Malformed JSON payload"})
+                self._write_json(400, {"ok": False, "error": "Malformed or tampered payload"})
                 return
 
-            if self.path == "/v1/landmarks":
-                self._write_json(200, state.process_landmarks(payload))
-            elif self.path == "/v1/pointer":
-                self._write_json(200, state.apply_mobile_pointer(payload))
-            elif self.path == "/v1/release":
-                self._write_json(200, state.release_hand())
-            elif self.path == "/v1/stop":
-                state.release_hand()
-                self._write_json(200, {"ok": True, "stopped": True})
-            else:
-                self._write_json(404, {"ok": False, "error": "Unknown endpoint"})
+            try:
+                if self.path == "/v1/landmarks":
+                    self._write_json(200, state.process_landmarks(payload))
+                elif self.path == "/v1/pointer":
+                    self._write_json(200, state.apply_mobile_pointer(payload))
+                elif self.path == "/v1/release":
+                    self._write_json(200, state.release_hand())
+                elif self.path == "/v1/stop":
+                    state.release_hand()
+                    self._write_json(200, {"ok": True, "stopped": True})
+                else:
+                    self._write_json(404, {"ok": False, "error": "Unknown endpoint"})
+            except ValueError as exc:
+                self._write_json(400, {"ok": False, "error": str(exc)})
 
     return BridgeHandler
 

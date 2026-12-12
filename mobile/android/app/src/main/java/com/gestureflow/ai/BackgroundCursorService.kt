@@ -130,6 +130,7 @@ class BackgroundCursorService : Service(), LifecycleOwner, GestureFlowRuntime.Cl
         when (intent?.action) {
             ACTION_STOP -> {
                 GestureFlowRuntime.miniModeActive = false
+                GestureFlowRuntime.lockCameraForBackground()
                 removeMiniUiAndOverlays()
                 stopSelfCleanly()
                 return START_NOT_STICKY
@@ -140,6 +141,7 @@ class BackgroundCursorService : Service(), LifecycleOwner, GestureFlowRuntime.Cl
             }
             ACTION_HIDE_MINI -> {
                 GestureFlowRuntime.miniModeActive = false
+                GestureFlowRuntime.lockCameraForBackground()
                 removeMiniWindow()
                 removeFloatingCaptionPill()
             }
