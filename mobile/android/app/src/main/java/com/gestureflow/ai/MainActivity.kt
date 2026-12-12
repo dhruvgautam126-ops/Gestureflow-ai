@@ -1385,7 +1385,7 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
             startAllBtn.setTextColor(MonochromeTheme.BG_OBSIDIAN)
         }
         if (::wisprMainBtn.isInitialized) {
-            val wOpen = voiceManager.wisprOpen
+            val wOpen = voiceManager.dictationActive
             wisprMainBtn.text = if (wOpen) "Wispr ON" else "OpenWhispr"
             wisprMainBtn.background = MonochromeTheme.pillDrawable(
                 this,
