@@ -353,7 +353,10 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             if let result {
                 let spoken = result.bestTranscription.formattedString
                 let isFinal = result.isFinal
-                self.forwardTranscript(spoken, isFinal: isFinal)
+                let segs = result.bestTranscription.segments
+                let confScores = segs.map { Double($0.confidence) }.filter { $0 > 0.0 }
+                let avgConf = confScores.isEmpty ? (isFinal ? 0.65 : 0.85) : (confScores.reduce(0.0, +) / Double(confScores.count))
+                self.forwardTranscript(spoken, isFinal: isFinal, confidence: avgConf)
                 if isFinal && self.voiceLoopActive {
                     self.restartVoicePass()
                 }
@@ -387,10 +390,11 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         recognitionTask = nil
     }
 
-    private func forwardTranscript(_ text: String, isFinal: Bool) {
+    private func forwardTranscript(_ text: String, isFinal: Bool, confidence: Double = 0.85) {
         guard let data = try? JSONSerialization.data(withJSONObject: ["text": text]),
               let json = String(data: data, encoding: .utf8) else { return }
-        let script = "window.gestureFlowVoice && window.gestureFlowVoice.handleTranscript((\(json)).text, \(isFinal ? "true" : "false"));"
+        let confLiteral = String(format: "%.3f", confidence)
+        let script = "window.gestureFlowVoice && window.gestureFlowVoice.handleTranscript((\(json)).text, \(isFinal ? "true" : "false"), \(confLiteral));"
         DispatchQueue.main.async { [weak self] in
             self?.webView?.evaluateJavaScript(script, completionHandler: nil)
         }
