@@ -11,8 +11,8 @@ android {
         applicationId = "com.gestureflow.ai"
         minSdk = 24
         targetSdk = 34
-        versionCode = 27
-        versionName = "2.0.27"
+        versionCode = 28
+        versionName = "2.0.28"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
@@ -36,7 +36,9 @@ android {
 
     buildTypes {
         release {
-            signingConfig = signingConfigs.getByName("release")
+            if (System.getenv("GESTUREFLOW_SKIP_GRADLE_SIGN") != "true") {
+                signingConfig = signingConfigs.getByName("release")
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
