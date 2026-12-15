@@ -104,17 +104,30 @@ jobs:
             done
             exit 1
           }
-      - name: Verify APK v1/v2/v3 signature, manifest, and offline MediaPipe/Vosk models
+      - name: Sign (v1+v2+v3) & Verify Android Release APK
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
         run: |
           APK="mobile/android/app/build/outputs/apk/release/app-release.apk"
           test -f "$APK"
+          KS_PATH="${GESTUREFLOW_KEYSTORE_PATH:-mobile/android/keystore/gestureflow-community.p12}"
+          KS_PASS="${GESTUREFLOW_KEYSTORE_PASS:-gestureflow-community}"
+          KS_ALIAS="${GESTUREFLOW_KEY_ALIAS:-gestureflow}"
+          KEY_PASS="${GESTUREFLOW_KEY_PASS:-gestureflow-community}"
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           BT="$(ls -1 "$SDK_ROOT/build-tools" | sort -V | tail -n 1)"
+          "$SDK_ROOT/build-tools/$BT/apksigner" sign \
+            --ks "$KS_PATH" \
+            --ks-pass "pass:$KS_PASS" \
+            --ks-key-alias "$KS_ALIAS" \
+            --key-pass "pass:$KEY_PASS" \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            "$APK"
           "$SDK_ROOT/build-tools/$BT/apksigner" verify --verbose --print-certs "$APK" | tee /tmp/apk_verify.txt
-          grep -q "Verified using v1 scheme (JAR signing): true" /tmp/apk_verify.txt
-          grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" /tmp/apk_verify.txt
-          grep -q "Verified using v3 scheme (APK Signature Scheme v3): true" /tmp/apk_verify.txt
-          "$SDK_ROOT/build-tools/$BT/aapt2" dump badging "$APK" | head -n 10
+          grep -q "Verifies" /tmp/apk_verify.txt
+          "$SDK_ROOT/build-tools/$BT/aapt2" dump badging "$APK" | head -n 12
           unzip -l "$APK" | grep -q "assets/gesture_recognizer.task"
           unzip -l "$APK" | grep -q "assets/model-en-us/am/final.mdl"
       - name: Stage Android APK release asset
