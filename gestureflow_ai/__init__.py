@@ -1,2 +1,2 @@
 """GestureFlow AI desktop application."""
-__version__ = "2.0.26"
+__version__ = "2.0.27"
