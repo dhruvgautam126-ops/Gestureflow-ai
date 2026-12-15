@@ -104,13 +104,16 @@ jobs:
             done
             exit 1
           }
-      - name: Verify APK signature, manifest, and offline MediaPipe/Vosk models
+      - name: Verify APK v1/v2/v3 signature, manifest, and offline MediaPipe/Vosk models
         run: |
           APK="mobile/android/app/build/outputs/apk/release/app-release.apk"
           test -f "$APK"
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           BT="$(ls -1 "$SDK_ROOT/build-tools" | sort -V | tail -n 1)"
-          "$SDK_ROOT/build-tools/$BT/apksigner" verify --verbose --print-certs "$APK"
+          "$SDK_ROOT/build-tools/$BT/apksigner" verify --verbose --print-certs "$APK" | tee /tmp/apk_verify.txt
+          grep -q "Verified using v1 scheme (JAR signing): true" /tmp/apk_verify.txt
+          grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" /tmp/apk_verify.txt
+          grep -q "Verified using v3 scheme (APK Signature Scheme v3): true" /tmp/apk_verify.txt
           "$SDK_ROOT/build-tools/$BT/aapt2" dump badging "$APK" | head -n 10
           unzip -l "$APK" | grep -q "assets/gesture_recognizer.task"
           unzip -l "$APK" | grep -q "assets/model-en-us/am/final.mdl"

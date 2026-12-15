@@ -9,10 +9,10 @@ android {
 
     defaultConfig {
         applicationId = "com.gestureflow.ai"
-        minSdk = 26
+        minSdk = 24
         targetSdk = 34
-        versionCode = 24
-        versionName = "2.0.24"
+        versionCode = 25
+        versionName = "2.0.25"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
@@ -28,6 +28,9 @@ android {
             storePassword = System.getenv("GESTUREFLOW_KEYSTORE_PASS") ?: "gestureflow-community"
             keyAlias = System.getenv("GESTUREFLOW_KEY_ALIAS") ?: "gestureflow"
             keyPassword = System.getenv("GESTUREFLOW_KEY_PASS") ?: "gestureflow-community"
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
         }
     }
 

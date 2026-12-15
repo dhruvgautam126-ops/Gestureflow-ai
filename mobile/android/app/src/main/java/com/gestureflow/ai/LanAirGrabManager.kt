@@ -27,7 +27,7 @@ import java.net.URLEncoder
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.security.SecureRandom
-import java.util.Base64
+import android.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.Cipher
 import javax.crypto.SecretKeyFactory
@@ -252,12 +252,11 @@ class LanAirGrabManager(
             updateAAD(BRIDGE_AAD)
         }
         val ct = cipher.doFinal(jsonPayload)
-        val b64 = Base64.getEncoder()
         return JSONObject().apply {
             put("v", 1)
             put("alg", BRIDGE_CIPHER_HEADER)
-            put("nonce", b64.encodeToString(nonce))
-            put("ct", b64.encodeToString(ct))
+            put("nonce", Base64.encodeToString(nonce, Base64.NO_WRAP))
+            put("ct", Base64.encodeToString(ct, Base64.NO_WRAP))
         }.toString().toByteArray(Charsets.UTF_8)
     }
 

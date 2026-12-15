@@ -29,6 +29,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.camera.view.PreviewView
+import androidx.core.app.NotificationCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -807,6 +808,7 @@ class BackgroundCursorService : Service(), LifecycleOwner, GestureFlowRuntime.Cl
     }
 
     private fun ensureChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         if (manager.getNotificationChannel(CHANNEL_ID) != null) return
         val channel = NotificationChannel(
@@ -844,14 +846,14 @@ class BackgroundCursorService : Service(), LifecycleOwner, GestureFlowRuntime.Cl
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
-        return Notification.Builder(this, CHANNEL_ID)
+        return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("GestureFlow AI Active")
             .setContentText("Voice Wake & Virtual Mouse ready · Tap Arise, Mini, or Stop.")
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentIntent(arisePending)
-            .addAction(Notification.Action.Builder(android.R.drawable.ic_menu_view, "Arise", arisePending).build())
-            .addAction(Notification.Action.Builder(android.R.drawable.ic_menu_crop, "Mini", miniPending).build())
-            .addAction(Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel, "Stop", stopPending).build())
+            .addAction(NotificationCompat.Action.Builder(android.R.drawable.ic_menu_view, "Arise", arisePending).build())
+            .addAction(NotificationCompat.Action.Builder(android.R.drawable.ic_menu_crop, "Mini", miniPending).build())
+            .addAction(NotificationCompat.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel, "Stop", stopPending).build())
             .setOngoing(true)
             .build()
     }
