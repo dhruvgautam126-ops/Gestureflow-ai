@@ -111,15 +111,29 @@ class BackgroundCursorService : Service(), LifecycleOwner, GestureFlowRuntime.Cl
             try {
                 startForeground(NOTIFICATION_ID, notification, fgsType)
             } catch (_: Exception) {
-                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                try {
+                    startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                } catch (_: Exception) {
+                    stopSelfCleanly()
+                    return START_NOT_STICKY
+                }
             }
         } else {
-            startForeground(NOTIFICATION_ID, notification)
+            try {
+                startForeground(NOTIFICATION_ID, notification)
+            } catch (_: Exception) {
+                stopSelfCleanly()
+                return START_NOT_STICKY
+            }
         }
         isRunning = true
 
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        if (!lifecycleRegistry.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
+        }
+        if (!lifecycleRegistry.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        }
 
         val (_, voiceManager) = GestureFlowRuntime.ensureInitialized(this)
         if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
@@ -142,7 +156,6 @@ class BackgroundCursorService : Service(), LifecycleOwner, GestureFlowRuntime.Cl
             }
             ACTION_HIDE_MINI -> {
                 GestureFlowRuntime.miniModeActive = false
-                GestureFlowRuntime.lockCameraForBackground()
                 removeMiniWindow()
                 removeFloatingCaptionPill()
             }
@@ -523,9 +536,18 @@ class BackgroundCursorService : Service(), LifecycleOwner, GestureFlowRuntime.Cl
             removeCursorArrowOverlay()
             return
         }
-        val dm = resources.displayMetrics
-        val px = normX.coerceIn(0.005f, 0.995f) * dm.widthPixels
-        val py = normY.coerceIn(0.005f, 0.995f) * dm.heightPixels
+        val (screenW, screenH) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && wm != null) {
+            val b = wm!!.currentWindowMetrics.bounds
+            b.width().coerceAtLeast(1) to b.height().coerceAtLeast(1)
+        } else {
+            val pt = android.graphics.Point()
+            @Suppress("DEPRECATION")
+            wm?.defaultDisplay?.getRealSize(pt)
+            if (pt.x > 0 && pt.y > 0) pt.x to pt.y
+            else resources.displayMetrics.let { it.widthPixels.coerceAtLeast(1) to it.heightPixels.coerceAtLeast(1) }
+        }
+        val px = normX.coerceIn(0.005f, 0.995f) * screenW
+        val py = normY.coerceIn(0.005f, 0.995f) * screenH
         val hotspot = dp(4f)
 
         if (cursorArrowOverlay == null) {
@@ -901,11 +923,11 @@ class BackgroundCursorService : Service(), LifecycleOwner, GestureFlowRuntime.Cl
         }
 
         fun stop(context: Context) {
-            context.startService(
-                Intent(context, BackgroundCursorService::class.java).apply {
-                    action = ACTION_STOP
-                },
-            )
+            if (!isRunning) return
+            try {
+                context.stopService(Intent(context, BackgroundCursorService::class.java))
+            } catch (_: Exception) {
+            }
         }
     }
 }

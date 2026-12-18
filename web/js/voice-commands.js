@@ -190,7 +190,7 @@
     else if (clean.includes("english")) spokenLang = "en";
     else {
       for (const tok of words) {
-        if (WISPR_ALIAS_TO_CODE[tok]) {
+        if (tok.length >= 3 && WISPR_ALIAS_TO_CODE[tok]) {
           spokenLang = WISPR_ALIAS_TO_CODE[tok];
           break;
         }
@@ -442,7 +442,9 @@
           this.listening = true;
           if (this.handlers.onStatus) this.handlers.onStatus("Voice listening", true);
         };
+        this._errorStreak = 0;
         rec.onresult = (event) => {
+          this._errorStreak = 0;
           for (let i = event.resultIndex; i < event.results.length; i++) {
             const res = event.results[i];
             const best = res && res[0] ? res[0] : null;
@@ -452,22 +454,29 @@
           }
         };
         rec.onerror = (err) => {
-          if (err && (err.error === "not-allowed" || err.error === "service-not-allowed")) {
+          const code = err && err.error ? err.error : "";
+          if (code === "not-allowed" || code === "service-not-allowed") {
             this.listening = false;
             if (this.handlers.onStatus) this.handlers.onStatus("Mic permission blocked", false);
+          } else if (code && code !== "no-speech" && code !== "aborted") {
+            this._errorStreak = (this._errorStreak || 0) + 1;
+            if (this._errorStreak >= 3) {
+              this.listening = false;
+              if (this.handlers.onStatus) this.handlers.onStatus(`Voice paused (${code})`, false);
+            }
           }
         };
         rec.onend = () => {
-          if (this.listening) {
+          if (this.listening && this.recognition === rec) {
             setTimeout(() => {
-              if (this.listening) {
+              if (this.listening && this.recognition === rec) {
                 try {
                   rec.lang = this._recognitionLocaleForMode(this.wisprOpen);
                   rec.start();
                 } catch (_) {}
               }
             }, 220);
-          } else if (this.handlers.onStatus) {
+          } else if (!this.listening && this.handlers.onStatus) {
             this.handlers.onStatus("Voice off", false);
           }
         };
@@ -567,16 +576,15 @@
         const { text, closedByCommand } = cleanDictationText(rawTranscript, {
           languageMode: this.languageMode,
         });
-        if (text) this.wisprBuffer = text;
+        if (text) {
+          this.wisprBuffer = text;
+        }
         if (this.handlers.onWisprState) {
-          this.handlers.onWisprState(true, text || `Listening (${WISPR_LANGUAGE_LABELS[this.languageMode] || this.languageMode})…`);
+          this.handlers.onWisprState(true, this.wisprBuffer || text || `Listening (${WISPR_LANGUAGE_LABELS[this.languageMode] || this.languageMode})…`);
         }
         if (closedByCommand) {
           this.closeWispr(true);
           return "wispr_close";
-        }
-        if (isFinal && text) {
-          this.closeWispr(true);
         }
         return "wispr_dictation";
       }

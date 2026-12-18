@@ -64,8 +64,9 @@ object GestureFlowRuntime : GestureEngine.Listener, VoiceCommandManager.Listener
     fun ensureInitialized(context: Context): Pair<GestureEngine, VoiceCommandManager> {
         val appCtx = context.applicationContext
         val prefs = appCtx.getSharedPreferences("gestureflow_prefs", Context.MODE_PRIVATE)
-        val ge = gestureEngine ?: synchronized(this) {
-            gestureEngine ?: GestureEngine(appCtx, this).apply {
+        val existingGe = gestureEngine?.takeUnless { it.isClosedEngine() }
+        val ge = existingGe ?: synchronized(this) {
+            gestureEngine?.takeUnless { it.isClosedEngine() } ?: GestureEngine(appCtx, this).apply {
                 sensitivity = prefs.getFloat("sensitivity", 1.35f)
                 smoothing = prefs.getFloat("smoothing", 0.55f)
                 clickHoldMs = prefs.getLong("clickHoldMs", 160L)

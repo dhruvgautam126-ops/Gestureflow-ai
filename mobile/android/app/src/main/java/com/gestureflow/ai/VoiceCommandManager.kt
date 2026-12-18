@@ -160,12 +160,21 @@ class VoiceCommandManager(
         }
     }
 
+    private var fallbackErrorStreak = 0
+
     fun stop() {
         running = false
         dictationActive = false
         speechFallbackActive = false
-        audioThread?.interrupt()
+        val t = audioThread
         audioThread = null
+        t?.interrupt()
+        if (t != null && t !== Thread.currentThread()) {
+            try {
+                t.join(700L)
+            } catch (_: InterruptedException) {
+            }
+        }
         mainHandler.post {
             try {
                 speechRecognizer?.destroy()
@@ -174,15 +183,6 @@ class VoiceCommandManager(
             speechRecognizer = null
             listener.onVoiceStatus("Voice off", false)
         }
-        try {
-            voskModel?.close()
-            enInModel?.close()
-            hiModel?.close()
-        } catch (_: Exception) {
-        }
-        voskModel = null
-        enInModel = null
-        hiModel = null
     }
 
     fun setVoiceWakeEnabled(enabled: Boolean) {
@@ -387,6 +387,10 @@ class VoiceCommandManager(
                 )
             }
             if (recorder.state != AudioRecord.STATE_INITIALIZED) {
+                try { recorder.release() } catch (_: Exception) {}
+                try { cmdRec.close() } catch (_: Exception) {}
+                try { closeRec.close() } catch (_: Exception) {}
+                try { dictRec.close() } catch (_: Exception) {}
                 mainHandler.post { startAndroidSpeechFallback() }
                 return
             }
@@ -408,6 +412,7 @@ class VoiceCommandManager(
             var dictLastActivity = SystemClock.uptimeMillis()
             var dictActivePrev = false
 
+            try {
             while (running && !Thread.currentThread().isInterrupted) {
                 if (pauseAudioForSpeech) {
                     if (recorderRecording) {
@@ -450,7 +455,7 @@ class VoiceCommandManager(
                 val read = recorder.read(shortBuf, 0, shortBuf.size)
                 if (read <= 0) continue
 
-                if (!voiceEnabled && !dictationActive) {
+                if (!voiceEnabled && !dictationActive && !dictActivePrev) {
                     continue
                 }
 
@@ -543,7 +548,11 @@ class VoiceCommandManager(
                     avgConf = c
                     cmdLastPartial = ""
                 } else {
-                    val rawPartial = JSONObject(cmdRec.partialResult ?: "{}").optString("partial", "")
+                    val rawPartial = try {
+                        JSONObject(cmdRec.partialResult ?: "{}").optString("partial", "")
+                    } catch (_: Exception) {
+                        ""
+                    }
                     val ptxt = rawPartial.replace("[unk]", " ").replace(Regex("\\s+"), " ").trim()
                     if (ptxt.isNotBlank()) {
                         if (ptxt != cmdLastPartial) {
@@ -621,17 +630,24 @@ class VoiceCommandManager(
                     listener.onVoiceCommand(action, spokenClean)
                 }
             }
-
-            try {
-                if (recorderRecording) recorder.stop()
-                recorder.release()
-            } catch (_: Exception) {
+            } finally {
+                try {
+                    if (recorderRecording) recorder.stop()
+                } catch (_: Exception) {
+                }
+                try { recorder.release() } catch (_: Exception) {}
+                try { cmdRec.close() } catch (_: Exception) {}
+                try { closeRec.close() } catch (_: Exception) {}
+                try { dictRec.close() } catch (_: Exception) {}
+                try { enInRec?.close() } catch (_: Exception) {}
+                try { hiRec?.close() } catch (_: Exception) {}
+                try { voskModel?.close() } catch (_: Exception) {}
+                try { enInModel?.close() } catch (_: Exception) {}
+                try { hiModel?.close() } catch (_: Exception) {}
+                voskModel = null
+                enInModel = null
+                hiModel = null
             }
-            cmdRec.close()
-            closeRec.close()
-            dictRec.close()
-            try { enInRec?.close() } catch (_: Exception) {}
-            try { hiRec?.close() } catch (_: Exception) {}
         } catch (_: Exception) {
             if (running) {
                 mainHandler.post { startAndroidSpeechFallback() }
@@ -693,11 +709,18 @@ class VoiceCommandManager(
                         return
                     }
                     if (running && speechFallbackActive && error != SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
-                        val delay = if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || error == SpeechRecognizer.ERROR_CLIENT) 600L else 320L
-                        mainHandler.postDelayed({ if (running && speechFallbackActive) launchSpeechPass() }, delay)
+                        fallbackErrorStreak += 1
+                        if (fallbackErrorStreak <= 5) {
+                            val delay = if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || error == SpeechRecognizer.ERROR_CLIENT) 700L else 400L
+                            mainHandler.postDelayed({ if (running && speechFallbackActive) launchSpeechPass() }, delay)
+                        } else {
+                            speechFallbackActive = false
+                            listener.onVoiceStatus("Voice fallback paused", false)
+                        }
                     }
                 }
                 override fun onResults(results: Bundle?) {
+                    fallbackErrorStreak = 0
                     val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
                     val confs = results?.getFloatArray(SpeechRecognizer.CONFIDENCE_SCORES)
                     val conf = confs?.firstOrNull()?.takeIf { it > 0f } ?: 0.88f
@@ -1095,7 +1118,7 @@ class VoiceCommandManager(
                 words.contains("hindi") && words.contains("english") -> "hinglish"
                 words.contains("hindi") -> "hi"
                 words.contains("english") -> "en"
-                else -> words.firstNotNullOfOrNull { wisprAliasToCode[it] }
+                else -> words.firstNotNullOfOrNull { if (it.length >= 3) wisprAliasToCode[it] else null }
             }
 
             if (words.contains("wispr")) {

@@ -20,11 +20,12 @@ final class LocalWebAppServer {
         self.rootURL = url
     }
 
-    func start(completion: @escaping (URL?) -> Void) {
+    func start(preferredPort: UInt16 = 48765, allowAnyFallback: Bool = true, completion: @escaping (URL?) -> Void) {
         do {
             let params = NWParameters.tcp
             params.requiredInterfaceType = .loopback
-            let l = try NWListener(using: params, on: .any)
+            let nwPort = NWEndpoint.Port(rawValue: preferredPort) ?? .any
+            let l = try NWListener(using: params, on: nwPort)
             self.listener = l
             var didNotify = false
             l.stateUpdateHandler = { [weak self] state in
@@ -38,7 +39,13 @@ final class LocalWebAppServer {
                     }
                 case .failed:
                     didNotify = true
-                    completion(nil)
+                    if allowAnyFallback && preferredPort != 0 {
+                        self.listener?.cancel()
+                        self.listener = nil
+                        self.start(preferredPort: 0, allowAnyFallback: false, completion: completion)
+                    } else {
+                        completion(nil)
+                    }
                 default:
                     break
                 }
@@ -48,7 +55,11 @@ final class LocalWebAppServer {
             }
             l.start(queue: queue)
         } catch {
-            completion(nil)
+            if allowAnyFallback && preferredPort != 0 {
+                start(preferredPort: 0, allowAnyFallback: false, completion: completion)
+            } else {
+                completion(nil)
+            }
         }
     }
 
@@ -67,6 +78,7 @@ final class LocalWebAppServer {
             let reqText = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
             let firstLine = reqText.split(separator: "\r\n").first ?? ""
             let parts = firstLine.split(separator: " ")
+            let method = parts.first.map { String($0).uppercased() } ?? "GET"
             var rawPath = parts.count >= 2 ? String(parts[1]) : "/index.html"
             if let qIdx = rawPath.firstIndex(of: "?") {
                 rawPath = String(rawPath[..<qIdx])
@@ -86,7 +98,9 @@ final class LocalWebAppServer {
             let mime = Self.mimeType(for: resolved.pathExtension.lowercased())
             let header = "HTTP/1.1 200 OK\r\nContent-Type: \(mime)\r\nContent-Length: \(body.count)\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n"
             var payload = Data(header.utf8)
-            payload.append(body)
+            if method != "HEAD" {
+                payload.append(body)
+            }
             connection.send(content: payload, completion: .contentProcessed { _ in connection.cancel() })
         }
     }
@@ -103,6 +117,16 @@ final class LocalWebAppServer {
         case "wasm": return "application/wasm"
         default: return "application/octet-stream"
         }
+    }
+}
+
+private final class WeakScriptMessageProxy: NSObject, WKScriptMessageHandler {
+    private weak var target: WKScriptMessageHandler?
+    init(target: WKScriptMessageHandler) {
+        self.target = target
+    }
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        target?.userContentController(userContentController, didReceive: message)
     }
 }
 
@@ -124,6 +148,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
     private var voiceLoopActive = false
+    private var voicePassToken: UInt64 = 0
 
     override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
 
@@ -132,7 +157,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         view.backgroundColor = UIColor(red: 7 / 255, green: 13 / 255, blue: 24 / 255, alpha: 1)
 
         let userContent = WKUserContentController()
-        userContent.add(self, name: "gestureFlowiOS")
+        userContent.add(WeakScriptMessageProxy(target: self), name: "gestureFlowiOS")
 
         let config = WKWebViewConfiguration()
         config.userContentController = userContent
@@ -167,6 +192,18 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
             name: UIApplication.didEnterBackgroundNotification,
             object: nil
         )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleAudioInterruption(_:)),
+            name: AVAudioSession.interruptionNotification,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleAudioRouteChange),
+            name: AVAudioSession.routeChangeNotification,
+            object: nil
+        )
     }
 
     deinit {
@@ -174,6 +211,25 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         stopNativeVoice()
         localServer?.stop()
         webView?.configuration.userContentController.removeScriptMessageHandler(forName: "gestureFlowiOS")
+    }
+
+    @objc private func handleAudioInterruption(_ notification: Notification) {
+        guard voiceLoopActive else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.voiceLoopActive else { return }
+            let typeVal = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+            if typeVal == AVAudioSession.InterruptionType.ended.rawValue {
+                self.restartVoicePass(expectedToken: self.voicePassToken)
+            }
+        }
+    }
+
+    @objc private func handleAudioRouteChange() {
+        guard voiceLoopActive else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.voiceLoopActive else { return }
+            self.restartVoicePass(expectedToken: self.voicePassToken)
+        }
     }
 
     @objc private func handleDidEnterBackground() {
@@ -324,12 +380,33 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
     }
 
     private func beginRecognitionPass() {
-        guard voiceLoopActive, let recognizer = speechRecognizer, recognizer.isAvailable else { return }
+        if !Thread.isMainThread {
+            DispatchQueue.main.async { [weak self] in self?.beginRecognitionPass() }
+            return
+        }
+        guard voiceLoopActive else { return }
+        voicePassToken &+= 1
+        let passToken = voicePassToken
+
         recognitionTask?.cancel()
         recognitionTask = nil
+        if audioEngine.isRunning {
+            audioEngine.stop()
+        }
+        audioEngine.inputNode.removeTap(onBus: 0)
+        recognitionRequest?.endAudio()
+        recognitionRequest = nil
+
+        guard let recognizer = speechRecognizer, recognizer.isAvailable else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                guard let self, self.voiceLoopActive, self.voicePassToken == passToken else { return }
+                self.beginRecognitionPass()
+            }
+            return
+        }
 
         let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playAndRecord, mode: .measurement, options: [.mixWithOthers, .defaultToSpeaker, .duckOthers])
+        try? session.setCategory(.playAndRecord, mode: .measurement, options: [.mixWithOthers, .defaultToSpeaker, .allowBluetooth, .duckOthers])
         try? session.setActive(true, options: .notifyOthersOnDeactivation)
 
         let req = SFSpeechAudioBufferRecognitionRequest()
@@ -338,48 +415,79 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
 
         let inputNode = audioEngine.inputNode
         let format = inputNode.outputFormat(forBus: 0)
-        guard format.sampleRate > 0 && format.channelCount > 0 else { return }
+        guard format.sampleRate > 0 && format.channelCount > 0 else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                guard let self, self.voiceLoopActive, self.voicePassToken == passToken else { return }
+                self.beginRecognitionPass()
+            }
+            return
+        }
 
-        inputNode.removeTap(onBus: 0)
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
             req.append(buffer)
         }
 
         audioEngine.prepare()
-        try? audioEngine.start()
+        do {
+            try audioEngine.start()
+        } catch {
+            inputNode.removeTap(onBus: 0)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                guard let self, self.voiceLoopActive, self.voicePassToken == passToken else { return }
+                self.beginRecognitionPass()
+            }
+            return
+        }
 
         recognitionTask = recognizer.recognitionTask(with: req) { [weak self] result, error in
-            guard let self else { return }
-            if let result {
-                let spoken = result.bestTranscription.formattedString
-                let isFinal = result.isFinal
-                let segs = result.bestTranscription.segments
-                let confScores = segs.map { Double($0.confidence) }.filter { $0 > 0.0 }
-                let avgConf = confScores.isEmpty ? (isFinal ? 0.65 : 0.85) : (confScores.reduce(0.0, +) / Double(confScores.count))
-                self.forwardTranscript(spoken, isFinal: isFinal, confidence: avgConf)
-                if isFinal && self.voiceLoopActive {
-                    self.restartVoicePass()
+            DispatchQueue.main.async {
+                guard let self, self.voiceLoopActive, self.voicePassToken == passToken else { return }
+                if let result {
+                    let spoken = result.bestTranscription.formattedString
+                    let isFinal = result.isFinal
+                    let segs = result.bestTranscription.segments
+                    let confScores = segs.map { Double($0.confidence) }.filter { $0 > 0.0 }
+                    let avgConf = confScores.isEmpty ? (isFinal ? 0.65 : 0.85) : (confScores.reduce(0.0, +) / Double(confScores.count))
+                    self.forwardTranscript(spoken, isFinal: isFinal, confidence: avgConf)
+                    if isFinal {
+                        self.restartVoicePass(expectedToken: passToken)
+                        return
+                    }
                 }
-            }
-            if error != nil && self.voiceLoopActive {
-                self.restartVoicePass()
+                if error != nil {
+                    self.restartVoicePass(expectedToken: passToken)
+                }
             }
         }
     }
 
-    private func restartVoicePass() {
-        audioEngine.stop()
+    private func restartVoicePass(expectedToken: UInt64) {
+        if !Thread.isMainThread {
+            DispatchQueue.main.async { [weak self] in
+                self?.restartVoicePass(expectedToken: expectedToken)
+            }
+            return
+        }
+        guard voiceLoopActive, voicePassToken == expectedToken else { return }
+        voicePassToken &+= 1
+        let scheduledToken = voicePassToken
+        if audioEngine.isRunning {
+            audioEngine.stop()
+        }
         audioEngine.inputNode.removeTap(onBus: 0)
         recognitionRequest?.endAudio()
         recognitionRequest = nil
+        recognitionTask?.cancel()
+        recognitionTask = nil
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
-            guard let self, self.voiceLoopActive else { return }
+            guard let self, self.voiceLoopActive, self.voicePassToken == scheduledToken else { return }
             self.beginRecognitionPass()
         }
     }
 
     private func stopNativeVoice() {
         voiceLoopActive = false
+        voicePassToken &+= 1
         if audioEngine.isRunning {
             audioEngine.stop()
         }

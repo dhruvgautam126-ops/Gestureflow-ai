@@ -79,7 +79,15 @@ class VirtualCursor {
     this.initMobileTouchPointer();
 
     this.update = this.update.bind(this);
-    requestAnimationFrame(this.update);
+    this._rafId = 0;
+    this._ensureLoop();
+  }
+
+  _ensureLoop() {
+    if (!this._rafId) {
+      this.lastFrameTime = performance.now();
+      this._rafId = requestAnimationFrame(this.update);
+    }
   }
 
   /**
@@ -518,6 +526,7 @@ class VirtualCursor {
     if (this.cursorEl && !showDot) {
       this.cursorEl.classList.add("cursor-dot-hidden");
     }
+    this._ensureLoop();
   }
 
   hide() {
@@ -528,8 +537,16 @@ class VirtualCursor {
     }
     this.updateDwellCircle(0);
     this.hasFilteredAnchor = false;
-    if (this.wasPinching) {
-      this.syncPinchInteraction(false, performance.now());
+    // Clear active pinch/drag state without triggering a synthetic DOM click on hand loss.
+    this.isPinching = false;
+    this.wasPinching = false;
+    this.pinchDragUnlocked = false;
+    if (this.cursorEl) this.cursorEl.classList.remove("pinching");
+    if (this.dragTarget) {
+      try {
+        this.dragTarget.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, view: window, clientX: this.x, clientY: this.y, button: 0 }));
+      } catch (_) {}
+      this.dragTarget = null;
     }
     if (this.lastHoverEl) {
       this.lastHoverEl.classList.remove("virtual-hover");
@@ -549,10 +566,11 @@ class VirtualCursor {
       alpha: options.alpha || 0.75,
       lineWidth: options.lineWidth || 2.0,
     });
+    this._ensureLoop();
   }
 
   update(now = performance.now()) {
-    requestAnimationFrame(this.update);
+    this._rafId = 0;
 
     const dt = Math.max(0.001, Math.min(0.05, (now - this.lastFrameTime) / 1000));
     this.lastFrameTime = now;
@@ -622,6 +640,9 @@ class VirtualCursor {
     }
 
     this.renderRipples();
+    if (this.visible || this.ripples.length > 0 || this.hadRipples) {
+      this._rafId = requestAnimationFrame(this.update);
+    }
   }
 
   renderRipples() {

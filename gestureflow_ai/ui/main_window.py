@@ -545,8 +545,8 @@ class MainWindow(ttk.Frame):
                     foreground=color,
                 )
 
-        # Stop workers if camera is off
-        if status.state != "on":
+        # Stop workers if camera is off (keep enabled while starting so frames flow immediately)
+        if status.state not in ("on", "starting"):
             if self.coordinator.is_enabled(DetectorKind.HAND):
                 self.coordinator.disable(DetectorKind.HAND)
             self._last_rendered_frame_seq = None
@@ -554,7 +554,7 @@ class MainWindow(ttk.Frame):
             self._display_fps = 0.0
             self._last_display_tick = 0.0
             self._session_started_at = 0.0
-        elif self._session_started_at == 0.0:
+        elif status.state == "on" and self._session_started_at == 0.0:
             self._session_started_at = _time.monotonic()
 
         # Update display status

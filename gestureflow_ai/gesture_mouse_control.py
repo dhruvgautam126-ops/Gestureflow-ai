@@ -157,6 +157,14 @@ class GestureMouseController:
     def start(self) -> bool:
         if os.name != "nt" and sys.platform != "darwin":
             return False
+        if sys.platform == "darwin":
+            try:
+                shim = ctypes_user32()
+                mac = getattr(shim, "_mac", None)
+                if mac is not None and not mac.accessibility_allowed():
+                    return False
+            except Exception:
+                return False
         self.active = True
         self._reset_tracking(release=True)
         self._cursor = self._read_cursor_position()
@@ -953,6 +961,7 @@ class _MacUser32Shim:
 
     def __init__(self, mac_input) -> None:
         self._mac = mac_input
+        self._shift_held = False
 
     def GetSystemMetrics(self, index: int) -> int:
         left, top, width, height = self._mac.virtual_screen()
@@ -998,7 +1007,11 @@ class _MacUser32Shim:
             self._mac.scroll(lines)
 
     def keybd_event(self, vk: int, _scan: int, flags: int, _extra: int) -> None:
-        if flags & 0x0002:
+        is_up = bool(flags & 0x0002)
+        if vk == 0x10:  # Shift modifier for backward Cmd+Shift+Tab
+            self._shift_held = not is_up
+            return
+        if is_up:
             return
         if vk == 0xAD:  # Mute toggle
             subprocess.Popen(
@@ -1013,8 +1026,9 @@ class _MacUser32Shim:
                 stderr=subprocess.DEVNULL,
             )
         elif vk == 0x09:  # Command+Tab switch step
+            mod = "{command down, shift down}" if self._shift_held else "command down"
             subprocess.Popen(
-                ["osascript", "-e", 'tell application "System Events" to key code 48 using command down'],
+                ["osascript", "-e", f'tell application "System Events" to key code 48 using {mod}'],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )

@@ -62,8 +62,9 @@ class CameraCapture:
             return ()
 
         available: list[int] = []
+        backends = (cv2.CAP_DSHOW, None) if os.name == "nt" else (None,)
         for camera_index in range(max_index):
-            for backend in (cv2.CAP_DSHOW, None):
+            for backend in backends:
                 camera = None
                 try:
                     camera = (
@@ -239,16 +240,33 @@ class CameraCapture:
                     self._width = width
                     self._height = height
 
+            failed_reads = 0
             while not self._stop.is_set():
                 ok, frame = camera.read()
-                if not ok or frame is None:
+                if not ok or frame is None or getattr(frame, "size", 0) == 0:
+                    failed_reads += 1
+                    if failed_reads < 15:
+                        if self._stop.wait(0.02):
+                            break
+                        continue
                     with self._lock:
                         self._frame = None
                         self._packet = None
                         self._state = "error"
                         self._message = "Camera frame could not be read."
                     break
+                failed_reads = 0
                 self._publish(frame)
+        except Exception as exc:
+            with self._lock:
+                self._frame = None
+                self._packet = None
+                if self._stop.is_set():
+                    self._state = "off"
+                    self._message = ""
+                else:
+                    self._state = "error"
+                    self._message = str(exc) or "Camera runtime error."
         finally:
             if camera is not None:
                 camera.release()
@@ -298,8 +316,12 @@ class CameraCapture:
             )
 
     def _open_camera(self, camera_index: int):
-        camera = cv2.VideoCapture(camera_index, cv2.CAP_DSHOW)
-        if not camera.isOpened():
+        camera = (
+            cv2.VideoCapture(camera_index, cv2.CAP_DSHOW)
+            if os.name == "nt"
+            else cv2.VideoCapture(camera_index)
+        )
+        if os.name == "nt" and not camera.isOpened():
             camera.release()
             camera = cv2.VideoCapture(camera_index)
         if not camera.isOpened():

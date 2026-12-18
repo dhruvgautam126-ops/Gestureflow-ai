@@ -706,11 +706,17 @@ try {{
         }})
         $engine.Add_RecognizeCompleted({{
             param($sender, $args)
-            # If recognition stops unexpectedly and we still want it, restart it
-            if ($script:recognizing -and $script:voiceWanted) {{
+            $script:recognizing = $false
+            # If recognition stops while wanted and not errored, restart cleanly
+            if ($script:voiceWanted -and ($null -eq $args -or (-not $args.Cancelled -and $null -eq $args.Error))) {{
                 try {{
                     $script:engine.RecognizeAsync([System.Speech.Recognition.RecognizeMode]::Multiple)
-                }} catch {{}}
+                    $script:recognizing = $true
+                }} catch {{
+                    $script:recognizing = $false
+                    $script:voiceListening = $false
+                    Emit-Json @{{ type='status'; voice_available=$false; voice_listening=$false; reason=$_.Exception.Message }}
+                }}
             }}
         }})
         $voiceAvailable = $true
@@ -1276,6 +1282,7 @@ class TrayVoiceController:
         last_mic_check = time.monotonic()
 
         while not self._vosk_stop.is_set():
+            reopen_audio = False
             dev_idx, cap_rate = self._select_vosk_input_device(sd)
             block_frames = max(640, int(round(cap_rate * 0.08)))
             try:
@@ -1309,11 +1316,7 @@ class TrayVoiceController:
                             cur_winmm = self._winmm_default_input_name()
                             if cur_winmm and cur_winmm != last_winmm_name:
                                 last_winmm_name = cur_winmm
-                                try:
-                                    sd._terminate()
-                                    sd._initialize()
-                                except Exception:
-                                    pass
+                                reopen_audio = True
                                 break
 
                         if self._dictation_start_requested:
@@ -1345,9 +1348,9 @@ class TrayVoiceController:
                         try:
                             chunk = audio_q.get(timeout=0.09)
                         except queue.Empty:
-                            if self.dictation_active:
+                            if self.dictation_active and not self._dictation_start_requested:
                                 self._current_rms_level *= 0.6
-                                if (time.monotonic() - dictation_last_activity) >= self.dictation_silence_timeout:
+                                if dictation_last_activity > 0.0 and (time.monotonic() - dictation_last_activity) >= self.dictation_silence_timeout:
                                     tail = str(json.loads(rec.FinalResult() or "{}").get("text", "")).strip()
                                     _commit_dictation(tail or last_partial, reason="timeout")
                             continue
@@ -1431,7 +1434,7 @@ class TrayVoiceController:
                                 _commit_dictation(tail or last_partial, reason="command", force_close_strip=True)
                                 continue
 
-                            if (now - dictation_last_activity) >= self.dictation_silence_timeout:
+                            if dictation_last_activity > 0.0 and (now - dictation_last_activity) >= self.dictation_silence_timeout:
                                 tail = str(json.loads(rec.FinalResult() or "{}").get("text", "")).strip()
                                 _commit_dictation(tail or last_partial, reason="timeout")
                             continue
@@ -1551,16 +1554,30 @@ class TrayVoiceController:
                             )
                         )
             except Exception as exc:
+                was_dictating = self.dictation_active
                 self.voice_available = False
                 self.voice_listening = False
                 self.dictation_active = False
                 self.last_status_reason = str(exc)
+                status_emitted = False
+                self._events.put(
+                    TrayVoiceEvent(
+                        kind="status",
+                        voice_available=False,
+                        voice_listening=False,
+                        reason=self.last_status_reason,
+                    )
+                )
+                if was_dictating:
+                    self._events.put(TrayVoiceEvent(kind="wispr", action="close", phrase="error"))
+                reopen_audio = True
+            if reopen_audio and not self._vosk_stop.is_set():
                 try:
                     sd._terminate()
                     sd._initialize()
                 except Exception:
                     pass
-                if self._vosk_stop.wait(1.2):
+                if self._vosk_stop.wait(1.0):
                     break
 
     def _read_stdout_loop(self) -> None:

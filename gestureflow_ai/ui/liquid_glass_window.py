@@ -613,7 +613,7 @@ class LiquidGlassWindow(DetectionWindow):
         )
         ttk.Label(
             brand,
-            text="Offline Hand Gesture & Air Handoff · v2.0.28",
+            text="Offline Hand Gesture & Air Handoff · v2.0.29",
             style="Subtitle.TLabel",
         ).grid(row=1, column=0, sticky="w", pady=(2, 0))
 
@@ -822,6 +822,7 @@ class LiquidGlassWindow(DetectionWindow):
             self.parent.bind("<Control-Alt-m>", lambda _e: self._restore_from_tray(to_mini=True))
             self.parent.bind("<Control-Alt-w>", lambda _e: self._toggle_wispr_dictation())
             self.parent.bind("<Unmap>", self._on_parent_unmap, add="+")
+            self.parent.bind("<Map>", self._on_parent_map, add="+")
         except Exception:
             pass
         self.after(100, self._poll_camera_scan)
@@ -1354,7 +1355,7 @@ class LiquidGlassWindow(DetectionWindow):
                 self._toggle_camera()
             if not ai_on:
                 self._set_detector(self._hand_kind(), True)
-            if not mouse_on and self.camera.snapshot().state == "on":
+            if not mouse_on and self.camera.snapshot().state in ("on", "starting"):
                 self._toggle_gesture_control()
             self.power_all_button.configure(text="Stop All", variant="secondary")
             self._set_camera_notice("Started Camera, Hand AI, and Virtual Mouse.")
@@ -1547,6 +1548,25 @@ class LiquidGlassWindow(DetectionWindow):
         except Exception:
             pass
 
+    def _on_parent_map(self, event=None) -> None:
+        """Clear minimized lock state when the user restores the window from the taskbar."""
+        if event is not None and getattr(event, "widget", None) is not self.parent:
+            return
+        if self._closing or not getattr(self, "_hidden_to_tray", False):
+            return
+        try:
+            if str(self.parent.state()) != "iconic":
+                self._hidden_to_tray = False
+                resume_cam = getattr(self, "_resume_camera_on_restore", False)
+                self._resume_camera_on_restore = False
+                if resume_cam and self.camera.snapshot().state not in ("on", "starting"):
+                    if self.camera.start():
+                        self.coordinator.enable(DetectorKind.HAND)
+                        self.hand_detection.set_enabled(True)
+                self._refresh()
+        except Exception:
+            pass
+
     def _hide_to_tray(self) -> None:
         """Hide GestureFlow AI cleanly into the taskbar system tray (voice still listens)."""
         if not self._hidden_to_tray:
@@ -1733,7 +1753,11 @@ class LiquidGlassWindow(DetectionWindow):
 
     def _on_wispr_mousewheel(self, event) -> str:
         if hasattr(self, "_wispr_lang_canvas"):
-            delta = int(-1 * (event.delta / 120)) if getattr(event, "delta", 0) else 0
+            raw_delta = getattr(event, "delta", 0)
+            if raw_delta:
+                delta = int(-1 * (raw_delta / 120)) if abs(raw_delta) >= 120 else (-1 if raw_delta > 0 else 1)
+            else:
+                delta = 0
             if delta == 0 and getattr(event, "num", None) in (4, 5):
                 delta = -1 if event.num == 4 else 1
             if delta != 0:
@@ -1929,7 +1953,7 @@ class LiquidGlassWindow(DetectionWindow):
     def _tick_wispr_waveform(self) -> None:
         self._wispr_wave_after_id = None
         if getattr(self, "_closing", False) or not self.tray_voice.dictation_active:
-            self.wispr_waveform_overlay.hide()
+            self._stop_wispr_ui()
             return
         self.wispr_waveform_overlay.show_wave(self.tray_voice.current_audio_level())
         try:
@@ -2985,9 +3009,10 @@ def main(*, start_in_tray: bool = False) -> None:
     window = LiquidGlassWindow(root)
     window._instance_guard = guard
     window.pack(fill="both", expand=True)
-    # Closing the main window (X) hides cleanly to the 24/7 System Tray so voice & tray
-    # stay alive; only Exit (Footer or Tray menu) performs complete shutdown.
-    root.protocol("WM_DELETE_WINDOW", window._hide_to_tray)
+    # On Windows, closing the main window (X) hides cleanly to the 24/7 System Tray;
+    # on macOS/Linux (where no tray icon is registered), close exits cleanly.
+    close_handler = window._hide_to_tray if sys.platform == "win32" else window._on_close
+    root.protocol("WM_DELETE_WINDOW", close_handler)
     if start_in_tray:
         try:
             root.withdraw()

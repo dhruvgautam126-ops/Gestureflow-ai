@@ -692,29 +692,37 @@ class WaterCursorOverlay:
             bmi.bmiHeader.biCompression = 0
 
             bits_ptr = ctypes.c_void_p()
-            h_bmp = gdi32.CreateDIBSection(mem_dc, ctypes.byref(bmi), 0, ctypes.byref(bits_ptr), None, 0)
-            old_bmp = gdi32.SelectObject(mem_dc, h_bmp)
-            ctypes.memmove(bits_ptr, bgra.ctypes.data, bgra.nbytes)
+            h_bmp = None
+            old_bmp = None
+            try:
+                h_bmp = gdi32.CreateDIBSection(mem_dc, ctypes.byref(bmi), 0, ctypes.byref(bits_ptr), None, 0)
+                if not h_bmp or not bits_ptr.value:
+                    return
+                old_bmp = gdi32.SelectObject(mem_dc, h_bmp)
+                ctypes.memmove(bits_ptr, bgra.ctypes.data, bgra.nbytes)
 
-            pt_dst = wintypes.POINT(pos_x, pos_y)
-            pt_src = wintypes.POINT(0, 0)
-            sz = _SIZE(w, h)
-            blend = _BLENDFUNCTION(0, 0, 255, 1)
-            user32.UpdateLayeredWindow(
-                wintypes.HWND(self._native_hwnd),
-                screen_dc,
-                ctypes.byref(pt_dst),
-                ctypes.byref(sz),
-                mem_dc,
-                ctypes.byref(pt_src),
-                0,
-                ctypes.byref(blend),
-                0x00000002,
-            )
-            gdi32.SelectObject(mem_dc, old_bmp)
-            gdi32.DeleteObject(h_bmp)
-            gdi32.DeleteDC(mem_dc)
-            user32.ReleaseDC(None, screen_dc)
+                pt_dst = wintypes.POINT(pos_x, pos_y)
+                pt_src = wintypes.POINT(0, 0)
+                sz = _SIZE(w, h)
+                blend = _BLENDFUNCTION(0, 0, 255, 1)
+                user32.UpdateLayeredWindow(
+                    wintypes.HWND(self._native_hwnd),
+                    screen_dc,
+                    ctypes.byref(pt_dst),
+                    ctypes.byref(sz),
+                    mem_dc,
+                    ctypes.byref(pt_src),
+                    0,
+                    ctypes.byref(blend),
+                    0x00000002,
+                )
+            finally:
+                if old_bmp:
+                    gdi32.SelectObject(mem_dc, old_bmp)
+                if h_bmp:
+                    gdi32.DeleteObject(h_bmp)
+                gdi32.DeleteDC(mem_dc)
+                user32.ReleaseDC(None, screen_dc)
         except Exception:
             pass
 
@@ -770,7 +778,8 @@ class WaterCursorOverlay:
                     )
             else:
                 if moved or self._last_drawn_state is None:
-                    hwnd = wintypes.HWND(self._window.winfo_id())
+                    child_hwnd = wintypes.HWND(self._window.winfo_id())
+                    hwnd = wintypes.HWND(ctypes.windll.user32.GetParent(child_hwnd) or child_hwnd)
                     set_window_pos(
                         hwnd,
                         wintypes.HWND(-1),
@@ -1009,29 +1018,37 @@ class GestureCaptionOverlay:
             bmi.bmiHeader.biCompression = 0  # BI_RGB
 
             bits_ptr = ctypes.c_void_p()
-            h_bmp = gdi32.CreateDIBSection(mem_dc, ctypes.byref(bmi), 0, ctypes.byref(bits_ptr), None, 0)
-            old_bmp = gdi32.SelectObject(mem_dc, h_bmp)
-            ctypes.memmove(bits_ptr, bgra.ctypes.data, bgra.nbytes)
+            h_bmp = None
+            old_bmp = None
+            try:
+                h_bmp = gdi32.CreateDIBSection(mem_dc, ctypes.byref(bmi), 0, ctypes.byref(bits_ptr), None, 0)
+                if not h_bmp or not bits_ptr.value:
+                    return
+                old_bmp = gdi32.SelectObject(mem_dc, h_bmp)
+                ctypes.memmove(bits_ptr, bgra.ctypes.data, bgra.nbytes)
 
-            pt_dst = wintypes.POINT(pos_x, pos_y)
-            pt_src = wintypes.POINT(0, 0)
-            sz = _SIZE(w, h)
-            blend = _BLENDFUNCTION(0, 0, 255, 1)  # AC_SRC_OVER, AC_SRC_ALPHA
-            user32.UpdateLayeredWindow(
-                wintypes.HWND(self._native_hwnd),
-                screen_dc,
-                ctypes.byref(pt_dst),
-                ctypes.byref(sz),
-                mem_dc,
-                ctypes.byref(pt_src),
-                0,
-                ctypes.byref(blend),
-                0x00000002,  # ULW_ALPHA
-            )
-            gdi32.SelectObject(mem_dc, old_bmp)
-            gdi32.DeleteObject(h_bmp)
-            gdi32.DeleteDC(mem_dc)
-            user32.ReleaseDC(None, screen_dc)
+                pt_dst = wintypes.POINT(pos_x, pos_y)
+                pt_src = wintypes.POINT(0, 0)
+                sz = _SIZE(w, h)
+                blend = _BLENDFUNCTION(0, 0, 255, 1)  # AC_SRC_OVER, AC_SRC_ALPHA
+                user32.UpdateLayeredWindow(
+                    wintypes.HWND(self._native_hwnd),
+                    screen_dc,
+                    ctypes.byref(pt_dst),
+                    ctypes.byref(sz),
+                    mem_dc,
+                    ctypes.byref(pt_src),
+                    0,
+                    ctypes.byref(blend),
+                    0x00000002,  # ULW_ALPHA
+                )
+            finally:
+                if old_bmp:
+                    gdi32.SelectObject(mem_dc, old_bmp)
+                if h_bmp:
+                    gdi32.DeleteObject(h_bmp)
+                gdi32.DeleteDC(mem_dc)
+                user32.ReleaseDC(None, screen_dc)
         except Exception:
             pass
 
@@ -1356,29 +1373,37 @@ class WisprWaveformOverlay:
             bmi.bmiHeader.biCompression = 0
 
             bits_ptr = ctypes.c_void_p()
-            h_bmp = gdi32.CreateDIBSection(mem_dc, ctypes.byref(bmi), 0, ctypes.byref(bits_ptr), None, 0)
-            old_bmp = gdi32.SelectObject(mem_dc, h_bmp)
-            ctypes.memmove(bits_ptr, bgra.ctypes.data, bgra.nbytes)
+            h_bmp = None
+            old_bmp = None
+            try:
+                h_bmp = gdi32.CreateDIBSection(mem_dc, ctypes.byref(bmi), 0, ctypes.byref(bits_ptr), None, 0)
+                if not h_bmp or not bits_ptr.value:
+                    return
+                old_bmp = gdi32.SelectObject(mem_dc, h_bmp)
+                ctypes.memmove(bits_ptr, bgra.ctypes.data, bgra.nbytes)
 
-            pt_dst = wintypes.POINT(pos_x, pos_y)
-            pt_src = wintypes.POINT(0, 0)
-            sz = _SIZE(w, h)
-            blend = _BLENDFUNCTION(0, 0, 255, 1)
-            user32.UpdateLayeredWindow(
-                wintypes.HWND(self._native_hwnd),
-                screen_dc,
-                ctypes.byref(pt_dst),
-                ctypes.byref(sz),
-                mem_dc,
-                ctypes.byref(pt_src),
-                0,
-                ctypes.byref(blend),
-                0x00000002,
-            )
-            gdi32.SelectObject(mem_dc, old_bmp)
-            gdi32.DeleteObject(h_bmp)
-            gdi32.DeleteDC(mem_dc)
-            user32.ReleaseDC(None, screen_dc)
+                pt_dst = wintypes.POINT(pos_x, pos_y)
+                pt_src = wintypes.POINT(0, 0)
+                sz = _SIZE(w, h)
+                blend = _BLENDFUNCTION(0, 0, 255, 1)
+                user32.UpdateLayeredWindow(
+                    wintypes.HWND(self._native_hwnd),
+                    screen_dc,
+                    ctypes.byref(pt_dst),
+                    ctypes.byref(sz),
+                    mem_dc,
+                    ctypes.byref(pt_src),
+                    0,
+                    ctypes.byref(blend),
+                    0x00000002,
+                )
+            finally:
+                if old_bmp:
+                    gdi32.SelectObject(mem_dc, old_bmp)
+                if h_bmp:
+                    gdi32.DeleteObject(h_bmp)
+                gdi32.DeleteDC(mem_dc)
+                user32.ReleaseDC(None, screen_dc)
         except Exception:
             pass
 

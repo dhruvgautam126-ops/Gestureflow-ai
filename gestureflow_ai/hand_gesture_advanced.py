@@ -315,148 +315,155 @@ class AdvancedHandDetectionWorker:
                 last_processed_time: float | None = None
                 processing_fps = 0.0
 
+                consecutive_frame_errors = 0
                 while not self._shutdown.is_set():
-                    frame = None
-                    packet_seq = 0
-                    packet_ts = time.monotonic()
-                    gen = 0
+                    try:
+                        frame = None
+                        packet_seq = 0
+                        packet_ts = time.monotonic()
+                        gen = 0
 
-                    if self._coordinator is not None and self._packet_queue is not None:
-                        try:
-                            packet = self._packet_queue.get(timeout=0.05)
-                        except queue.Empty:
-                            continue
-
-                        # Prefer the newest camera image to processing an old backlog.
-                        while True:
+                        if self._coordinator is not None and self._packet_queue is not None:
                             try:
-                                packet = self._packet_queue.get_nowait()
+                                packet = self._packet_queue.get(timeout=0.05)
                             except queue.Empty:
-                                break
+                                continue
 
-                        last_packet_seq = _update_camera_session_state(
-                            lost_hand_tracks,
-                            last_packet_seq,
-                            packet.seq,
-                        )
-                        gen = self._coordinator.get_generation(self._kind)
-                        frame = packet.frame
-                        packet_seq = packet.seq
-                        packet_ts = packet.timestamp
-                    else:
-                        # Legacy fallback mode
-                        frame = self._frame_provider()
-                        if frame is None or frame.size == 0:
-                            self._shutdown.wait(0.02)
-                            continue
-                        time.sleep(FRAME_SAMPLE_INTERVAL)
+                            # Prefer the newest camera image to processing an old backlog.
+                            while True:
+                                try:
+                                    packet = self._packet_queue.get_nowait()
+                                except queue.Empty:
+                                    break
 
-                    if frame is None or frame.size == 0:
-                        continue
-
-                    # Check if worker is still enabled (for coordinator mode, this is checked via generation)
-                    if self._coordinator is not None and hasattr(self, '_coordinator_generation'):
-                        if self._coordinator_generation != gen:
-                            # Generation changed - worker was disabled/re-enabled, discard this frame
-                            continue
-                    elif not self._is_enabled():
-                        continue
-
-                    # Keep camera preview and desktop interaction responsive on
-                    # CPU bound machines. The coordinator queue is latest-frame
-                    # only, so skipped inference frames never build a backlog.
-                    if self._coordinator is not None:
-                        now = time.monotonic()
-                        if (
-                            last_sample_time > 0.0
-                            and now - last_sample_time < FRAME_SAMPLE_INTERVAL
-                        ):
-                            continue
-                        last_sample_time = now
-
-                    height, width = frame.shape[:2]
-                    inference_frame = frame
-                    if width > HAND_INFERENCE_MAX_WIDTH:
-                        inference_height = max(
-                            1,
-                            round(height * HAND_INFERENCE_MAX_WIDTH / width),
-                        )
-                        inference_frame = cv2.resize(
-                            frame,
-                            (HAND_INFERENCE_MAX_WIDTH, inference_height),
-                            interpolation=cv2.INTER_LINEAR,
-                        )
-                    # Mirror after downscaling to avoid flipping every full-size
-                    # camera frame on the inference path.
-                    inference_frame = cv2.flip(inference_frame, 1)
-                    rgb_frame = np.ascontiguousarray(
-                        cv2.cvtColor(inference_frame, cv2.COLOR_BGR2RGB)
-                    )
-                    mp_image = mp.Image(
-                        image_format=mp.ImageFormat.SRGB,
-                        data=rgb_frame,
-                    )
-                    timestamp = max(
-                        time.monotonic_ns() // 1_000_000,
-                        last_timestamp + 1,
-                    )
-                    last_timestamp = timestamp
-
-                    hand_result = hand_detector.recognize_for_video(
-                        mp_image,
-                        timestamp,
-                    )
-                    candidates = _make_hand_candidates(
-                        hand_result,
-                        width,
-                        height,
-                    )
-                    candidates = _suppress_duplicate_hands(candidates)
-                    hand_tracks, next_hand_id, visible_tracks = _update_hand_tracks(
-                        hand_tracks,
-                        candidates,
-                        (),
-                        next_hand_id,
-                        now=time.monotonic(),
-                        frame_width=width,
-                        frame_height=height,
-                        lost_tracks=lost_hand_tracks,
-                        smoothing_strength=self.get_landmark_smoothing(),
-                    )
-
-                    if self._coordinator is not None:
-                        # Convert candidates and visible_tracks to tuples for WorkerResult
-                        tuple_candidates = tuple(candidates)
-                        tuple_visible_tracks = tuple(visible_tracks)
-
-                        worker_res = WorkerResult(
-                            kind=self._kind,
-                            source_seq=packet_seq,
-                            source_ts=packet_ts,
-                            generation=gen,
-                            hand_candidates=tuple_candidates,
-                            hand_visible_tracks=tuple_visible_tracks,
-                        )
-                        self._coordinator.publish_result(worker_res)
-
-                    if not self._is_enabled():
-                        continue
-                    completed_at = time.monotonic()
-                    if last_processed_time is not None:
-                        interval = completed_at - last_processed_time
-                        if interval > 0:
-                            measured = 1.0 / interval
-                            processing_fps = (
-                                measured
-                                if processing_fps == 0
-                                else processing_fps * 0.8 + measured * 0.2
+                            last_packet_seq = _update_camera_session_state(
+                                lost_hand_tracks,
+                                last_packet_seq,
+                                packet.seq,
                             )
-                    last_processed_time = completed_at
-                    self._publish(
-                        inference_frame,
-                        len(candidates),
-                        processing_fps,
-                    )
+                            gen = self._coordinator.get_generation(self._kind)
+                            frame = packet.frame
+                            packet_seq = packet.seq
+                            packet_ts = packet.timestamp
+                        else:
+                            # Legacy fallback mode
+                            frame = self._frame_provider()
+                            if frame is None or frame.size == 0:
+                                self._shutdown.wait(0.02)
+                                continue
+                            time.sleep(FRAME_SAMPLE_INTERVAL)
+
+                        if frame is None or frame.size == 0:
+                            continue
+
+                        # Check if worker is still enabled
+                        if self._coordinator is not None and hasattr(self, '_coordinator_generation'):
+                            if self._coordinator_generation != gen and not self._is_enabled():
+                                continue
+                        elif not self._is_enabled():
+                            continue
+
+                        # Keep camera preview and desktop interaction responsive on
+                        # CPU bound machines. The coordinator queue is latest-frame
+                        # only, so skipped inference frames never build a backlog.
+                        if self._coordinator is not None:
+                            now = time.monotonic()
+                            if (
+                                last_sample_time > 0.0
+                                and now - last_sample_time < FRAME_SAMPLE_INTERVAL
+                            ):
+                                continue
+                            last_sample_time = now
+
+                        height, width = frame.shape[:2]
+                        inference_frame = frame
+                        if width > HAND_INFERENCE_MAX_WIDTH:
+                            inference_height = max(
+                                1,
+                                round(height * HAND_INFERENCE_MAX_WIDTH / width),
+                            )
+                            inference_frame = cv2.resize(
+                                frame,
+                                (HAND_INFERENCE_MAX_WIDTH, inference_height),
+                                interpolation=cv2.INTER_LINEAR,
+                            )
+                        # Mirror after downscaling to avoid flipping every full-size
+                        # camera frame on the inference path.
+                        inference_frame = cv2.flip(inference_frame, 1)
+                        rgb_frame = np.ascontiguousarray(
+                            cv2.cvtColor(inference_frame, cv2.COLOR_BGR2RGB)
+                        )
+                        mp_image = mp.Image(
+                            image_format=mp.ImageFormat.SRGB,
+                            data=rgb_frame,
+                        )
+                        timestamp = max(
+                            time.monotonic_ns() // 1_000_000,
+                            last_timestamp + 1,
+                        )
+                        last_timestamp = timestamp
+
+                        hand_result = hand_detector.recognize_for_video(
+                            mp_image,
+                            timestamp,
+                        )
+                        candidates = _make_hand_candidates(
+                            hand_result,
+                            width,
+                            height,
+                        )
+                        candidates = _suppress_duplicate_hands(candidates)
+                        hand_tracks, next_hand_id, visible_tracks = _update_hand_tracks(
+                            hand_tracks,
+                            candidates,
+                            (),
+                            next_hand_id,
+                            now=time.monotonic(),
+                            frame_width=width,
+                            frame_height=height,
+                            lost_tracks=lost_hand_tracks,
+                            smoothing_strength=self.get_landmark_smoothing(),
+                        )
+
+                        if self._coordinator is not None:
+                            # Convert candidates and visible_tracks to tuples for WorkerResult
+                            tuple_candidates = tuple(candidates)
+                            tuple_visible_tracks = tuple(visible_tracks)
+
+                            worker_res = WorkerResult(
+                                kind=self._kind,
+                                source_seq=packet_seq,
+                                source_ts=packet_ts,
+                                generation=gen,
+                                hand_candidates=tuple_candidates,
+                                hand_visible_tracks=tuple_visible_tracks,
+                            )
+                            self._coordinator.publish_result(worker_res)
+
+                        if not self._is_enabled():
+                            continue
+                        completed_at = time.monotonic()
+                        if last_processed_time is not None:
+                            interval = completed_at - last_processed_time
+                            if interval > 0:
+                                measured = 1.0 / interval
+                                processing_fps = (
+                                    measured
+                                    if processing_fps == 0
+                                    else processing_fps * 0.8 + measured * 0.2
+                                )
+                        last_processed_time = completed_at
+                        self._publish(
+                            inference_frame,
+                            len(candidates),
+                            processing_fps,
+                        )
+                        consecutive_frame_errors = 0
+                    except Exception as frame_exc:
+                        consecutive_frame_errors += 1
+                        if consecutive_frame_errors >= 12:
+                            raise frame_exc
+                        self._shutdown.wait(0.02)
         except Exception as exc:
             self._set_error(str(exc))
         finally:
@@ -771,7 +778,7 @@ def _classify_3d_hand_pose(
         sideways_palm = nrm_len > 1e-6 and abs(float(palm_nrm[0]) / nrm_len) >= 0.42
         tips_toward_camera = (
             float(world[12, 2] - world[9, 2]) <= -0.018
-            or float(image[8, 2] - image[5, 2]) <= -0.014
+            or (image.shape[1] >= 3 and float(image[8, 2] - image[5, 2]) <= -0.014)
         )
         if thumb_blade_up and (narrow_blade or (knuckles_vertical and (sideways_palm or tips_toward_camera))):
             return "APP SWITCH"

@@ -9,6 +9,7 @@ class DesktopBridgeClient {
     this.token = "";
     this.connected = false;
     this.inFlight = false;
+    this.pointerInFlight = false;
     this.seq = 0;
     this.lastStatus = "Disconnected";
     this.onStatusChange = null;
@@ -215,14 +216,15 @@ class DesktopBridgeClient {
       mirror: isMirrored,
       seq: this.seq,
     })
-      .then((packet) =>
-        fetch(`${this.baseUrl}/v1/landmarks`, {
+      .then((packet) => {
+        if (!this.connected) return null;
+        return fetch(`${this.baseUrl}/v1/landmarks`, {
           method: "POST",
           headers: packet.headers,
           body: packet.body,
-        })
-      )
-      .then((r) => (r.ok ? r.json() : null))
+        });
+      })
+      .then((r) => (r && r.ok ? r.json() : null))
       .then((data) => {
         if (data && data.status && this.onStatusChange && data.status !== this.lastStatus) {
           this.lastStatus = data.status;
@@ -237,15 +239,21 @@ class DesktopBridgeClient {
 
   sendPointer(dx = 0, dy = 0, click = "", scroll = 0) {
     if (!this.connected) return;
+    if (this.pointerInFlight && !click && !scroll) return;
+    this.pointerInFlight = true;
     this._encodePost({ dx, dy, click, scroll })
-      .then((packet) =>
-        fetch(`${this.baseUrl}/v1/pointer`, {
+      .then((packet) => {
+        if (!this.connected) return null;
+        return fetch(`${this.baseUrl}/v1/pointer`, {
           method: "POST",
           headers: packet.headers,
           body: packet.body,
-        })
-      )
-      .catch(() => {});
+        });
+      })
+      .catch(() => {})
+      .finally(() => {
+        this.pointerInFlight = false;
+      });
   }
 
   notifyNoHand() {

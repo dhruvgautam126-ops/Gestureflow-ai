@@ -59,12 +59,19 @@ document.addEventListener("DOMContentLoaded", () => {
   const fpsPill = document.getElementById("fps-pill");
   const fpsCapTag = document.getElementById("fps-cap-tag");
   const settingsFpsTag = document.getElementById("settings-fps-tag");
+  const btnDockStartAll = document.getElementById("btn-dock-start-all");
+  const btnDockCam = document.getElementById("btn-dock-cam");
+  const btnDockAi = document.getElementById("btn-dock-ai");
+  const btnDockMouse = document.getElementById("btn-dock-mouse");
+  const btnDockFps = document.getElementById("btn-dock-fps");
+  const btnDockWispr = document.getElementById("btn-dock-wispr");
+  const btnDockSettings = document.getElementById("btn-dock-settings");
 
   function syncFpsCapUI() {
     const label = tracker.targetFps > 0 ? `${tracker.targetFps}Hz` : "Max";
     if (fpsCapTag) fpsCapTag.textContent = label;
     if (settingsFpsTag) settingsFpsTag.textContent = label;
-    if (typeof btnDockFps !== "undefined" && btnDockFps) {
+    if (btnDockFps) {
       btnDockFps.textContent = tracker.targetFps > 0 ? `${tracker.targetFps} FPS` : "Max FPS";
     }
   }
@@ -342,13 +349,6 @@ document.addEventListener("DOMContentLoaded", () => {
   const btnCamActivate = document.getElementById("btn-cam-activate");
   const btnStartAll = document.getElementById("btn-start-all");
   const btnStartAllText = document.getElementById("btn-start-all-text");
-  const btnDockStartAll = document.getElementById("btn-dock-start-all");
-  const btnDockCam = document.getElementById("btn-dock-cam");
-  const btnDockAi = document.getElementById("btn-dock-ai");
-  const btnDockMouse = document.getElementById("btn-dock-mouse");
-  const btnDockFps = document.getElementById("btn-dock-fps");
-  const btnDockWispr = document.getElementById("btn-dock-wispr");
-  const btnDockSettings = document.getElementById("btn-dock-settings");
 
   function syncStartAllButton() {
     const allRunning = Boolean(tracker.isActive && isAiEnabled && isMouseEnabled);

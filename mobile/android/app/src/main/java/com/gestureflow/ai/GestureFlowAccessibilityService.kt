@@ -88,11 +88,24 @@ class GestureFlowAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun realScreenDimensions(): Pair<Int, Int> {
+        val wm = windowManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && wm != null) {
+            val b = wm.currentWindowMetrics.bounds
+            if (b.width() > 0 && b.height() > 0) return b.width() to b.height()
+        }
+        val pt = android.graphics.Point()
+        @Suppress("DEPRECATION")
+        wm?.defaultDisplay?.getRealSize(pt)
+        if (pt.x > 0 && pt.y > 0) return pt.x to pt.y
+        return resources.displayMetrics.let { it.widthPixels.coerceAtLeast(1) to it.heightPixels.coerceAtLeast(1) }
+    }
+
     private fun updateSystemCursor(normX: Float, normY: Float, visible: Boolean, pressed: Boolean) {
         mainHandler.post {
-            val dm = resources.displayMetrics
-            lastX = normX.coerceIn(0.01f, 0.99f) * dm.widthPixels
-            lastY = normY.coerceIn(0.01f, 0.99f) * dm.heightPixels
+            val (screenW, screenH) = realScreenDimensions()
+            lastX = normX.coerceIn(0.005f, 0.995f) * screenW
+            lastY = normY.coerceIn(0.005f, 0.995f) * screenH
             lastPressed = pressed
 
             // Avoid double cursor if BackgroundCursorService already draws the TYPE_APPLICATION_OVERLAY arrow

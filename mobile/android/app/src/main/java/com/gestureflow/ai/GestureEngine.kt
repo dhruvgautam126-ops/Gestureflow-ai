@@ -103,7 +103,10 @@ class GestureEngine(
         }
     }
     private var recognizer: GestureRecognizer? = null
+    private val recognizerLock = Any()
     private val analysisExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    @Volatile private var closedEngine: Boolean = false
+    @Volatile private var lastLiveTimestampMs: Long = 0L
     private var reusableBitmap: Bitmap? = null
     private var rotatedScratchBitmap: Bitmap? = null
     private val rotateMatrix = Matrix()
@@ -190,6 +193,7 @@ class GestureEngine(
         }
     }
 
+    fun isClosedEngine(): Boolean = closedEngine
     fun isCameraRunning(): Boolean = cameraRunning
     fun isFrontCamera(): Boolean = lastSelectedIsFront
     fun currentCameraLabel(): String = currentCamera.label
@@ -246,6 +250,7 @@ class GestureEngine(
     }
 
     fun startCamera(lifecycleOwner: LifecycleOwner, previewView: PreviewView) {
+        if (closedEngine || analysisExecutor.isShutdown) return
         lastPreviewRef = java.lang.ref.WeakReference(previewView)
         if (!displayListenerRegistered) {
             displayManager = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
@@ -285,11 +290,16 @@ class GestureEngine(
                         }
                     }
 
-                val selector = when (currentCamera.lensFacing) {
+                val preferredSelector = when (currentCamera.lensFacing) {
                     CameraCharacteristics.LENS_FACING_FRONT -> CameraSelector.DEFAULT_FRONT_CAMERA
                     else -> CameraSelector.DEFAULT_BACK_CAMERA
                 }
-                lastSelectedIsFront = (currentCamera.lensFacing == CameraCharacteristics.LENS_FACING_FRONT)
+                val selector = when {
+                    provider.hasCamera(preferredSelector) -> preferredSelector
+                    provider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA) -> CameraSelector.DEFAULT_BACK_CAMERA
+                    else -> CameraSelector.DEFAULT_FRONT_CAMERA
+                }
+                lastSelectedIsFront = (selector == CameraSelector.DEFAULT_FRONT_CAMERA)
 
                 provider.unbindAll()
                 boundPreview = preview
@@ -321,6 +331,7 @@ class GestureEngine(
     }
 
     fun close() {
+        closedEngine = true
         stopCamera()
         if (displayListenerRegistered) {
             try {
@@ -329,17 +340,19 @@ class GestureEngine(
             }
             displayListenerRegistered = false
         }
-        try {
-            recognizer?.close()
-        } catch (_: Exception) {
+        synchronized(recognizerLock) {
+            try {
+                recognizer?.close()
+            } catch (_: Exception) {
+            }
+            recognizer = null
         }
-        recognizer = null
         analysisExecutor.shutdownNow()
     }
 
     private fun processCameraFrame(proxy: ImageProxy) {
         try {
-            if (!cameraRunning || !aiEnabled) return
+            if (closedEngine || !cameraRunning || !aiEnabled) return
             val fpsCap = targetFps
             if (fpsCap > 0) {
                 val now = SystemClock.uptimeMillis()
@@ -347,20 +360,27 @@ class GestureEngine(
                 if (now - lastFrameSubmittedAt < minIntervalMs) return
                 lastFrameSubmittedAt = now
             }
-            val rec = recognizer ?: if (ensureRecognizer()) recognizer else null
-            if (rec == null) return
 
             val raw = imageProxyToBitmap(proxy) ?: return
-            // Physically rotate the bitmap upright before feeding MediaPipe so landmark coordinates
-            // share the exact upright portrait/landscape coordinate frame as PreviewView.
+            // Physically rotate the bitmap upright and pass an isolated snapshot copy so
+            // MediaPipe async inference never reads pixels being overwritten by the next frame.
             val upright = rotateBitmapUpright(raw, proxy.imageInfo.rotationDegrees)
             latestFrameWidth = upright.width
             latestFrameHeight = upright.height
-            val mpImage = BitmapImageBuilder(upright).build()
+            val snapshot = upright.copy(Bitmap.Config.ARGB_8888, false)
+            val mpImage = BitmapImageBuilder(snapshot).build()
             val opts = ImageProcessingOptions.builder()
                 .setRotationDegrees(0)
                 .build()
-            rec.recognizeAsync(mpImage, opts, SystemClock.uptimeMillis())
+            synchronized(recognizerLock) {
+                if (closedEngine) return
+                val rec = recognizer ?: if (ensureRecognizer()) recognizer else null
+                if (rec == null) return
+                val rawNow = SystemClock.uptimeMillis()
+                val monoTs = if (rawNow <= lastLiveTimestampMs) lastLiveTimestampMs + 1L else rawNow
+                lastLiveTimestampMs = monoTs
+                rec.recognizeAsync(mpImage, opts, monoTs)
+            }
         } catch (_: Exception) {
         } finally {
             proxy.close()
@@ -710,7 +730,7 @@ class GestureEngine(
         val prev = smoothedLandmarks
         if (prev == null || prev.size != pts.size) {
             smoothedLandmarks = pts.toMutableList()
-            return pts
+            return pts.toList()
         }
         val alpha = (1f - smoothing).coerceIn(0.18f, 0.92f)
         for (i in pts.indices) {
@@ -718,7 +738,7 @@ class GestureEngine(
             val y = prev[i].second + (pts[i].second - prev[i].second) * alpha
             prev[i] = x to y
         }
-        return prev
+        return prev.toList()
     }
 
     private fun isFingerExtended3D(

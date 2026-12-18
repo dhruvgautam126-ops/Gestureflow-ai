@@ -23,39 +23,46 @@ def generate_app_icons(root: Path | None = None) -> tuple[Path, Path]:
     app_root = root or get_app_root()
     ico_path = app_root / ICON_REL_ICO
     png_path = app_root / ICON_REL_PNG
-    png_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        png_path.parent.mkdir(parents=True, exist_ok=True)
+        size = 512
+        img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(img)
 
-    size = 512
-    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(img)
+        # Crystal obsidian-sapphire rounded squircle tile
+        draw.rounded_rectangle((18, 18, 494, 494), radius=116, fill=(8, 22, 44, 255))
+        draw.rounded_rectangle(
+            (24, 24, 488, 488), radius=110, fill=(13, 38, 72, 248), outline=(92, 225, 250, 230), width=6
+        )
+        # Specular top glass highlight arc
+        draw.rounded_rectangle(
+            (38, 36, 474, 210), radius=88, fill=(56, 189, 248, 36)
+        )
+        # Outer cyan orbit ring
+        draw.ellipse((96, 96, 416, 416), outline=(34, 211, 238, 255), width=20)
+        # Inner mint emerald aura ring
+        draw.ellipse((146, 146, 366, 366), outline=(52, 211, 153, 210), width=10)
+        # Optical palm/cursor focal node + crosshair ticks
+        draw.ellipse((202, 202, 310, 310), fill=(240, 253, 255, 255))
+        draw.ellipse((220, 220, 292, 292), fill=(14, 165, 233, 255))
+        draw.line((256, 68, 256, 134), fill=(186, 230, 253, 240), width=10)
+        draw.line((256, 378, 256, 444), fill=(186, 230, 253, 240), width=10)
+        draw.line((68, 256, 134, 256), fill=(186, 230, 253, 240), width=10)
+        draw.line((378, 256, 444, 256), fill=(186, 230, 253, 240), width=10)
 
-    # Crystal obsidian-sapphire rounded squircle tile
-    draw.rounded_rectangle((18, 18, 494, 494), radius=116, fill=(8, 22, 44, 255))
-    draw.rounded_rectangle(
-        (24, 24, 488, 488), radius=110, fill=(13, 38, 72, 248), outline=(92, 225, 250, 230), width=6
-    )
-    # Specular top glass highlight arc
-    draw.rounded_rectangle(
-        (38, 36, 474, 210), radius=88, fill=(56, 189, 248, 36)
-    )
-    # Outer cyan orbit ring
-    draw.ellipse((96, 96, 416, 416), outline=(34, 211, 238, 255), width=20)
-    # Inner mint emerald aura ring
-    draw.ellipse((146, 146, 366, 366), outline=(52, 211, 153, 210), width=10)
-    # Optical palm/cursor focal node + crosshair ticks
-    draw.ellipse((202, 202, 310, 310), fill=(240, 253, 255, 255))
-    draw.ellipse((220, 220, 292, 292), fill=(14, 165, 233, 255))
-    draw.line((256, 68, 256, 134), fill=(186, 230, 253, 240), width=10)
-    draw.line((256, 378, 256, 444), fill=(186, 230, 253, 240), width=10)
-    draw.line((68, 256, 134, 256), fill=(186, 230, 253, 240), width=10)
-    draw.line((378, 256, 444, 256), fill=(186, 230, 253, 240), width=10)
-
-    img.save(png_path, format="PNG")
-    img.save(
-        ico_path,
-        format="ICO",
-        sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)],
-    )
+        img.save(png_path, format="PNG")
+        img.save(
+            ico_path,
+            format="ICO",
+            sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)],
+        )
+    except OSError:
+        # Bundled read-only installations (Program Files / .app / frozen bundle)
+        # already ship with pre-generated icons; fall back to bundled assets.
+        if not ico_path.is_file() or not png_path.is_file():
+            bundled_ico = get_resource_path(ICON_REL_ICO)
+            bundled_png = get_resource_path(ICON_REL_PNG)
+            return bundled_ico, bundled_png
     return ico_path, png_path
 
 

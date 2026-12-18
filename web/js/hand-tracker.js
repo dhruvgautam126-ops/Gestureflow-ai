@@ -180,63 +180,86 @@ class HandTracker {
 
   async startCamera() {
     if (this.isActive) return true;
+    if (this._startPromise) return await this._startPromise;
 
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      this.showPlaceholderMessage(
-        "Camera API Unavailable",
-        "Use HTTPS or localhost in Chrome, Edge, or Safari to enable webcam access."
-      );
-      return false;
-    }
+    this._startPromise = (async () => {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        this.showPlaceholderMessage(
+          "Camera API Unavailable",
+          "Use HTTPS or localhost in Chrome, Edge, or Safari to enable webcam access."
+        );
+        return false;
+      }
 
-    if (this._mpInitPromise) {
-      await this._mpInitPromise;
-    } else {
-      await this.resolveMediaPipeBaseUrl();
-    }
-    if (!this.hands && window.Hands) {
-      this.initMediaPipe();
-    }
+      if (this._mpInitPromise) {
+        await this._mpInitPromise;
+      } else {
+        await this.resolveMediaPipeBaseUrl();
+      }
+      if (!this.hands && window.Hands) {
+        this.initMediaPipe();
+      }
+      if (!this.hands) {
+        this.showPlaceholderMessage(
+          "AI Model Not Loaded",
+          "Hand-tracking runtime could not initialize. Reload or check offline assets."
+        );
+        return false;
+      }
 
-    const reqW = this.isMobileDevice ? 480 : 640;
-    const reqH = this.isMobileDevice ? 360 : 480;
+      const reqW = this.isMobileDevice ? 480 : 640;
+      const reqH = this.isMobileDevice ? 360 : 480;
 
-    const constraints = {
-      video: {
-        width: { ideal: reqW },
-        height: { ideal: reqH },
-        frameRate: { ideal: 30, max: 60 },
-        facingMode: "user",
-      },
-      audio: false,
-    };
+      const buildConstraints = (deviceId) => {
+        const video = {
+          width: { ideal: reqW },
+          height: { ideal: reqH },
+          frameRate: { ideal: 30, max: 60 },
+        };
+        if (deviceId) {
+          video.deviceId = { exact: deviceId };
+        } else {
+          video.facingMode = "user";
+        }
+        return { video, audio: false };
+      };
 
-    if (this.selectedDeviceId) {
-      constraints.video.deviceId = { exact: this.selectedDeviceId };
-      delete constraints.video.facingMode;
-    }
+      try {
+        try {
+          this.stream = await navigator.mediaDevices.getUserMedia(buildConstraints(this.selectedDeviceId));
+        } catch (firstErr) {
+          if (this.selectedDeviceId && (firstErr.name === "OverconstrainedError" || firstErr.name === "NotFoundError")) {
+            this.selectedDeviceId = "";
+            this.stream = await navigator.mediaDevices.getUserMedia(buildConstraints(""));
+          } else {
+            throw firstErr;
+          }
+        }
+        this.video.srcObject = this.stream;
+        await this.video.play();
 
-    try {
-      this.stream = await navigator.mediaDevices.getUserMedia(constraints);
-      this.video.srcObject = this.stream;
-      await this.video.play();
+        this._sessionGen = (this._sessionGen || 0) + 1;
+        this.isActive = true;
+        window.handTrackingActive = true;
+        if (this.cameraPlaceholder) this.cameraPlaceholder.style.display = "none";
+        this.updateResolutionLabel();
+        this.populateCameraDevices();
 
-      this.isActive = true;
-      window.handTrackingActive = true;
-      if (this.cameraPlaceholder) this.cameraPlaceholder.style.display = "none";
-      this.updateResolutionLabel();
-      this.populateCameraDevices();
+        this.startFramePump(this._sessionGen);
+        return true;
+      } catch (err) {
+        console.error("Camera access error:", err);
+        this.showPlaceholderMessage(
+          "Camera Permission Needed",
+          "Allow browser camera access or connect a webcam, then tap Allow Camera again."
+        );
+        return false;
+      } finally {
+        this._startPromise = null;
+      }
+    })();
 
-      this.startFramePump();
-      return true;
-    } catch (err) {
-      console.error("Camera access error:", err);
-      this.showPlaceholderMessage(
-        "Camera Permission Needed",
-        "Allow browser camera access or connect a webcam, then tap Allow Camera again."
-      );
-      return false;
-    }
+    return await this._startPromise;
   }
 
   setTargetFps(fps) {
@@ -244,9 +267,9 @@ class HandTracker {
     return this.targetFps;
   }
 
-  startFramePump() {
+  startFramePump(sessionGen = this._sessionGen || 0) {
     const processFrame = async () => {
-      if (!this.isActive || !this.hands) return;
+      if (!this.isActive || !this.hands || sessionGen !== this._sessionGen) return;
       const now = performance.now();
       const minInterval = this.targetFps > 0 ? 1000 / this.targetFps : 0;
       if (
@@ -264,18 +287,18 @@ class HandTracker {
           this.sendingFrame = false;
         }
       }
-      if (!this.isActive) return;
+      if (!this.isActive || sessionGen !== this._sessionGen) return;
       if (typeof this.video.requestVideoFrameCallback === "function") {
         this.vfcHandle = this.video.requestVideoFrameCallback(processFrame);
       } else {
-        requestAnimationFrame(processFrame);
+        this.rafHandle = requestAnimationFrame(processFrame);
       }
     };
 
     if (typeof this.video.requestVideoFrameCallback === "function") {
       this.vfcHandle = this.video.requestVideoFrameCallback(processFrame);
     } else {
-      requestAnimationFrame(processFrame);
+      this.rafHandle = requestAnimationFrame(processFrame);
     }
   }
 
@@ -286,12 +309,17 @@ class HandTracker {
   }
 
   stopCamera() {
+    this._sessionGen = (this._sessionGen || 0) + 1;
     this.isActive = false;
     window.handTrackingActive = false;
     this.sendingFrame = false;
     if (this.vfcHandle && typeof this.video?.cancelVideoFrameCallback === "function") {
       try { this.video.cancelVideoFrameCallback(this.vfcHandle); } catch (_) {}
       this.vfcHandle = null;
+    }
+    if (this.rafHandle) {
+      try { cancelAnimationFrame(this.rafHandle); } catch (_) {}
+      this.rafHandle = null;
     }
     if (this.cameraUtils && this.cameraUtils.stop) {
       try { this.cameraUtils.stop(); } catch (_) {}

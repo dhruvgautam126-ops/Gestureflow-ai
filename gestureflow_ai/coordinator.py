@@ -79,6 +79,7 @@ class FrameCoordinator:
             self._enabled[kind] = True
             self._generations[kind] += 1
             self._results[kind] = None
+            self._result_histories[kind].clear()
             self._drain(self._queues[kind])
             return self._generations[kind]
 
@@ -239,6 +240,7 @@ class FrameCoordinator:
             if packet is None or packet.seq == last_seq:
                 self._shutdown.wait(0.005)
                 continue
+            session_restarted = packet.seq < last_seq
             last_seq = packet.seq
             # Keep one owned copy per capture packet and share it between the
             # preview history and read-only detector inputs. The workers create
@@ -249,6 +251,10 @@ class FrameCoordinator:
             )
 
             with self._lock:
+                if session_restarted:
+                    self._frame_history.clear()
+                    for hist in self._result_histories.values():
+                        hist.clear()
                 self._frame_history.append(packet_for_distribution)
                 enabled_kinds = [k for k, v in self._enabled.items() if v]
 
