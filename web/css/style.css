@@ -518,6 +518,7 @@ button.fps-pill:hover {
   font-family: var(--font-sans);
   font-size: 12px;
   font-weight: 500;
+  white-space: nowrap;
   cursor: pointer;
   border: none;
   outline: none;

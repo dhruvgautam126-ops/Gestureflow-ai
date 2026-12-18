@@ -13,6 +13,9 @@
 -dontwarn javax.lang.model.**
 -keep class androidx.camera.** { *; }
 -keep class androidx.startup.InitializationProvider { *; }
+-keep class * implements androidx.startup.Initializer { <init>(...); }
+-keep class * implements androidx.camera.core.CameraXConfig$Provider { <init>(); }
+-keep class * extends androidx.core.app.CoreComponentFactory { *; }
 -keep interface com.google.common.util.concurrent.ListenableFuture { *; }
 -dontwarn androidx.camera.**
 -dontwarn com.google.errorprone.**

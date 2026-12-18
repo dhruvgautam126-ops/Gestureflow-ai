@@ -1728,27 +1728,27 @@ class TestOfflineVoiceAndTray(unittest.TestCase):
         for dock_id in ("quick-dock", "btn-dock-start-all", "btn-dock-cam", "btn-dock-ai", "btn-dock-mouse", "btn-dock-fps", "btn-dock-wispr", "btn-dock-settings"):
             self.assertIn(dock_id, web_html)
         kt_main = (app_root / "mobile" / "android" / "app" / "src" / "main" / "java" / "com" / "gestureflow" / "ai" / "MainActivity.kt").read_text(encoding="utf-8")
-        for kt_sym in ("quickCamPill", "quickAiPill", "quickMousePill", "quickFpsPill", "headerVoiceChip", "v2.0.33"):
+        for kt_sym in ("quickCamPill", "quickAiPill", "quickMousePill", "quickFpsPill", "headerVoiceChip", "v2.0.34"):
             self.assertIn(kt_sym, kt_main)
 
         from gestureflow_ai import __version__ as pkg_version
 
-        self.assertEqual(pkg_version, "2.0.33")
+        self.assertEqual(pkg_version, "2.0.34")
         gradle_text = (app_root / "mobile" / "android" / "app" / "build.gradle.kts").read_text(encoding="utf-8")
         self.assertIn("minSdk = 24", gradle_text)
-        self.assertIn("versionCode = 33", gradle_text)
-        self.assertIn('versionName = "2.0.33"', gradle_text)
+        self.assertIn("versionCode = 34", gradle_text)
+        self.assertIn('versionName = "2.0.34"', gradle_text)
         self.assertIn("enableV1Signing = true", gradle_text)
         self.assertIn("enableV3Signing = true", gradle_text)
-        self.assertIn('abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")', gradle_text)
+        self.assertIn('abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86")', gradle_text)
         self.assertIn("useLegacyPackaging = true", gradle_text)
         self.assertTrue((app_root / "mobile" / "android" / "keystore" / "gestureflow-community.p12").is_file())
         ios_plist = (app_root / "mobile" / "ios" / "GestureFlowAI" / "Info.plist").read_text(encoding="utf-8")
-        self.assertIn("<string>2.0.33</string>", ios_plist)
-        self.assertIn("<string>33</string>", ios_plist)
+        self.assertIn("<string>2.0.34</string>", ios_plist)
+        self.assertIn("<string>34</string>", ios_plist)
         ios_vc = (app_root / "mobile" / "ios" / "GestureFlowAI" / "ViewController.swift").read_text(encoding="utf-8")
         self.assertIn("confidence: avgConf", ios_vc)
-        self.assertIn("v2.0.33", web_html)
+        self.assertIn("v2.0.34", web_html)
 
 
 if __name__ == "__main__":

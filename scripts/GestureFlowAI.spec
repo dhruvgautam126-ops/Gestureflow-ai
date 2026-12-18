@@ -91,7 +91,7 @@ if sys.platform == "darwin":
         bundle_identifier="com.gestureflow.ai",
         info_plist={
             "CFBundleDisplayName": "GestureFlow AI",
-            "CFBundleShortVersionString": "2.0.33",
+            "CFBundleShortVersionString": "2.0.34",
             "NSHumanReadableCopyright": "Copyright © 2026 Dhruv Gautam & Vansh Chaudhary (@VANSH-MONSTER) · CBSE Expo, Meerut",
             "NSHighResolutionCapable": True,
             "NSCameraUsageDescription": "GestureFlow AI uses your Mac camera for hand-gesture control and Air-Grab.",

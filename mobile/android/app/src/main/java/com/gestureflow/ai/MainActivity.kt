@@ -157,6 +157,7 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        GestureFlowRuntime.installCrashRecorder(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         val (ge, vm) = GestureFlowRuntime.ensureInitialized(this)
@@ -341,7 +342,7 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
         }
 
         header.addView(TextView(this).apply {
-            text = "GestureFlow AI · v2.0.33"
+            text = "GestureFlow AI · v2.0.34"
             setTextColor(MonochromeTheme.INK_PRIMARY)
             textSize = 17f
             paint.isFakeBoldText = true
@@ -1586,8 +1587,8 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
         bgToggleBtn?.text = if (bgOn) "Stop 24/7 Background Service" else "Start 24/7 Background Service"
 
         specsStatusLabel?.text = """
-            RUNTIME & HARDWARE DIAGNOSTICS · v2.0.33
-            • App Release: GestureFlow AI v2.0.33 (Build 33)
+            RUNTIME & HARDWARE DIAGNOSTICS · v2.0.34
+            • App Release: GestureFlow AI v2.0.34 (Build 34)
             • Camera Input: ${gestureEngine.currentCameraLabel()} (${if (gestureEngine.isCameraRunning()) "Streaming" else "Off"})
             • Camera FPS: ${String.format(Locale.US, "%.1f", latestFps)} FPS  ·  AI Latency: ${latestLatencyMs} ms
             • Voice AI Engine: $currentVoiceStatus

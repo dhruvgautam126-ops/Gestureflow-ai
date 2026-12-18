@@ -5,6 +5,9 @@ import android.os.Handler
 import android.os.Looper
 import androidx.camera.view.PreviewView
 import androidx.lifecycle.LifecycleOwner
+import java.io.File
+import java.io.PrintWriter
+import java.io.StringWriter
 import java.util.concurrent.CopyOnWriteArraySet
 
 /**
@@ -60,6 +63,34 @@ object GestureFlowRuntime : GestureEngine.Listener, VoiceCommandManager.Listener
     @Volatile var latestVoiceListening: Boolean = false
     @Volatile var latestWisprOpen: Boolean = false
     @Volatile var latestWisprText: String = ""
+    @Volatile private var crashRecorderInstalled: Boolean = false
+
+    fun installCrashRecorder(context: Context) {
+        if (crashRecorderInstalled) return
+        crashRecorderInstalled = true
+        val appCtx = context.applicationContext
+        val prev = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            try {
+                val sw = StringWriter()
+                throwable.printStackTrace(PrintWriter(sw))
+                File(appCtx.filesDir, "last_crash.txt").writeText(
+                    "Thread=${thread.name}\n${sw.toString().take(3500)}",
+                )
+            } catch (_: Throwable) {
+            }
+            prev?.uncaughtException(thread, throwable)
+        }
+    }
+
+    fun readLastCrash(context: Context): String {
+        return try {
+            val f = File(context.applicationContext.filesDir, "last_crash.txt")
+            if (f.isFile) f.readText().trim() else ""
+        } catch (_: Throwable) {
+            ""
+        }
+    }
 
     fun ensureInitialized(context: Context): Pair<GestureEngine, VoiceCommandManager> {
         val appCtx = context.applicationContext
