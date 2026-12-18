@@ -279,7 +279,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate
         speechLocaleId = nextId
         speechRecognizer = SFSpeechRecognizer(locale: Locale(identifier: nextId)) ?? SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
         if restartIfActive && voiceLoopActive {
-            restartVoicePass()
+            restartVoicePass(expectedToken: voicePassToken)
         }
     }
 
