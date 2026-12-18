@@ -24,6 +24,7 @@ import androidx.lifecycle.LifecycleOwner
 import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.tasks.components.containers.NormalizedLandmark
 import com.google.mediapipe.tasks.core.BaseOptions
+import com.google.mediapipe.tasks.core.Delegate
 import com.google.mediapipe.tasks.vision.core.ImageProcessingOptions
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.gesturerecognizer.GestureRecognizer
@@ -176,7 +177,7 @@ class GestureEngine(
                 val label = if (existingSame == 0) "$tag ($cid)" else "$tag #$cid"
                 out.add(CameraChoice(cid, facing, label))
             }
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
         if (out.isEmpty()) {
             out.add(CameraChoice("front", CameraCharacteristics.LENS_FACING_FRONT, "Front Camera"))
@@ -211,6 +212,7 @@ class GestureEngine(
         if (recognizer != null) return true
         return try {
             val baseOptions = BaseOptions.builder()
+                .setDelegate(Delegate.CPU)
                 .setModelAssetPath("gesture_recognizer.task")
                 .build()
             val options = GestureRecognizer.GestureRecognizerOptions.builder()
@@ -227,7 +229,7 @@ class GestureEngine(
                 .build()
             recognizer = GestureRecognizer.createFromOptions(context, options)
             true
-        } catch (exc: Exception) {
+        } catch (exc: Throwable) {
             listener.onCameraStateChanged(cameraRunning, currentCamera.label, "AI model load failed: ${exc.message}")
             false
         }
@@ -309,7 +311,7 @@ class GestureEngine(
                 fpsFrameCount = 0
                 fpsWindowStart = SystemClock.uptimeMillis()
                 listener.onCameraStateChanged(true, currentCamera.label, null)
-            } catch (exc: Exception) {
+            } catch (exc: Throwable) {
                 cameraRunning = false
                 listener.onCameraStateChanged(false, currentCamera.label, exc.message ?: "Camera start error")
             }
@@ -381,7 +383,7 @@ class GestureEngine(
                 lastLiveTimestampMs = monoTs
                 rec.recognizeAsync(mpImage, opts, monoTs)
             }
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         } finally {
             proxy.close()
         }

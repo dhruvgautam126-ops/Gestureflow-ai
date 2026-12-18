@@ -151,11 +151,17 @@ class VoiceCommandManager(
         mainHandler.post { listener.onVoiceStatus("Loading Voice AI…", false) }
 
         thread(name = "GestureFlowVoiceBoot", isDaemon = true) {
-            val modelDir = prepareBundledVoskModel()
-            if (modelDir != null && running) {
-                runVoskLoop(modelDir)
-            } else if (running) {
-                mainHandler.post { startAndroidSpeechFallback() }
+            try {
+                val modelDir = prepareBundledVoskModel()
+                if (modelDir != null && running) {
+                    runVoskLoop(modelDir)
+                } else if (running) {
+                    mainHandler.post { startAndroidSpeechFallback() }
+                }
+            } catch (_: Throwable) {
+                if (running) {
+                    mainHandler.post { startAndroidSpeechFallback() }
+                }
             }
         }
     }
@@ -293,7 +299,7 @@ class VoiceCommandManager(
                 marker.writeText("ok")
             }
             outDir
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             null
         }
     }
@@ -340,7 +346,7 @@ class VoiceCommandManager(
                                 try {
                                     hiModel = Model(dir.absolutePath)
                                     hiRec = Recognizer(hiModel!!, 16000f)
-                                } catch (_: Exception) {
+                                } catch (_: Throwable) {
                                 }
                             }
                         }
@@ -353,7 +359,7 @@ class VoiceCommandManager(
                                 try {
                                     enInModel = Model(dir.absolutePath)
                                     enInRec = Recognizer(enInModel!!, 16000f)
-                                } catch (_: Exception) {
+                                } catch (_: Throwable) {
                                 }
                             }
                         }
@@ -648,7 +654,7 @@ class VoiceCommandManager(
                 enInModel = null
                 hiModel = null
             }
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             if (running) {
                 mainHandler.post { startAndroidSpeechFallback() }
             }

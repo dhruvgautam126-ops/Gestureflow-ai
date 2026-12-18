@@ -294,10 +294,11 @@ class LanAirGrabManager(
 
     fun localWifiIp(): String {
         return try {
-            NetworkInterface.getNetworkInterfaces().toList().flatMap { it.inetAddresses.toList() }
+            NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+                .flatMap { it.inetAddresses?.toList().orEmpty() }
                 .firstOrNull { addr -> addr is Inet4Address && !addr.isLoopbackAddress && !addr.isLinkLocalAddress }
                 ?.hostAddress ?: "127.0.0.1"
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             "127.0.0.1"
         }
     }
