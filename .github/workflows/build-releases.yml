@@ -199,6 +199,7 @@ jobs:
           (npm pack @mediapipe/hands --quiet && tar -xzf mediapipe-hands-*.tgz --strip-components=1 -C WebApp/mediapipe/hands && rm -f mediapipe-hands-*.tgz) || true
           HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
           xcodegen generate
+          set -o pipefail
           xcodebuild \
             -project GestureFlowAI.xcodeproj \
             -scheme GestureFlowAI \
@@ -208,7 +209,12 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             -derivedDataPath build_ios \
-            build
+            build 2>&1 | tee /tmp/xcode.log || {
+              grep -E "error:|fatal error:" /tmp/xcode.log | head -n 10 | while IFS= read -r errline; do
+                echo "::error::${errline}"
+              done
+              exit 1
+            }
           mkdir -p Payload
           cp -R build_ios/Build/Products/Release-iphoneos/GestureFlowAI.app Payload/
           zip -qry ../../GestureFlowAI-iOS-Mobile-and-Tablet.ipa Payload

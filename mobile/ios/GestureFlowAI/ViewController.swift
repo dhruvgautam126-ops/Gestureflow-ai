@@ -20,11 +20,11 @@ final class LocalWebAppServer {
         self.rootURL = url
     }
 
-    func start(preferredPort: UInt16 = 48765, allowAnyFallback: Bool = true, completion: @escaping (URL?) -> Void) {
+    func start(preferredPort: UInt16? = 48765, completion: @escaping (URL?) -> Void) {
         do {
             let params = NWParameters.tcp
             params.requiredInterfaceType = .loopback
-            let nwPort = NWEndpoint.Port(rawValue: preferredPort) ?? .any
+            let nwPort = preferredPort.flatMap { NWEndpoint.Port(rawValue: $0) } ?? .any
             let l = try NWListener(using: params, on: nwPort)
             self.listener = l
             var didNotify = false
@@ -39,10 +39,10 @@ final class LocalWebAppServer {
                     }
                 case .failed:
                     didNotify = true
-                    if allowAnyFallback && preferredPort != 0 {
+                    if preferredPort != nil {
                         self.listener?.cancel()
                         self.listener = nil
-                        self.start(preferredPort: 0, allowAnyFallback: false, completion: completion)
+                        self.start(preferredPort: nil, completion: completion)
                     } else {
                         completion(nil)
                     }
@@ -55,8 +55,8 @@ final class LocalWebAppServer {
             }
             l.start(queue: queue)
         } catch {
-            if allowAnyFallback && preferredPort != 0 {
-                start(preferredPort: 0, allowAnyFallback: false, completion: completion)
+            if preferredPort != nil {
+                start(preferredPort: nil, completion: completion)
             } else {
                 completion(nil)
             }
@@ -120,9 +120,10 @@ final class LocalWebAppServer {
     }
 }
 
+@MainActor
 private final class WeakScriptMessageProxy: NSObject, WKScriptMessageHandler {
-    private weak var target: WKScriptMessageHandler?
-    init(target: WKScriptMessageHandler) {
+    private weak var target: ViewController?
+    init(target: ViewController) {
         self.target = target
     }
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
