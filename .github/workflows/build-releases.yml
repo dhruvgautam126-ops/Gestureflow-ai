@@ -101,7 +101,7 @@ jobs:
         run: |
           set -o pipefail
           gradle :app:assembleRelease --no-daemon --console=plain 2>&1 | tee /tmp/gradle.log || {
-            grep -E "^e: |Compilation error|Execution failed|Caused by:" /tmp/gradle.log | head -n 8 | while IFS= read -r errline; do
+            grep -E "^e: |Compilation error|Execution failed|Caused by:|Missing class|ERROR:" /tmp/gradle.log | head -n 20 | while IFS= read -r errline; do
               echo "::error::${errline}"
             done
             exit 1

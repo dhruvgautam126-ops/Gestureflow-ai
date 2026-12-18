@@ -2,7 +2,6 @@
 -keep class com.gestureflow.ai.** { *; }
 -keep class com.google.mediapipe.** { *; }
 -keep class com.google.protobuf.** { *; }
--keep class org.tensorflow.** { *; }
 -dontwarn com.google.mediapipe.**
 -dontwarn com.google.protobuf.**
 -dontwarn org.tensorflow.**
@@ -11,14 +10,17 @@
 -dontwarn org.vosk.**
 -dontwarn com.sun.jna.**
 -dontwarn java.awt.**
+-dontwarn javax.lang.model.**
 -keep class androidx.camera.** { *; }
--keep class androidx.lifecycle.** { *; }
--keep class androidx.startup.** { *; }
--keep class androidx.concurrent.** { *; }
--keep class com.google.common.util.concurrent.** { *; }
+-keep class androidx.startup.InitializationProvider { *; }
+-keep interface com.google.common.util.concurrent.ListenableFuture { *; }
 -dontwarn androidx.camera.**
 -dontwarn com.google.errorprone.**
+-dontwarn com.google.j2objc.**
+-dontwarn org.checkerframework.**
+-dontwarn org.jspecify.**
 -dontwarn javax.annotation.**
+-dontwarn sun.misc.**
 -keepattributes Exceptions,InnerClasses,Signature,Deprecated,SourceFile,LineNumberTable,*Annotation*,EnclosingMethod
 
 # Remove verbose debug logs in release builds
