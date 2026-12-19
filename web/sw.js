@@ -1,4 +1,4 @@
-const CACHE_NAME = "gestureflow-ai-v29";
+const CACHE_NAME = "gestureflow-ai-v30";
 const CORE_ASSETS = [
   "./",
   "./index.html",

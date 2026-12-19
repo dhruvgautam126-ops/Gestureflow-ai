@@ -418,6 +418,8 @@ class VoiceCommandManager(
             var dictLastActivity = SystemClock.uptimeMillis()
             var dictActivePrev = false
 
+            var lastCmdResetAt = SystemClock.uptimeMillis()
+            var zeroReads = 0
             try {
             while (running && !Thread.currentThread().isInterrupted) {
                 if (pauseAudioForSpeech) {
@@ -459,7 +461,13 @@ class VoiceCommandManager(
                 }
 
                 val read = recorder.read(shortBuf, 0, shortBuf.size)
-                if (read <= 0) continue
+                if (read < 0) break
+                if (read == 0) {
+                    zeroReads += 1
+                    if (zeroReads >= 30) break
+                    continue
+                }
+                zeroReads = 0
 
                 if (!voiceEnabled && !dictationActive && !dictActivePrev) {
                     continue
@@ -553,6 +561,7 @@ class VoiceCommandManager(
                     spokenClean = t
                     avgConf = c
                     cmdLastPartial = ""
+                    lastCmdResetAt = now
                 } else {
                     val rawPartial = try {
                         JSONObject(cmdRec.partialResult ?: "{}").optString("partial", "")
@@ -572,11 +581,21 @@ class VoiceCommandManager(
                                 avgConf = c
                                 cmdLastPartial = ""
                                 isFinal = true
+                                lastCmdResetAt = now
                             }
+                        } else if ((now - cmdPartialChangedAt) >= 2100L) {
+                            cmdRec.finalResult
+                            cmdRec.reset()
+                            cmdLastPartial = ""
+                            lastCmdResetAt = now
                         }
                     } else if (cmdLastPartial.isNotEmpty() && (now - cmdPartialChangedAt) >= 1250L) {
                         cmdRec.reset()
                         cmdLastPartial = ""
+                        lastCmdResetAt = now
+                    } else if (rms < 0.012f && (now - lastCmdResetAt) >= 20000L) {
+                        cmdRec.reset()
+                        lastCmdResetAt = now
                     }
                 }
 

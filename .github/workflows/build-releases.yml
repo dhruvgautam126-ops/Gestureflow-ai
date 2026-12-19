@@ -154,10 +154,30 @@ jobs:
           unzip -l "$APK" | grep -q "assets/model-en-us/am/final.mdl"
       - name: Stage Android APK release asset
         run: cp mobile/android/app/build/outputs/apk/release/app-release.apk GestureFlowAI-Android-Mobile-and-Tablet.apk
+      - name: Build & Verify Signed Play Store App Bundle (.aab)
+        working-directory: mobile/android
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          set -o pipefail
+          gradle :app:bundleRelease --no-daemon --console=plain 2>&1 | tee /tmp/gradle_aab.log || {
+            grep -E "^e: |Compilation error|Execution failed|Caused by:|Missing class|ERROR:" /tmp/gradle_aab.log | head -n 20 | while IFS= read -r errline; do
+              echo "::error::${errline}"
+            done
+            exit 1
+          }
+          AAB="app/build/outputs/bundle/release/app-release.aab"
+          test -f "$AAB"
+          jarsigner -verify -verbose -certs "$AAB" 2>&1 | tail -n 12
+          cp "$AAB" ../../GestureFlowAI-Android-PlayStore.aab
       - uses: actions/upload-artifact@v4
         with:
           name: GestureFlowAI-Android-Mobile-and-Tablet
           path: GestureFlowAI-Android-Mobile-and-Tablet.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GestureFlowAI-Android-PlayStore
+          path: GestureFlowAI-Android-PlayStore.aab
 
   build-apple:
     runs-on: macos-15

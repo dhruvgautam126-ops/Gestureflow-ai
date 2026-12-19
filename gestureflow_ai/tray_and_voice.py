@@ -1142,16 +1142,26 @@ class TrayVoiceController:
             return
 
         audio_q: queue.Queue[bytes] = queue.Queue(maxsize=48)
+        last_callback_at = time.monotonic()
+        callback_status_errors = 0
 
         def _callback(indata, _frames, _time_info, status) -> None:
+            nonlocal last_callback_at, callback_status_errors
+            last_callback_at = time.monotonic()
             if status:
-                pass
+                callback_status_errors += 1
+            else:
+                callback_status_errors = 0
             if (not self.voice_enabled and not self.dictation_active) or self._vosk_stop.is_set():
                 return
             try:
                 audio_q.put_nowait(bytes(indata))
             except queue.Full:
-                pass
+                try:
+                    audio_q.get_nowait()
+                    audio_q.put_nowait(bytes(indata))
+                except queue.Empty:
+                    pass
 
         dictation_chunks: list[str] = []
         dictation_pcm_frames: list[bytes] = []
@@ -1233,11 +1243,14 @@ class TrayVoiceController:
                 )
 
                 def _finish_whisper_commit() -> None:
-                    whisper_raw = self._whisper.transcribe_pcm(
-                        pcm_blob,
-                        language_mode=mode,
-                        trim_tail_seconds=0.45 if stopped_flag else 0.0,
-                    )
+                    try:
+                        whisper_raw = self._whisper.transcribe_pcm(
+                            pcm_blob,
+                            language_mode=mode,
+                            trim_tail_seconds=0.45 if stopped_flag else 0.0,
+                        )
+                    except Exception:
+                        whisper_raw = ""
                     source_text = whisper_raw if whisper_raw else vosk_combined
                     cleaned, stopped_by_cmd = clean_dictation_transcript(
                         source_text,
@@ -1283,6 +1296,13 @@ class TrayVoiceController:
 
         while not self._vosk_stop.is_set():
             reopen_audio = False
+            while not audio_q.empty():
+                try:
+                    audio_q.get_nowait()
+                except queue.Empty:
+                    break
+            last_callback_at = time.monotonic()
+            callback_status_errors = 0
             dev_idx, cap_rate = self._select_vosk_input_device(sd)
             block_frames = max(640, int(round(cap_rate * 0.08)))
             try:
@@ -1293,7 +1313,7 @@ class TrayVoiceController:
                     dtype="int16",
                     channels=1,
                     callback=_callback,
-                ):
+                ) as stream:
                     self.voice_available = True
                     self.voice_listening = self.voice_enabled
                     self.last_status_reason = ""
@@ -1309,8 +1329,14 @@ class TrayVoiceController:
                         )
                     cmd_last_partial = ""
                     cmd_partial_changed_at = 0.0
+                    last_cmd_reset_at = time.monotonic()
+                    cmd_rec.Reset()
                     while not self._vosk_stop.is_set():
                         now = time.monotonic()
+                        # Auto-recover silently stalled WASAPI/PortAudio streams or driver glitches
+                        if (now - last_callback_at) >= 4.0 or callback_status_errors >= 25 or not getattr(stream, "active", True):
+                            reopen_audio = True
+                            break
                         if (now - last_mic_check) >= 3.0 and not self.dictation_active:
                             last_mic_check = now
                             cur_winmm = self._winmm_default_input_name()
@@ -1451,6 +1477,7 @@ class TrayVoiceController:
                             res = json.loads(cmd_rec.Result() or "{}")
                             spoken_clean, avg_conf = _extract_result_text_and_conf(res)
                             cmd_last_partial = ""
+                            last_cmd_reset_at = now
                         else:
                             part = json.loads(cmd_rec.PartialResult() or "{}")
                             raw_p = str(part.get("partial", "")).strip()
@@ -1466,9 +1493,21 @@ class TrayVoiceController:
                                         spoken_clean, avg_conf = _extract_result_text_and_conf(fin_res, fallback_text=ptxt_clean)
                                         cmd_last_partial = ""
                                         is_final = True
+                                        last_cmd_reset_at = now
+                                elif (now - cmd_partial_changed_at) >= 2.1:
+                                    # Unstick incomplete prefix partials ("open", "start", "switch on")
+                                    # that otherwise keep KaldiRecognizer wedged across future commands.
+                                    _ = cmd_rec.FinalResult()
+                                    cmd_rec.Reset()
+                                    cmd_last_partial = ""
+                                    last_cmd_reset_at = now
                             elif cmd_last_partial and (now - cmd_partial_changed_at) >= 1.25:
                                 cmd_rec.Reset()
                                 cmd_last_partial = ""
+                                last_cmd_reset_at = now
+                            elif rms_cmd < 0.012 and (now - last_cmd_reset_at) >= 20.0:
+                                cmd_rec.Reset()
+                                last_cmd_reset_at = now
                         if not is_final:
                             continue
                         if not spoken_clean:
@@ -1717,8 +1756,15 @@ class TrayVoiceController:
         self._send_command(f"NOTIFY:{t}|{b}")
 
     def restart_if_dead(self) -> bool:
-        """Restart the tray/voice PowerShell host if it has crashed unexpectedly."""
-        if not self.enabled or sys.platform != "win32":
+        """Restart the tray/voice PowerShell host or Vosk listener if it exited unexpectedly."""
+        if not self.enabled or sys.platform not in ("win32", "darwin"):
+            return False
+        if self._using_vosk and not self._vosk_stop.is_set():
+            if self._vosk_thread is None or not self._vosk_thread.is_alive():
+                vosk_dir = self._resolve_vosk_model_dir()
+                if vosk_dir is not None:
+                    self._ensure_background_workers(vosk_dir)
+        if sys.platform != "win32":
             return False
         now = time.monotonic()
         with self._lock:

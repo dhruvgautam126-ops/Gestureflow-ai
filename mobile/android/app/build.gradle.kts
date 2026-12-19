@@ -11,8 +11,8 @@ android {
         applicationId = "com.gestureflow.ai"
         minSdk = 24
         targetSdk = 34
-        versionCode = 34
-        versionName = "2.0.34"
+        versionCode = 35
+        versionName = "2.0.35"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86")

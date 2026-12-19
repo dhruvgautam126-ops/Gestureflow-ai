@@ -230,7 +230,18 @@ class GestureEngine(
             recognizer = GestureRecognizer.createFromOptions(context, options)
             true
         } catch (exc: Throwable) {
-            listener.onCameraStateChanged(cameraRunning, currentCamera.label, "AI model load failed: ${exc.message}")
+            val detail = buildString {
+                append(exc::class.java.simpleName)
+                val msg = exc.message
+                if (!msg.isNullOrBlank()) append(": ").append(msg)
+                val cause = exc.cause
+                if (cause != null) {
+                    append(" [cause=").append(cause::class.java.simpleName)
+                    if (!cause.message.isNullOrBlank()) append(": ").append(cause.message)
+                    append("]")
+                }
+            }
+            listener.onCameraStateChanged(cameraRunning, currentCamera.label, "AI model load failed: $detail")
             false
         }
     }
@@ -267,9 +278,7 @@ class GestureEngine(
             try {
                 val provider = future.get()
                 cameraProvider = provider
-                if (aiEnabled) {
-                    ensureRecognizer()
-                }
+                val aiReady = if (aiEnabled) ensureRecognizer() else true
                 val targetRot = resolveDisplayRotation(previewView)
                 @Suppress("DEPRECATION")
                 val preview = Preview.Builder()
@@ -310,7 +319,9 @@ class GestureEngine(
                 cameraRunning = true
                 fpsFrameCount = 0
                 fpsWindowStart = SystemClock.uptimeMillis()
-                listener.onCameraStateChanged(true, currentCamera.label, null)
+                if (aiReady) {
+                    listener.onCameraStateChanged(true, currentCamera.label, null)
+                }
             } catch (exc: Throwable) {
                 cameraRunning = false
                 listener.onCameraStateChanged(false, currentCamera.label, exc.message ?: "Camera start error")
