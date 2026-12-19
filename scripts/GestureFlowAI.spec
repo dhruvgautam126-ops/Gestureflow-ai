@@ -12,6 +12,7 @@ vosk_datas, vosk_binaries, vosk_hiddenimports = collect_all("vosk")
 sd_datas, sd_binaries, sd_hiddenimports = collect_all("sounddevice")
 fw_datas, fw_binaries, fw_hiddenimports = collect_all("faster_whisper")
 ct2_datas, ct2_binaries, ct2_hiddenimports = collect_all("ctranslate2")
+crypto_datas, crypto_binaries, crypto_hiddenimports = collect_all("cryptography")
 
 vosk_model_dir = project_root / "models" / "vosk" / "model"
 whisper_model_dir = project_root / "models" / "whisper" / "base"
@@ -25,7 +26,7 @@ datas = [
     (str(project_root / "README.md"), "."),
     (str(project_root / "GUIDE.md"), "."),
     (str(project_root / "CONTRIBUTORS.md"), "."),
-] + mp_datas + cv2_datas + vosk_datas + sd_datas + fw_datas + ct2_datas
+] + mp_datas + cv2_datas + vosk_datas + sd_datas + fw_datas + ct2_datas + crypto_datas
 if vosk_model_dir.is_dir():
     datas.append((str(vosk_model_dir), "models/vosk/model"))
 if whisper_model_dir.is_dir():
@@ -34,9 +35,9 @@ if whisper_model_dir.is_dir():
 a = Analysis(
     [str(project_root / "gestureflow_ai" / "__main__.py")],
     pathex=[str(project_root)],
-    binaries=mp_binaries + cv2_binaries + vosk_binaries + sd_binaries + fw_binaries + ct2_binaries,
+    binaries=mp_binaries + cv2_binaries + vosk_binaries + sd_binaries + fw_binaries + ct2_binaries + crypto_binaries,
     datas=datas,
-    hiddenimports=mp_hiddenimports + cv2_hiddenimports + vosk_hiddenimports + sd_hiddenimports + fw_hiddenimports + ct2_hiddenimports + [
+    hiddenimports=mp_hiddenimports + cv2_hiddenimports + vosk_hiddenimports + sd_hiddenimports + fw_hiddenimports + ct2_hiddenimports + crypto_hiddenimports + [
         "gestureflow_ai.pose_classifier",
         "gestureflow_ai.air_grab",
         "gestureflow_ai.tray_and_voice",
@@ -91,7 +92,7 @@ if sys.platform == "darwin":
         bundle_identifier="com.gestureflow.ai",
         info_plist={
             "CFBundleDisplayName": "GestureFlow AI",
-            "CFBundleShortVersionString": "2.0.34",
+            "CFBundleShortVersionString": "2.0.36",
             "NSHumanReadableCopyright": "Copyright © 2026 Dhruv Gautam & Vansh Chaudhary (@VANSH-MONSTER) · CBSE Expo, Meerut",
             "NSHighResolutionCapable": True,
             "NSCameraUsageDescription": "GestureFlow AI uses your Mac camera for hand-gesture control and Air-Grab.",

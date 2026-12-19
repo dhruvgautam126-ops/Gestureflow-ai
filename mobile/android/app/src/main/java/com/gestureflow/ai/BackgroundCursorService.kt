@@ -532,7 +532,7 @@ class BackgroundCursorService : Service(), LifecycleOwner, GestureFlowRuntime.Cl
     }
 
     private fun updateFloatingVirtualMouse(normX: Float, normY: Float, visible: Boolean, pressed: Boolean) {
-        if (!visible || !Settings.canDrawOverlays(this) || wm == null || MonochromeTheme.hasHardwareMouse(this)) {
+        if (!visible || !Settings.canDrawOverlays(this) || wm == null) {
             removeCursorArrowOverlay()
             return
         }
@@ -653,7 +653,7 @@ class BackgroundCursorService : Service(), LifecycleOwner, GestureFlowRuntime.Cl
             miniPreviewView?.let { pv -> if (pv.scaleX != wantScaleX) pv.scaleX = wantScaleX }
             val badge = if (hands.isEmpty()) actionLabel else "$primaryGesture · $actionLabel"
             val accent = if (hands.isEmpty()) MonochromeTheme.INK_MUTED else MonochromeTheme.CYAN_ACCENT
-            miniOverlayView?.updateFrame(hands, badge, accent, mirrorHoriz, frameWidth, frameHeight)
+            miniOverlayView?.updateFrame(hands, badge, accent, mirrorHoriz, frameWidth, frameHeight, ge.latestVirtualBitmap)
             miniCaptionLbl?.apply {
                 text = badge
                 setTextColor(if (GestureFlowRuntime.latestCaptionPicked) MonochromeTheme.EMERALD else accent)

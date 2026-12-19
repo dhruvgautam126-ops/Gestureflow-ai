@@ -115,6 +115,7 @@ class VoiceCommandManager(
         "display", "open display", "display guide", "show guide", "open guide",
         "repository", "repositories", "open repositories", "open repository",
         "open gestures", "show gestures", "open share drop", "open share", "open tune", "open settings", "open specs", "open privacy", "show privacy",
+        "virtual hand on", "virtual hand off", "start virtual hand", "stop virtual hand",
         "exit", "exit gesture flow", "exit app", "quit gesture flow",
         "[unk]",
     )
@@ -420,6 +421,7 @@ class VoiceCommandManager(
 
             var lastCmdResetAt = SystemClock.uptimeMillis()
             var zeroReads = 0
+            var flatZeroFrames = 0
             try {
             while (running && !Thread.currentThread().isInterrupted) {
                 if (pauseAudioForSpeech) {
@@ -476,6 +478,15 @@ class VoiceCommandManager(
                 // Gentle soft-mic gain normalization so normal speaking volume reaches Vosk cleanly
                 val rms = normalizeAndBoostMic(shortBuf, read)
                 lastRmsLevel = rms
+                if (rms == 0f) {
+                    flatZeroFrames += 1
+                    if (flatZeroFrames >= 160 && !speechFallbackActive && MainActivity.isForegroundActive && SpeechRecognizer.isRecognitionAvailable(context)) {
+                        // Mic HAL delivering pure dead silence; allow Android SpeechRecognizer fallback automatically
+                        flatZeroFrames = 0
+                    }
+                } else {
+                    flatZeroFrames = 0
+                }
 
                 val now = SystemClock.uptimeMillis()
                 val activeDictRec = if (dictationActive) selectDictRecognizer() else lastDictRec
@@ -548,10 +559,10 @@ class VoiceCommandManager(
                 }
 
                 // Command Mode: acoustic RMS gate + prefix protection & strict minimize/hide gating
-                if (rms >= 0.015f) {
-                    cmdSpeechHoldUntil = now + 420L
+                if (rms >= 0.008f) {
+                    cmdSpeechHoldUntil = now + 700L
                 }
-                val cmdInput = if (rms >= 0.013f || now <= cmdSpeechHoldUntil) shortBuf else silenceBuf
+                val cmdInput = if (rms >= 0.006f || now <= cmdSpeechHoldUntil) shortBuf else silenceBuf
                 var isFinal = cmdRec.acceptWaveForm(cmdInput, read)
                 var spokenClean = ""
                 var avgConf = 0f
@@ -574,7 +585,7 @@ class VoiceCommandManager(
                             cmdLastPartial = ptxt
                             cmdPartialChangedAt = now
                         } else if (!incompletePrefixes.contains(ptxt) && parseVoicePhrase(ptxt, 1.0f, 0.1f) != null) {
-                            val holdMs = if (ambiguousCompletePrefixes.contains(ptxt)) 680L else 180L
+                            val holdMs = if (ambiguousCompletePrefixes.contains(ptxt)) 620L else 160L
                             if ((now - cmdPartialChangedAt) >= holdMs) {
                                 val (t, c) = extractResultAndConf(cmdRec.finalResult, ptxt)
                                 spokenClean = t
@@ -584,16 +595,21 @@ class VoiceCommandManager(
                                 lastCmdResetAt = now
                             }
                         } else if ((now - cmdPartialChangedAt) >= 2100L) {
-                            cmdRec.finalResult
+                            val (t, c) = extractResultAndConf(cmdRec.finalResult, "")
                             cmdRec.reset()
                             cmdLastPartial = ""
                             lastCmdResetAt = now
+                            if (t.isNotBlank()) {
+                                spokenClean = t
+                                avgConf = c
+                                isFinal = true
+                            }
                         }
                     } else if (cmdLastPartial.isNotEmpty() && (now - cmdPartialChangedAt) >= 1250L) {
                         cmdRec.reset()
                         cmdLastPartial = ""
                         lastCmdResetAt = now
-                    } else if (rms < 0.012f && (now - lastCmdResetAt) >= 20000L) {
+                    } else if (rms < 0.008f && (now - lastCmdResetAt) >= 20000L) {
                         cmdRec.reset()
                         lastCmdResetAt = now
                     }
@@ -608,11 +624,11 @@ class VoiceCommandManager(
                 val wordCount = spokenClean.split(" ").size
                 val preAction = parseVoicePhrase(spokenClean, 1.0f, 0.1f)
                 val minConf = when {
-                    preAction == "mini" || preAction == "hide" || preAction == "exit" -> if (wordCount == 1) 0.78f else 0.64f
-                    highConfSingleWords.contains(spokenClean) -> 0.70f
-                    ambiguousCompletePrefixes.contains(spokenClean) -> 0.60f
-                    wordCount == 1 -> 0.56f
-                    else -> 0.44f
+                    preAction == "mini" || preAction == "hide" || preAction == "exit" -> if (wordCount == 1) 0.72f else 0.58f
+                    highConfSingleWords.contains(spokenClean) -> 0.62f
+                    ambiguousCompletePrefixes.contains(spokenClean) -> 0.50f
+                    wordCount == 1 -> 0.44f
+                    else -> 0.36f
                 }
 
                 var action = parseVoicePhrase(spokenClean, avgConf, minConf)
@@ -734,14 +750,23 @@ class VoiceCommandManager(
                         return
                     }
                     if (running && speechFallbackActive && error != SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
-                        fallbackErrorStreak += 1
-                        if (fallbackErrorStreak <= 5) {
-                            val delay = if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || error == SpeechRecognizer.ERROR_CLIENT) 700L else 400L
-                            mainHandler.postDelayed({ if (running && speechFallbackActive) launchSpeechPass() }, delay)
+                        val isQuiet =
+                            error == SpeechRecognizer.ERROR_NO_MATCH ||
+                                error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+                        if (isQuiet) {
+                            fallbackErrorStreak = 0
                         } else {
-                            speechFallbackActive = false
-                            listener.onVoiceStatus("Voice fallback paused", false)
+                            fallbackErrorStreak += 1
                         }
+                        val delay = when {
+                            isQuiet -> 240L
+                            fallbackErrorStreak <= 5 -> 500L
+                            else -> 1600L
+                        }
+                        mainHandler.postDelayed({ if (running && speechFallbackActive) launchSpeechPass() }, delay)
+                    } else if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                        speechFallbackActive = false
+                        listener.onVoiceStatus("Mic permission needed", false)
                     }
                 }
                 override fun onResults(results: Bundle?) {
@@ -935,7 +960,7 @@ class VoiceCommandManager(
             if (v > peak) peak = v
         }
         // Gently amplify quiet Android phone/tablet mic frames before Vosk sees them
-        val gain = if (peak in 40..5800) (6600f / peak).coerceAtMost(5.5f) else 1f
+        val gain = if (peak in 20..6200) (7200f / peak).coerceAtMost(8.5f) else 1f
         for (i in 0 until len) {
             val raw = if (gain > 1.05f) {
                 (samples[i] * gain).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).also {
@@ -948,7 +973,7 @@ class VoiceCommandManager(
             sumSq += norm * norm
         }
         val rms = sqrt(sumSq / len.coerceAtLeast(1))
-        if (rms < 0.0018f) return 0f
+        if (rms < 0.0007f) return 0f
         return min(1f, (rms.toFloat() * 8f).pow(0.75f))
     }
 
@@ -1228,6 +1253,10 @@ class VoiceCommandManager(
             }
             if (words.any { it in setOf("expand", "expanded", "maximize", "maximise") }) return "expand"
 
+            if (words.contains("virtual") && words.contains("hand")) {
+                if (words.any { it in setOf("off", "stop", "disable") }) return "virtual_hand_off"
+                return "virtual_hand_on"
+            }
             if (words.contains("display") || words.contains("guide")) return "guide_open"
             if (words.any { it in setOf("repository", "repositories", "repo") }) return "repo_open"
             val hasOpenOrShow = words.contains("open") || words.contains("show")

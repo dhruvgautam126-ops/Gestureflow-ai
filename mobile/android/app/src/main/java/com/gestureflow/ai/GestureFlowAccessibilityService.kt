@@ -111,7 +111,7 @@ class GestureFlowAccessibilityService : AccessibilityService() {
 
             // Avoid double cursor if BackgroundCursorService already draws the TYPE_APPLICATION_OVERLAY arrow
             val handledByServiceOverlay = Settings.canDrawOverlays(this) && BackgroundCursorService.isRunning
-            if (!visible || handledByServiceOverlay || MonochromeTheme.hasHardwareMouse(this)) {
+            if (!visible || handledByServiceOverlay) {
                 hideCursorOverlay()
                 return@post
             }

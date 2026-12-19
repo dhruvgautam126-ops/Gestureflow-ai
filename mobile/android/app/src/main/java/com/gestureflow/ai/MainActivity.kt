@@ -109,6 +109,7 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
     private var specsStatusLabel: TextView? = null
     private var accessStatusBtn: Button? = null
     private var overlayStatusBtn: Button? = null
+    private var virtualHandBtn: Button? = null
 
     // Share Drop UI widgets
     private var shareStartBtn: Button? = null
@@ -299,12 +300,12 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
         val outer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(MonochromeTheme.BG_OBSIDIAN)
-            setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
+            setPadding(dp(12f), dp(8f), dp(12f), dp(18f))
         }
 
         outer.addView(buildHeaderBar(), LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { bottomMargin = dp(10f) })
+        ).apply { bottomMargin = dp(8f) })
 
         outer.addView(buildVisionAndControlColumn(), LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
@@ -342,7 +343,7 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
         }
 
         header.addView(TextView(this).apply {
-            text = "GestureFlow AI · v2.0.35"
+            text = "GestureFlow AI · v2.0.36"
             setTextColor(MonochromeTheme.INK_PRIMARY)
             textSize = 17f
             paint.isFakeBoldText = true
@@ -382,7 +383,7 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
     private fun buildVisionAndControlColumn(): View {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(12f), dp(12f), dp(12f), dp(12f))
+            setPadding(dp(10f), dp(10f), dp(10f), dp(10f))
             background = MonochromeTheme.glassCardDrawable(this@MainActivity, radiusDp = 18f)
         }
 
@@ -470,9 +471,9 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
             textSize = 12f
         }
 
-        mainCtrlRow.addView(startAllBtn, LinearLayout.LayoutParams(0, dp(44f), 1.15f).apply { rightMargin = dp(8f) })
-        mainCtrlRow.addView(wisprMainBtn, LinearLayout.LayoutParams(0, dp(44f), 1.1f).apply { rightMargin = dp(8f) })
-        mainCtrlRow.addView(camSwitchBtn, LinearLayout.LayoutParams(0, dp(44f), 1.0f))
+        mainCtrlRow.addView(startAllBtn, LinearLayout.LayoutParams(0, dp(38f), 1.15f).apply { rightMargin = dp(8f) })
+        mainCtrlRow.addView(wisprMainBtn, LinearLayout.LayoutParams(0, dp(38f), 1.1f).apply { rightMargin = dp(8f) })
+        mainCtrlRow.addView(camSwitchBtn, LinearLayout.LayoutParams(0, dp(38f), 1.0f))
 
         card.addView(mainCtrlRow, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
@@ -871,7 +872,7 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
     private fun buildRightWorkspaceCard(): View {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(12f), dp(12f), dp(12f), dp(12f))
+            setPadding(dp(10f), dp(10f), dp(10f), dp(10f))
             background = MonochromeTheme.glassCardDrawable(this@MainActivity, radiusDp = 18f)
         }
 
@@ -991,6 +992,17 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
             setNotice(dwellBtn.text.toString())
         }
         col.addView(dwellBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40f)).apply { topMargin = dp(8f) })
+
+        virtualHandBtn = makePillButton(
+            if (gestureEngine.virtualHandEnabled) "Virtual Hand Simulator: ON" else "Virtual Hand Simulator (Test/Demo): OFF",
+        ) {
+            val next = !gestureEngine.virtualHandEnabled
+            gestureEngine.setVirtualHandEnabled(next)
+            setNotice(if (next) "Virtual Hand Demo ON · Testing real MediaPipe + Cursor!" else "Virtual Hand Demo OFF")
+            updateButtonStates()
+            updateSpecsAndBadges()
+        }
+        col.addView(virtualHandBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40f)).apply { topMargin = dp(8f) })
 
         accessStatusBtn = makePillButton("Enable System-Wide Virtual Mouse (Accessibility)") {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
@@ -1489,11 +1501,17 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
         }
         if (::camSwitchBtn.isInitialized) {
             val shortCam = when {
+                gestureEngine.virtualHandEnabled -> "Virtual Hand"
                 gestureEngine.isFrontCamera() -> "Front Cam"
                 gestureEngine.currentCameraLabel().contains("External", ignoreCase = true) -> "USB Cam"
                 else -> "Back Cam"
             }
             camSwitchBtn.text = shortCam
+        }
+        virtualHandBtn?.text = if (gestureEngine.virtualHandEnabled) {
+            "Virtual Hand Simulator: ON"
+        } else {
+            "Virtual Hand Simulator (Test/Demo): OFF"
         }
 
         refreshWisprLangButtons()
@@ -1587,12 +1605,13 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
         bgToggleBtn?.text = if (bgOn) "Stop 24/7 Background Service" else "Start 24/7 Background Service"
 
         specsStatusLabel?.text = """
-            RUNTIME & HARDWARE DIAGNOSTICS · v2.0.35
-            • App Release: GestureFlow AI v2.0.35 (Build 35)
+            RUNTIME & HARDWARE DIAGNOSTICS · v2.0.36
+            • App Release: GestureFlow AI v2.0.36 (Build 36)
             • Camera Input: ${gestureEngine.currentCameraLabel()} (${if (gestureEngine.isCameraRunning()) "Streaming" else "Off"})
             • Camera FPS: ${String.format(Locale.US, "%.1f", latestFps)} FPS  ·  AI Latency: ${latestLatencyMs} ms
             • Voice AI Engine: $currentVoiceStatus
-            • Hardware Mouse Connected: ${if (hwMouse) "YES (Virtual cursor auto-hidden)" else "NO (Touchscreen -> Virtual Mouse Arrow active)"}
+            • Hardware Mouse Connected: ${if (hwMouse) "YES (Virtual Hand Cursor Forced Active)" else "NO (Virtual Hand Cursor Active)"}
+            • Virtual Hand Simulator: ${if (gestureEngine.virtualHandEnabled) "ACTIVE (MediaPipe Live)" else "Off"}
             • System Accessibility Control: ${if (accessOn) "CONNECTED (Whole-phone tap/scroll active)" else "Off (Tap button in Tune & Live to enable)"}
             • Floating Mini Bubble: ${if (overlayOn) "PERMITTED" else "Off"}
             • LAN Wi-Fi IP: ${airGrabManager.localWifiIp()}:${LanAirGrabManager.SHARE_PORT}
@@ -1678,7 +1697,7 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
             if (::quickFpsPill.isInitialized) quickFpsPill.text = "${gestureEngine.targetFps} FPS$liveStr"
         }
 
-        val showVirtualMouse = gestureEngine.mouseEnabled && !MonochromeTheme.hasHardwareMouse(this)
+        val showVirtualMouse = gestureEngine.mouseEnabled
         val badge = if (hands.isEmpty()) actionLabel else "$primaryGesture · $actionLabel"
         val badgeColor = if (hands.isEmpty()) MonochromeTheme.INK_MUTED else MonochromeTheme.CYAN_ACCENT
         val mirrorHoriz = gestureEngine.isFrontCamera() && gestureEngine.mirrorPreview
@@ -1687,7 +1706,7 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
             previewView.scaleX = wantScaleX
         }
 
-        overlayView.updateFrame(hands, badge, badgeColor, mirrorHoriz, frameWidth, frameHeight)
+        overlayView.updateFrame(hands, badge, badgeColor, mirrorHoriz, frameWidth, frameHeight, gestureEngine.latestVirtualBitmap)
 
         if (airGrabManager.bridgeConnected && hands.isNotEmpty()) {
             airGrabManager.sendBridgeLandmarks(hands[0].points, primaryGesture, mirrorHoriz)
@@ -1863,6 +1882,18 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
             action == "fullscreen_on" -> setFullscreen(true)
             action == "fullscreen_off" -> setFullscreen(false)
             action == "expand" -> setFullscreen(false)
+            action == "virtual_hand_on" -> {
+                gestureEngine.setVirtualHandEnabled(true)
+                updateButtonStates()
+                updateSpecsAndBadges()
+                setNotice("Virtual Hand Simulator ON")
+            }
+            action == "virtual_hand_off" -> {
+                gestureEngine.setVirtualHandEnabled(false)
+                updateButtonStates()
+                updateSpecsAndBadges()
+                setNotice("Virtual Hand Simulator OFF")
+            }
             action == "guide_open" -> showDisplayGuideDialog()
             action == "repo_open" -> openRepoPage()
             action == "tab_gestures" -> {

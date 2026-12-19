@@ -5,3 +5,4 @@ Pillow>=10.0
 faster-whisper>=1.1.0
 vosk>=0.3.44
 sounddevice>=0.4.6
+cryptography>=42.0

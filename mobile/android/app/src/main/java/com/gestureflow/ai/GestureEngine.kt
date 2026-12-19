@@ -32,6 +32,9 @@ import com.google.mediapipe.tasks.vision.gesturerecognizer.GestureRecognizerResu
 import java.nio.ByteBuffer
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import kotlin.math.hypot
 
@@ -78,6 +81,10 @@ class GestureEngine(
     @Volatile var mouseEnabled: Boolean = false
     @Volatile var mirrorPreview: Boolean = true
     @Volatile var targetFps: Int = 30            // 15, 30, 60, or 0 (Max)
+    @Volatile var virtualHandEnabled: Boolean = false
+        private set
+    @Volatile var latestVirtualBitmap: Bitmap? = null
+        private set
     @Volatile private var lastFrameSubmittedAt: Long = 0L
 
     @Volatile var sensitivity: Float = 1.35f     // 0.7 .. 2.5
@@ -106,6 +113,10 @@ class GestureEngine(
     private var recognizer: GestureRecognizer? = null
     private val recognizerLock = Any()
     private val analysisExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    private val virtualSimulator = VirtualHandSimulator()
+    private var virtualScheduler: ScheduledExecutorService? = null
+    private var virtualFuture: ScheduledFuture<*>? = null
+    @Volatile private var virtualStageLabel: String = "Virtual Hand (Demo)"
     @Volatile private var closedEngine: Boolean = false
     @Volatile private var lastLiveTimestampMs: Long = 0L
     private var reusableBitmap: Bitmap? = null
@@ -195,9 +206,76 @@ class GestureEngine(
     }
 
     fun isClosedEngine(): Boolean = closedEngine
-    fun isCameraRunning(): Boolean = cameraRunning
-    fun isFrontCamera(): Boolean = lastSelectedIsFront
-    fun currentCameraLabel(): String = currentCamera.label
+    fun isCameraRunning(): Boolean = cameraRunning || virtualHandEnabled
+    fun isFrontCamera(): Boolean = if (virtualHandEnabled) false else lastSelectedIsFront
+    fun currentCameraLabel(): String = if (virtualHandEnabled) virtualStageLabel else currentCamera.label
+
+    fun setVirtualHandEnabled(enabled: Boolean) {
+        if (closedEngine) return
+        if (enabled == virtualHandEnabled) return
+        virtualHandEnabled = enabled
+        if (enabled) {
+            stopPhysicalCameraOnly()
+            aiEnabled = true
+            mouseEnabled = true
+            hasPalmAnchor = false
+            virtualSimulator.reset(SystemClock.uptimeMillis())
+            val sched = virtualScheduler ?: Executors.newSingleThreadScheduledExecutor().also { virtualScheduler = it }
+            virtualFuture?.cancel(false)
+            listener.onCameraStateChanged(true, "Virtual Hand (Demo)", null)
+            virtualFuture = sched.scheduleAtFixedRate({
+                if (closedEngine || !virtualHandEnabled) return@scheduleAtFixedRate
+                try {
+                    submitVirtualHandFrame()
+                } catch (_: Throwable) {
+                }
+            }, 0L, 45L, TimeUnit.MILLISECONDS)
+        } else {
+            virtualFuture?.cancel(false)
+            virtualFuture = null
+            latestVirtualBitmap = null
+            hasPalmAnchor = false
+            listener.onCameraStateChanged(cameraRunning, currentCamera.label, null)
+        }
+    }
+
+    private fun stopPhysicalCameraOnly() {
+        cameraRunning = false
+        boundPreview = null
+        boundAnalysis = null
+        try {
+            cameraProvider?.unbindAll()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun submitVirtualHandFrame() {
+        if (closedEngine || !virtualHandEnabled || !aiEnabled) return
+        val now = SystemClock.uptimeMillis()
+        val fpsCap = targetFps
+        if (fpsCap > 0) {
+            val minIntervalMs = (1000L / fpsCap).coerceAtLeast(33L)
+            if (now - lastFrameSubmittedAt < minIntervalMs) return
+            lastFrameSubmittedAt = now
+        }
+        val (bmp, stage) = virtualSimulator.renderFrame(now)
+        virtualStageLabel = stage
+        latestFrameWidth = bmp.width
+        latestFrameHeight = bmp.height
+        val snapshot = bmp.copy(Bitmap.Config.ARGB_8888, false)
+        latestVirtualBitmap = snapshot
+        val mpImage = BitmapImageBuilder(snapshot).build()
+        val opts = ImageProcessingOptions.builder().setRotationDegrees(0).build()
+        synchronized(recognizerLock) {
+            if (closedEngine || !virtualHandEnabled) return
+            val rec = recognizer ?: if (ensureRecognizer()) recognizer else null
+            if (rec == null) return
+            val rawNow = SystemClock.uptimeMillis()
+            val monoTs = if (rawNow <= lastLiveTimestampMs) lastLiveTimestampMs + 1L else rawNow
+            lastLiveTimestampMs = monoTs
+            rec.recognizeAsync(mpImage, opts, monoTs)
+        }
+    }
 
     fun cycleTargetFps(): Int {
         targetFps = when (targetFps) {
@@ -264,6 +342,12 @@ class GestureEngine(
 
     fun startCamera(lifecycleOwner: LifecycleOwner, previewView: PreviewView) {
         if (closedEngine || analysisExecutor.isShutdown) return
+        if (virtualHandEnabled) {
+            virtualHandEnabled = false
+            virtualFuture?.cancel(false)
+            virtualFuture = null
+            latestVirtualBitmap = null
+        }
         lastPreviewRef = java.lang.ref.WeakReference(previewView)
         if (!displayListenerRegistered) {
             displayManager = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
@@ -330,6 +414,10 @@ class GestureEngine(
     }
 
     fun stopCamera() {
+        virtualHandEnabled = false
+        virtualFuture?.cancel(false)
+        virtualFuture = null
+        latestVirtualBitmap = null
         cameraRunning = false
         boundPreview = null
         boundAnalysis = null
@@ -346,6 +434,8 @@ class GestureEngine(
     fun close() {
         closedEngine = true
         stopCamera()
+        virtualScheduler?.shutdownNow()
+        virtualScheduler = null
         if (displayListenerRegistered) {
             try {
                 displayManager?.unregisterDisplayListener(displayListener)
@@ -514,12 +604,12 @@ class GestureEngine(
                 // Palm-center anchor (0, 5, 9, 13, 17) matches Desktop so finger clicks/gestures never pull aim
                 val palmXRaw = (smoothed[0].first + smoothed[5].first + smoothed[9].first + smoothed[13].first + smoothed[17].first) / 5f
                 val palmYRaw = (smoothed[0].second + smoothed[5].second + smoothed[9].second + smoothed[13].second + smoothed[17].second) / 5f
-                val mirror = lastSelectedIsFront && mirrorPreview
+                val mirror = isFrontCamera() && mirrorPreview
                 val rawX = if (mirror) 1f - palmXRaw else palmXRaw
-                val canMovePointing = (gesture == "POINTING" && !isPinchingNow)
-                val alpha = (1f - smoothing).coerceIn(0.24f, 0.88f)
+                val canMovePointing = (!isPinchingNow && (gesture == "POINTING" || gesture == "UNKNOWN"))
+                val alpha = (1f - smoothing).coerceIn(0.26f, 0.90f)
 
-                if (!hasPalmAnchor || (now - lastAnchorAt) > 360L) {
+                if (!hasPalmAnchor || (now - lastAnchorAt) > 1500L) {
                     lastAnchorPalmX = rawX
                     lastAnchorPalmY = palmYRaw
                     lastAnchorAt = now
@@ -527,7 +617,7 @@ class GestureEngine(
                     targetCursorX = smoothCursorX
                     targetCursorY = smoothCursorY
                 } else {
-                    val dtSec = ((now - lastAnchorAt).coerceIn(12L, 120L)) / 1000f
+                    val dtSec = ((now - lastAnchorAt).coerceIn(12L, 180L)) / 1000f
                     val rawDx = rawX - lastAnchorPalmX
                     val rawDy = palmYRaw - lastAnchorPalmY
                     lastAnchorPalmX = rawX
@@ -536,22 +626,22 @@ class GestureEngine(
 
                     if (canMovePointing) {
                         val mag = hypot(rawDx, rawDy)
-                        val deadzone = 0.0014f
+                        val deadzone = 0.0009f
                         if (mag > deadzone) {
                             val scale = (mag - deadzone) / mag
                             val effDx = rawDx * scale
                             val effDy = rawDy * scale
                             val speedNorm = hypot(effDx, effDy) / dtSec
                             var curve = when {
-                                speedNorm <= 0.14f -> 0.66f + 0.34f * (speedNorm / 0.14f)
-                                speedNorm <= 0.65f -> 1.0f + 0.25f * ((speedNorm - 0.14f) / 0.51f)
-                                else -> (1.25f + 0.40f * ((speedNorm - 0.65f) / 0.70f).coerceAtMost(1.0f)).coerceAtMost(1.65f)
+                                speedNorm <= 0.14f -> 0.72f + 0.28f * (speedNorm / 0.14f)
+                                speedNorm <= 0.65f -> 1.0f + 0.28f * ((speedNorm - 0.14f) / 0.51f)
+                                else -> (1.28f + 0.42f * ((speedNorm - 0.65f) / 0.70f).coerceAtMost(1.0f)).coerceAtMost(1.70f)
                             }
                             if (pinchRatio <= 0.56f && prevPinchRatio.isFinite() && pinchRatio < prevPinchRatio - 0.015f) {
                                 curve *= 0.28f
                             }
-                            targetCursorX = (targetCursorX + effDx * sensitivity * 1.45f * curve).coerceIn(0.008f, 0.992f)
-                            targetCursorY = (targetCursorY + effDy * sensitivity * 1.55f * curve).coerceIn(0.008f, 0.992f)
+                            targetCursorX = (targetCursorX + effDx * sensitivity * 1.85f * curve).coerceIn(0.008f, 0.992f)
+                            targetCursorY = (targetCursorY + effDy * sensitivity * 1.95f * curve).coerceIn(0.008f, 0.992f)
                         }
                         smoothCursorX += (targetCursorX - smoothCursorX) * alpha
                         smoothCursorY += (targetCursorY - smoothCursorY) * alpha
@@ -760,6 +850,8 @@ class GestureEngine(
         pipIdx: Int,
         dipIdx: Int,
         tipIdx: Int,
+        minCos: Float = 0.28f,
+        minTipFactor: Float = 1.04f,
     ): Boolean {
         val wrist = lms[0]
         val mcp = lms[mcpIdx]
@@ -786,7 +878,7 @@ class GestureEngine(
                 (pip.y() - wrist.y()) * (pip.y() - wrist.y()) +
                 (pip.z() - wrist.z()) * (pip.z() - wrist.z())
         )
-        return dTip > dPip * 1.04f && cosStraight > 0.28f
+        return dTip > dPip * minTipFactor && cosStraight > minCos
     }
 
     private fun pointSegDist2D(
@@ -824,10 +916,10 @@ class GestureEngine(
         lms: List<NormalizedLandmark>,
         cannedName: String,
     ): Triple<String, String, Float> {
-        val indexUp = isFingerExtended3D(lms, 5, 6, 7, 8)
-        val middleUp = isFingerExtended3D(lms, 9, 10, 11, 12)
-        val ringUp = isFingerExtended3D(lms, 13, 14, 15, 16)
-        val pinkyUp = isFingerExtended3D(lms, 17, 18, 19, 20)
+        val indexUp = isFingerExtended3D(lms, 5, 6, 7, 8, minCos = 0.24f, minTipFactor = 1.03f)
+        val middleUp = isFingerExtended3D(lms, 9, 10, 11, 12, minCos = 0.38f, minTipFactor = 1.08f)
+        val ringUp = isFingerExtended3D(lms, 13, 14, 15, 16, minCos = 0.38f, minTipFactor = 1.08f)
+        val pinkyUp = isFingerExtended3D(lms, 17, 18, 19, 20, minCos = 0.36f, minTipFactor = 1.07f)
         val palmWidth3d = kotlin.math.sqrt(
             (lms[5].x() - lms[17].x()) * (lms[5].x() - lms[17].x()) +
                 (lms[5].y() - lms[17].y()) * (lms[5].y() - lms[17].y()) +

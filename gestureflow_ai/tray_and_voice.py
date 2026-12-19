@@ -1466,9 +1466,9 @@ class TrayVoiceController:
                             continue
 
                         rms_cmd = compute_rms_level(chunk)
-                        if rms_cmd >= 0.015:
-                            cmd_speech_hold_until = now + 0.42
-                        cmd_chunk = chunk if (rms_cmd >= 0.013 or now <= cmd_speech_hold_until) else (b"\x00" * len(chunk))
+                        if rms_cmd >= 0.008:
+                            cmd_speech_hold_until = now + 0.60
+                        cmd_chunk = chunk if (rms_cmd >= 0.007 or now <= cmd_speech_hold_until) else (b"\x00" * len(chunk))
 
                         is_final = bool(cmd_rec.AcceptWaveform(cmd_chunk))
                         spoken_clean = ""
@@ -1495,12 +1495,15 @@ class TrayVoiceController:
                                         is_final = True
                                         last_cmd_reset_at = now
                                 elif (now - cmd_partial_changed_at) >= 2.1:
-                                    # Unstick incomplete prefix partials ("open", "start", "switch on")
-                                    # that otherwise keep KaldiRecognizer wedged across future commands.
-                                    _ = cmd_rec.FinalResult()
+                                    # Flush incomplete prefix partial cleanly rather than discarding a completed spoken word.
+                                    fin_res = json.loads(cmd_rec.FinalResult() or "{}")
                                     cmd_rec.Reset()
                                     cmd_last_partial = ""
                                     last_cmd_reset_at = now
+                                    flushed_clean, flushed_conf = _extract_result_text_and_conf(fin_res)
+                                    if flushed_clean:
+                                        spoken_clean, avg_conf = flushed_clean, flushed_conf
+                                        is_final = True
                             elif cmd_last_partial and (now - cmd_partial_changed_at) >= 1.25:
                                 cmd_rec.Reset()
                                 cmd_last_partial = ""
@@ -1517,15 +1520,15 @@ class TrayVoiceController:
                         word_cnt = len(spoken_clean.split())
                         pre_action = parse_voice_phrase(spoken_clean, confidence=1.0, min_confidence=0.1)
                         if pre_action in ("mini", "hide", "exit"):
-                            min_conf = 0.80 if word_cnt == 1 else 0.66
+                            min_conf = 0.74 if word_cnt == 1 else 0.60
                         elif spoken_clean in _HIGH_CONF_SINGLE_WORDS:
-                            min_conf = 0.78
+                            min_conf = 0.66
                         elif spoken_clean in _ambiguous_complete_prefixes:
-                            min_conf = 0.64
+                            min_conf = 0.54
                         elif word_cnt == 1:
-                            min_conf = 0.60
+                            min_conf = 0.48
                         else:
-                            min_conf = 0.46
+                            min_conf = 0.38
 
                         action = parse_voice_phrase(spoken_clean, confidence=avg_conf, min_confidence=min_conf)
                         if action is None:
