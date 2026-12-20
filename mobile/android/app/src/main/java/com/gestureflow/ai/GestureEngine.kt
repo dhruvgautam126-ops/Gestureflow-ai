@@ -32,9 +32,6 @@ import com.google.mediapipe.tasks.vision.gesturerecognizer.GestureRecognizerResu
 import java.nio.ByteBuffer
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
-import java.util.concurrent.ScheduledExecutorService
-import java.util.concurrent.ScheduledFuture
-import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import kotlin.math.hypot
 
@@ -81,10 +78,6 @@ class GestureEngine(
     @Volatile var mouseEnabled: Boolean = false
     @Volatile var mirrorPreview: Boolean = true
     @Volatile var targetFps: Int = 30            // 15, 30, 60, or 0 (Max)
-    @Volatile var virtualHandEnabled: Boolean = false
-        private set
-    @Volatile var latestVirtualBitmap: Bitmap? = null
-        private set
     @Volatile private var lastFrameSubmittedAt: Long = 0L
 
     @Volatile var sensitivity: Float = 1.35f     // 0.7 .. 2.5
@@ -113,10 +106,6 @@ class GestureEngine(
     private var recognizer: GestureRecognizer? = null
     private val recognizerLock = Any()
     private val analysisExecutor: ExecutorService = Executors.newSingleThreadExecutor()
-    private val virtualSimulator = VirtualHandSimulator()
-    private var virtualScheduler: ScheduledExecutorService? = null
-    private var virtualFuture: ScheduledFuture<*>? = null
-    @Volatile private var virtualStageLabel: String = "Virtual Hand (Demo)"
     @Volatile private var closedEngine: Boolean = false
     @Volatile private var lastLiveTimestampMs: Long = 0L
     private var reusableBitmap: Bitmap? = null
@@ -206,76 +195,9 @@ class GestureEngine(
     }
 
     fun isClosedEngine(): Boolean = closedEngine
-    fun isCameraRunning(): Boolean = cameraRunning || virtualHandEnabled
-    fun isFrontCamera(): Boolean = if (virtualHandEnabled) false else lastSelectedIsFront
-    fun currentCameraLabel(): String = if (virtualHandEnabled) virtualStageLabel else currentCamera.label
-
-    fun setVirtualHandEnabled(enabled: Boolean) {
-        if (closedEngine) return
-        if (enabled == virtualHandEnabled) return
-        virtualHandEnabled = enabled
-        if (enabled) {
-            stopPhysicalCameraOnly()
-            aiEnabled = true
-            mouseEnabled = true
-            hasPalmAnchor = false
-            virtualSimulator.reset(SystemClock.uptimeMillis())
-            val sched = virtualScheduler ?: Executors.newSingleThreadScheduledExecutor().also { virtualScheduler = it }
-            virtualFuture?.cancel(false)
-            listener.onCameraStateChanged(true, "Virtual Hand (Demo)", null)
-            virtualFuture = sched.scheduleAtFixedRate({
-                if (closedEngine || !virtualHandEnabled) return@scheduleAtFixedRate
-                try {
-                    submitVirtualHandFrame()
-                } catch (_: Throwable) {
-                }
-            }, 0L, 45L, TimeUnit.MILLISECONDS)
-        } else {
-            virtualFuture?.cancel(false)
-            virtualFuture = null
-            latestVirtualBitmap = null
-            hasPalmAnchor = false
-            listener.onCameraStateChanged(cameraRunning, currentCamera.label, null)
-        }
-    }
-
-    private fun stopPhysicalCameraOnly() {
-        cameraRunning = false
-        boundPreview = null
-        boundAnalysis = null
-        try {
-            cameraProvider?.unbindAll()
-        } catch (_: Exception) {
-        }
-    }
-
-    private fun submitVirtualHandFrame() {
-        if (closedEngine || !virtualHandEnabled || !aiEnabled) return
-        val now = SystemClock.uptimeMillis()
-        val fpsCap = targetFps
-        if (fpsCap > 0) {
-            val minIntervalMs = (1000L / fpsCap).coerceAtLeast(33L)
-            if (now - lastFrameSubmittedAt < minIntervalMs) return
-            lastFrameSubmittedAt = now
-        }
-        val (bmp, stage) = virtualSimulator.renderFrame(now)
-        virtualStageLabel = stage
-        latestFrameWidth = bmp.width
-        latestFrameHeight = bmp.height
-        val snapshot = bmp.copy(Bitmap.Config.ARGB_8888, false)
-        latestVirtualBitmap = snapshot
-        val mpImage = BitmapImageBuilder(snapshot).build()
-        val opts = ImageProcessingOptions.builder().setRotationDegrees(0).build()
-        synchronized(recognizerLock) {
-            if (closedEngine || !virtualHandEnabled) return
-            val rec = recognizer ?: if (ensureRecognizer()) recognizer else null
-            if (rec == null) return
-            val rawNow = SystemClock.uptimeMillis()
-            val monoTs = if (rawNow <= lastLiveTimestampMs) lastLiveTimestampMs + 1L else rawNow
-            lastLiveTimestampMs = monoTs
-            rec.recognizeAsync(mpImage, opts, monoTs)
-        }
-    }
+    fun isCameraRunning(): Boolean = cameraRunning
+    fun isFrontCamera(): Boolean = lastSelectedIsFront
+    fun currentCameraLabel(): String = currentCamera.label
 
     fun cycleTargetFps(): Int {
         targetFps = when (targetFps) {
@@ -297,9 +219,9 @@ class GestureEngine(
                 .setBaseOptions(baseOptions)
                 .setRunningMode(RunningMode.LIVE_STREAM)
                 .setNumHands(2)
-                .setMinHandDetectionConfidence(0.36f)
-                .setMinHandPresenceConfidence(0.36f)
-                .setMinTrackingConfidence(0.36f)
+                .setMinHandDetectionConfidence(0.45f)
+                .setMinHandPresenceConfidence(0.45f)
+                .setMinTrackingConfidence(0.45f)
                 .setResultListener { result, _ -> handleRecognizerResult(result) }
                 .setErrorListener { err ->
                     listener.onCameraStateChanged(cameraRunning, currentCamera.label, "AI: ${err.message}")
@@ -342,12 +264,6 @@ class GestureEngine(
 
     fun startCamera(lifecycleOwner: LifecycleOwner, previewView: PreviewView) {
         if (closedEngine || analysisExecutor.isShutdown) return
-        if (virtualHandEnabled) {
-            virtualHandEnabled = false
-            virtualFuture?.cancel(false)
-            virtualFuture = null
-            latestVirtualBitmap = null
-        }
         lastPreviewRef = java.lang.ref.WeakReference(previewView)
         if (!displayListenerRegistered) {
             displayManager = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
@@ -414,10 +330,6 @@ class GestureEngine(
     }
 
     fun stopCamera() {
-        virtualHandEnabled = false
-        virtualFuture?.cancel(false)
-        virtualFuture = null
-        latestVirtualBitmap = null
         cameraRunning = false
         boundPreview = null
         boundAnalysis = null
@@ -434,8 +346,6 @@ class GestureEngine(
     fun close() {
         closedEngine = true
         stopCamera()
-        virtualScheduler?.shutdownNow()
-        virtualScheduler = null
         if (displayListenerRegistered) {
             try {
                 displayManager?.unregisterDisplayListener(displayListener)

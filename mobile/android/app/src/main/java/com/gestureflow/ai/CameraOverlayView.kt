@@ -1,7 +1,6 @@
 package com.gestureflow.ai
 
 import android.content.Context
-import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -27,9 +26,6 @@ class CameraOverlayView(context: Context) : View(context) {
     private var mirrorX: Boolean = true
     private var srcWidth: Float = 480f
     private var srcHeight: Float = 640f
-    private var virtualFrameBitmap: Bitmap? = null
-    private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private val dstRect = RectF()
 
     private val bonePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = MonochromeTheme.CYAN_ACCENT
@@ -98,13 +94,11 @@ class CameraOverlayView(context: Context) : View(context) {
         mirrorHorizontally: Boolean,
         frameWidth: Int = 480,
         frameHeight: Int = 640,
-        virtualBitmap: Bitmap? = null,
     ) {
         this.hands = hands
         this.badgeText = badge
         this.badgeColor = badgeAccent
         this.mirrorX = mirrorHorizontally
-        this.virtualFrameBitmap = virtualBitmap
         if (frameWidth > 0 && frameHeight > 0) {
             this.srcWidth = frameWidth.toFloat()
             this.srcHeight = frameHeight.toFloat()
@@ -123,20 +117,6 @@ class CameraOverlayView(context: Context) : View(context) {
         val dispH = srcHeight.coerceAtLeast(1f) * scale
         val offX = (w - dispW) * 0.5f
         val offY = (h - dispH) * 0.5f
-
-        virtualFrameBitmap?.let { bmp ->
-            if (!bmp.isRecycled) {
-                dstRect.set(offX, offY, offX + dispW, offY + dispH)
-                if (mirrorX) {
-                    canvas.save()
-                    canvas.scale(-1f, 1f, w * 0.5f, h * 0.5f)
-                    canvas.drawBitmap(bmp, null, dstRect, bitmapPaint)
-                    canvas.restore()
-                } else {
-                    canvas.drawBitmap(bmp, null, dstRect, bitmapPaint)
-                }
-            }
-        }
 
         for (hand in hands) {
             val pts = hand.points

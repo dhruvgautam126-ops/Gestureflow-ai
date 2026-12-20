@@ -653,7 +653,7 @@ class BackgroundCursorService : Service(), LifecycleOwner, GestureFlowRuntime.Cl
             miniPreviewView?.let { pv -> if (pv.scaleX != wantScaleX) pv.scaleX = wantScaleX }
             val badge = if (hands.isEmpty()) actionLabel else "$primaryGesture · $actionLabel"
             val accent = if (hands.isEmpty()) MonochromeTheme.INK_MUTED else MonochromeTheme.CYAN_ACCENT
-            miniOverlayView?.updateFrame(hands, badge, accent, mirrorHoriz, frameWidth, frameHeight, ge.latestVirtualBitmap)
+            miniOverlayView?.updateFrame(hands, badge, accent, mirrorHoriz, frameWidth, frameHeight)
             miniCaptionLbl?.apply {
                 text = badge
                 setTextColor(if (GestureFlowRuntime.latestCaptionPicked) MonochromeTheme.EMERALD else accent)

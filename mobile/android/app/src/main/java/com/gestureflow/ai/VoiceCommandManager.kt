@@ -115,7 +115,6 @@ class VoiceCommandManager(
         "display", "open display", "display guide", "show guide", "open guide",
         "repository", "repositories", "open repositories", "open repository",
         "open gestures", "show gestures", "open share drop", "open share", "open tune", "open settings", "open specs", "open privacy", "show privacy",
-        "virtual hand on", "virtual hand off", "start virtual hand", "stop virtual hand",
         "exit", "exit gesture flow", "exit app", "quit gesture flow",
         "[unk]",
     )
@@ -1256,10 +1255,6 @@ class VoiceCommandManager(
             }
             if (words.any { it in setOf("expand", "expanded", "maximize", "maximise") }) return "expand"
 
-            if (words.contains("virtual") && words.contains("hand")) {
-                if (words.any { it in setOf("off", "stop", "disable") }) return "virtual_hand_off"
-                return "virtual_hand_on"
-            }
             if (words.contains("display") || words.contains("guide")) return "guide_open"
             if (words.any { it in setOf("repository", "repositories", "repo") }) return "repo_open"
             val hasOpenOrShow = words.contains("open") || words.contains("show")
