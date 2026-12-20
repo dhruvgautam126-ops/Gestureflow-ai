@@ -132,12 +132,15 @@ object GestureFlowRuntime : GestureEngine.Listener, VoiceCommandManager.Listener
 
     fun bindCameraTo(owner: LifecycleOwner, previewView: PreviewView) {
         if (!miniModeActive && !allowBackgroundCamera && owner is BackgroundCursorService) return
-        gestureEngine?.startCamera(owner, previewView)
+        val ge = gestureEngine ?: return
+        if (ge.virtualHandEnabled) return
+        ge.startCamera(owner, previewView)
     }
 
     fun lockCameraForBackground() {
         allowBackgroundCamera = false
         val ge = gestureEngine ?: return
+        if (ge.virtualHandEnabled) return
         if (ge.isCameraRunning()) {
             resumeCameraOnForeground = true
             ge.stopCamera()

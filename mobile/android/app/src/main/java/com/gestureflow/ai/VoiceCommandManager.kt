@@ -1150,6 +1150,9 @@ class VoiceCommandManager(
         fun normalizeVoicePhrase(phrase: String): String {
             var s = phrase.lowercase(Locale.US).replace(Regex("[^a-z0-9\\s]+"), " ")
             s = s.replace(Regex("\\s+"), " ").trim()
+            if (s.startsWith("Listening (", ignoreCase = true) || s.startsWith("Listening Offline (", ignoreCase = true)) {
+                return ""
+            }
             s = s.replace(Regex("\\b(?:hinglish|hindi\\s+plus\\s+english|hindi\\s+and\\s+english)\\b"), "hindi english")
             s = s.replace(Regex("\\b(?:gesture\\s*flow|just\\s*a\\s*flow|just\\s*airflow|jest\\s*airflow)\\b"), "gestureflow")
             s = s.replace(Regex("\\bfullscreen\\b"), "full screen")
@@ -1337,6 +1340,9 @@ class VoiceCommandManager(
                 s = s.replace(Regex("[\\s,.:;-]+(?:the\\s+clause|a\\s+clause|clause)[.!?]*$", RegexOption.IGNORE_CASE), "").trim()
             }
             s = s.replace(Regex("\\s+"), " ").trim()
+            if (s.startsWith("Listening (", ignoreCase = true) || s.startsWith("Listening Offline (", ignoreCase = true)) {
+                return ""
+            }
             if (s.isNotEmpty() && s[0] in 'a'..'z') {
                 s = s[0].uppercaseChar() + s.substring(1)
             }

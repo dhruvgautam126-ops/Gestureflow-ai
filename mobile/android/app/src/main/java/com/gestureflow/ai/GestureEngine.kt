@@ -297,9 +297,9 @@ class GestureEngine(
                 .setBaseOptions(baseOptions)
                 .setRunningMode(RunningMode.LIVE_STREAM)
                 .setNumHands(2)
-                .setMinHandDetectionConfidence(0.48f)
-                .setMinHandPresenceConfidence(0.48f)
-                .setMinTrackingConfidence(0.48f)
+                .setMinHandDetectionConfidence(0.36f)
+                .setMinHandPresenceConfidence(0.36f)
+                .setMinTrackingConfidence(0.36f)
                 .setResultListener { result, _ -> handleRecognizerResult(result) }
                 .setErrorListener { err ->
                     listener.onCameraStateChanged(cameraRunning, currentCamera.label, "AI: ${err.message}")
