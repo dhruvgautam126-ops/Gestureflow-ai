@@ -1,6 +1,7 @@
 package com.gestureflow.ai
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -21,6 +22,9 @@ class CameraOverlayView(context: Context) : View(context) {
     )
 
     private var hands: List<HandRenderState> = emptyList()
+    private var fallbackBitmap: Bitmap? = null
+    private val frameDestRect = RectF()
+    private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private var badgeText: String = "Standby · Turn camera on"
     private var badgeColor: Int = MonochromeTheme.INK_MUTED
     private var mirrorX: Boolean = true
@@ -94,11 +98,13 @@ class CameraOverlayView(context: Context) : View(context) {
         mirrorHorizontally: Boolean,
         frameWidth: Int = 480,
         frameHeight: Int = 640,
+        fallbackFrame: Bitmap? = null,
     ) {
         this.hands = hands
         this.badgeText = badge
         this.badgeColor = badgeAccent
         this.mirrorX = mirrorHorizontally
+        this.fallbackBitmap = fallbackFrame
         if (frameWidth > 0 && frameHeight > 0) {
             this.srcWidth = frameWidth.toFloat()
             this.srcHeight = frameHeight.toFloat()
@@ -117,6 +123,24 @@ class CameraOverlayView(context: Context) : View(context) {
         val dispH = srcHeight.coerceAtLeast(1f) * scale
         val offX = (w - dispW) * 0.5f
         val offY = (h - dispH) * 0.5f
+
+        // Emulator/BlueStacks software fallback when PreviewView GL surface renders black
+        val bmp = fallbackBitmap
+        if (bmp != null && !bmp.isRecycled) {
+            try {
+                frameDestRect.set(offX, offY, offX + dispW, offY + dispH)
+                if (mirrorX) {
+                    canvas.save()
+                    canvas.translate(w, 0f)
+                    canvas.scale(-1f, 1f)
+                    canvas.drawBitmap(bmp, null, frameDestRect, bitmapPaint)
+                    canvas.restore()
+                } else {
+                    canvas.drawBitmap(bmp, null, frameDestRect, bitmapPaint)
+                }
+            } catch (_: Throwable) {
+            }
+        }
 
         for (hand in hands) {
             val pts = hand.points

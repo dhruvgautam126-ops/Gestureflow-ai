@@ -3012,7 +3012,7 @@ def main(*, start_in_tray: bool = False) -> None:
         if sys.platform == "win32" and ico_path.is_file():
             root.iconbitmap(default=str(ico_path))
         if png_path.is_file():
-            icon_img = ImageTk.PhotoImage(Image.open(png_path))
+            icon_img = ImageTk.PhotoImage(Image.open(png_path), master=root)
             root._app_icon_photo = icon_img  # Keep reference alive
             root.iconphoto(True, icon_img)
     except Exception:

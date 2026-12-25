@@ -8,6 +8,7 @@ import android.graphics.Matrix
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.hardware.display.DisplayManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -90,7 +91,21 @@ class GestureEngine(
         }
     }
 
+    private val isEmulator: Boolean = run {
+        val fp = (Build.FINGERPRINT ?: "").lowercase()
+        val model = (Build.MODEL ?: "").lowercase()
+        val manu = (Build.MANUFACTURER ?: "").lowercase()
+        val prod = (Build.PRODUCT ?: "").lowercase()
+        val hw = (Build.HARDWARE ?: "").lowercase()
+        fp.contains("generic") || fp.contains("emulator") || fp.contains("vbox") ||
+            model.contains("emulator") || model.contains("bluestacks") || model.contains("sdk_gphone") ||
+            manu.contains("bluestacks") || manu.contains("genymotion") ||
+            prod.contains("sdk") || prod.contains("vbox") || prod.contains("bst") ||
+            hw.contains("goldfish") || hw.contains("ranchu") || hw.contains("vbox") || hw.contains("bst")
+    }
+
     @Volatile var aiEnabled: Boolean = true
+    @Volatile var latestFallbackFrame: Bitmap? = null
     @Volatile var mouseEnabled: Boolean = false
     @Volatile var mirrorPreview: Boolean = true
     @Volatile var targetFps: Int = if (isLowRamProfile) 15 else 30 // 15 on 2-4 GB RAM devices, 30 default
@@ -357,6 +372,8 @@ class GestureEngine(
 
     fun stopCamera() {
         cameraRunning = false
+        inferenceInFlight = false
+        latestFallbackFrame = null
         boundPreview = null
         boundAnalysis = null
         try {
@@ -409,6 +426,9 @@ class GestureEngine(
             latestFrameWidth = upright.width
             latestFrameHeight = upright.height
             val snapshot = upright.copy(Bitmap.Config.ARGB_8888, false)
+            if (isEmulator) {
+                latestFallbackFrame = snapshot
+            }
             val mpImage = BitmapImageBuilder(snapshot).build()
             val opts = ImageProcessingOptions.builder()
                 .setRotationDegrees(0)

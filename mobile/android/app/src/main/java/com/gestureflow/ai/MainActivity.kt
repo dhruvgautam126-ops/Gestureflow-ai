@@ -1692,7 +1692,15 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
                 previewView.scaleX = wantScaleX
             }
 
-            overlayView.updateFrame(hands, badge, badgeColor, mirrorHoriz, frameWidth, frameHeight)
+            overlayView.updateFrame(
+                hands,
+                badge,
+                badgeColor,
+                mirrorHoriz,
+                frameWidth,
+                frameHeight,
+                fallbackFrame = gestureEngine.latestFallbackFrame,
+            )
 
             if (airGrabManager.bridgeConnected && hands.isNotEmpty()) {
                 airGrabManager.sendBridgeLandmarks(hands[0].points, primaryGesture, mirrorHoriz)

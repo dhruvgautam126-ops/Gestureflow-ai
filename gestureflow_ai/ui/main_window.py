@@ -758,7 +758,7 @@ class MainWindow(ttk.Frame):
         size = self._preview_size()
         if self._placeholder is None or self._placeholder_size != size:
             image = _placeholder_image(size[0], size[1])
-            self._placeholder = ImageTk.PhotoImage(image)
+            self._placeholder = ImageTk.PhotoImage(image, master=self)
             self._placeholder_size = size
         if self._photo is not self._placeholder or self._photo_target is not target:
             target.configure(image=self._placeholder)
@@ -826,7 +826,7 @@ class MainWindow(ttk.Frame):
             or self._photo_size != size
             or self._photo_target is not target
         ):
-            self._photo = ImageTk.PhotoImage(fitted)
+            self._photo = ImageTk.PhotoImage(fitted, master=self)
             target.configure(image=self._photo)
             self._photo_size = size
             self._photo_target = target

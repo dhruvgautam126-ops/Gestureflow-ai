@@ -1127,7 +1127,7 @@ class GestureCaptionOverlay:
                     img = self._render_capsule_rgba(
                         primary, secondary, border_rgb, dot_rgb, picked_fresh, flow_bucket
                     )
-                    self._photo = ImageTk.PhotoImage(img)
+                    self._photo = ImageTk.PhotoImage(img, master=self._window)
                     self._canvas.delete("all")
                     self._canvas.create_image(0, 0, anchor="nw", image=self._photo)
                 except tk.TclError:
@@ -1444,7 +1444,7 @@ class WisprWaveformOverlay:
                     pass
         elif self._window is not None and self._canvas is not None:
             try:
-                self._photo = ImageTk.PhotoImage(img)
+                self._photo = ImageTk.PhotoImage(img, master=self._window)
                 self._canvas.delete("all")
                 self._canvas.create_image(0, 0, anchor="nw", image=self._photo)
                 if not self.visible:
