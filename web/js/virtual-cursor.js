@@ -66,17 +66,28 @@ class VirtualCursor {
     this.lastHitTestAt = 0;
     this.clickFlashTimer = null;
 
-    // Ripple canvas
+    // Ripple canvas + silky white-circle cursor trail
     this.canvas = document.getElementById("water-ripples-canvas");
     this.ctx = this.canvas ? this.canvas.getContext("2d") : null;
     this.ripples = [];
+    this.trailDots = [];
     this.hadRipples = false;
     this.lastWakeAt = 0;
+    this.lastTrailAt = 0;
+    this.lastTrailX = this.x;
+    this.lastTrailY = this.y;
+    this.whiteDotEl = document.getElementById("white-dot-cursor");
+    this.dotX = window.innerWidth / 2;
+    this.dotY = window.innerHeight / 2;
+    this.dotTargetX = this.dotX;
+    this.dotTargetY = this.dotY;
+    this.dotActive = false;
     this.lastFrameTime = performance.now();
 
     this.initRipples();
     this.initMousePresenceDetection();
     this.initMobileTouchPointer();
+    this.initWhiteDotTrail();
 
     this.update = this.update.bind(this);
     this._rafId = 0;
@@ -554,6 +565,69 @@ class VirtualCursor {
     }
   }
 
+  initWhiteDotTrail() {
+    const moveDot = (x, y) => {
+      if (window.handTrackingActive) {
+        if (this.whiteDotEl) this.whiteDotEl.classList.add("hidden");
+        return;
+      }
+      if (!this.dotActive) {
+        this.dotX = x;
+        this.dotY = y;
+        this.lastTrailX = x;
+        this.lastTrailY = y;
+        this.dotActive = true;
+      }
+      this.dotTargetX = x;
+      this.dotTargetY = y;
+      if (this.whiteDotEl) {
+        this.whiteDotEl.classList.remove("hidden");
+      }
+      const dist = Math.hypot(x - this.lastTrailX, y - this.lastTrailY);
+      if (dist >= 4) {
+        this.spawnTrailDot(x, y, dist);
+        this.lastTrailX = x;
+        this.lastTrailY = y;
+      }
+      this._ensureLoop();
+    };
+
+    window.addEventListener(
+      "pointermove",
+      (e) => {
+        if (e && typeof e.clientX === "number") moveDot(e.clientX, e.clientY);
+      },
+      { passive: true }
+    );
+    window.addEventListener(
+      "touchmove",
+      (e) => {
+        if (e.touches && e.touches[0]) moveDot(e.touches[0].clientX, e.touches[0].clientY);
+      },
+      { passive: true }
+    );
+    document.addEventListener("mouseleave", () => {
+      if (this.whiteDotEl && !window.handTrackingActive) {
+        this.whiteDotEl.classList.add("hidden");
+      }
+    });
+  }
+
+  spawnTrailDot(x, y, speed = 6) {
+    if (!this.ctx) return;
+    const now = performance.now();
+    if (now - this.lastTrailAt < 10) return;
+    this.lastTrailAt = now;
+    if (this.trailDots.length >= 36) this.trailDots.shift();
+    this.trailDots.push({
+      x,
+      y,
+      radius: Math.min(5.5, 3.2 + speed * 0.04),
+      bornAt: now,
+      lifeMs: 240,
+    });
+  }
+
   createRipple(x, y, options = {}) {
     if (!this.ctx) return;
     this.ripples.push({
@@ -575,6 +649,17 @@ class VirtualCursor {
     const dt = Math.max(0.001, Math.min(0.05, (now - this.lastFrameTime) / 1000));
     this.lastFrameTime = now;
 
+    if (this.dotActive && !window.handTrackingActive) {
+      const dotAlpha = 1.0 - Math.exp(-32 * dt);
+      this.dotX += (this.dotTargetX - this.dotX) * dotAlpha;
+      this.dotY += (this.dotTargetY - this.dotY) * dotAlpha;
+      if (this.whiteDotEl) {
+        this.whiteDotEl.style.transform = `translate3d(${this.dotX.toFixed(1)}px, ${this.dotY.toFixed(1)}px, 0) translate(-50%, -50%)`;
+      }
+    } else if (this.whiteDotEl && window.handTrackingActive) {
+      this.whiteDotEl.classList.add("hidden");
+    }
+
     if (this.visible) {
       const alpha = 1.0 - Math.exp(-this.followRate * dt);
       const prevX = this.x;
@@ -583,6 +668,9 @@ class VirtualCursor {
       this.y += (this.targetY - this.y) * alpha;
 
       const frameSpeed = Math.hypot(this.x - prevX, this.y - prevY);
+      if (frameSpeed > 2.5) {
+        this.spawnTrailDot(this.x, this.y, frameSpeed);
+      }
 
       if (this.cursorEl) {
         // GPU-composited transform avoids triggering CSS layout reflow every frame
@@ -639,15 +727,16 @@ class VirtualCursor {
       }
     }
 
-    this.renderRipples();
-    if (this.visible || this.ripples.length > 0 || this.hadRipples) {
+    this.renderRipples(now);
+    const dotMoving = this.dotActive && Math.hypot(this.dotTargetX - this.dotX, this.dotTargetY - this.dotY) > 0.35;
+    if (this.visible || this.ripples.length > 0 || this.trailDots.length > 0 || this.hadRipples || dotMoving) {
       this._rafId = requestAnimationFrame(this.update);
     }
   }
 
-  renderRipples() {
+  renderRipples(now = performance.now()) {
     if (!this.ctx || !this.canvas) return;
-    if (this.ripples.length === 0) {
+    if (this.ripples.length === 0 && this.trailDots.length === 0) {
       if (this.hadRipples) {
         this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
         this.hadRipples = false;
@@ -657,6 +746,24 @@ class VirtualCursor {
     this.hadRipples = true;
 
     this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+
+    // Crisp brief white-circle cursor traces fading smoothly one after the next
+    for (let i = this.trailDots.length - 1; i >= 0; i--) {
+      const d = this.trailDots[i];
+      const age = now - d.bornAt;
+      if (age >= d.lifeMs) {
+        this.trailDots.splice(i, 1);
+        continue;
+      }
+      const p = age / d.lifeMs;
+      const r = d.radius * (1.0 + p * 0.55);
+      const alpha = (1.0 - p) * (1.0 - p) * 0.72;
+      this.ctx.beginPath();
+      this.ctx.arc(d.x, d.y, r, 0, Math.PI * 2);
+      this.ctx.fillStyle = "#ffffff";
+      this.ctx.globalAlpha = alpha;
+      this.ctx.fill();
+    }
 
     for (let i = this.ripples.length - 1; i >= 0; i--) {
       const r = this.ripples[i];

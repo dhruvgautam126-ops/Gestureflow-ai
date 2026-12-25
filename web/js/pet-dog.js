@@ -22,9 +22,9 @@ class PetDogCompanion {
     this.targetY = this.y;
 
     // Movement physics
-    this.size = 18; // ~18px (minor, half cursor size)
+    this.size = 24; // Crisp, clearly visible micro puppy mascot
     this.speed = 6.5;
-    this.stopRadius = 24;
+    this.stopRadius = 26;
     this.facingRight = true;
 
     // States: "FOLLOWING", "SITTING", "SLEEPING"
@@ -116,7 +116,7 @@ class PetDogCompanion {
   }
 
   updateSize(newSize) {
-    this.size = Math.max(12, Math.min(24, newSize));
+    this.size = Math.max(16, Math.min(32, newSize));
     this.container.style.width = `${this.size}px`;
     this.container.style.height = `${this.size}px`;
     const sprite = document.getElementById("dog-sprite");
@@ -128,6 +128,7 @@ class PetDogCompanion {
 
   update(timestamp) {
     requestAnimationFrame(this.update);
+    if (document.hidden) return;
 
     const time = timestamp * 0.001;
     this.breathePhase += 0.06;

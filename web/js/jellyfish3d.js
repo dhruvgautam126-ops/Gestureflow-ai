@@ -62,9 +62,26 @@ class Jellyfish3D {
     this.damping = 0.94;
     this.sensitivity = 0.0075;
 
-    // Swimming propulsion & depth drift
-    this.swimPhase = 0;
-    this.swimSpeed = 1.25;
+    // Swimming propulsion & fluid dynamics state
+    this.swimCycle = 0;       // 0..1 asymmetric jet-propulsion cycle
+    this.swimSpeed = 0.54;    // cycles/sec (~1.85s natural graceful stroke)
+    this.swimVelY = 0;        // vertical jet velocity
+    this.swimOffsetY = 0;     // buoyant vertical bob offset
+    this.driftX = 0;
+    this.driftZ = 0;
+    this.driftVelX = 0;
+    this.driftVelZ = 0;
+    this.bodyTiltX = 0;
+    this.bodyTiltZ = 0;
+    this.tiltVelX = 0;
+    this.tiltVelZ = 0;
+    this.prevBellY = 1.35;
+    this.prevBellX = 0;
+    this.prevBellZ = 0;
+    this.bellVelX = 0;
+    this.bellVelY = 0;
+    this.bellVelZ = 0;
+    this.contraction = 0;
     this.pulsePower = 0;
     this.modeTimer = 0;
     this.depthOffset = 0;
@@ -692,7 +709,8 @@ class Jellyfish3D {
   }
 
   triggerPropulsionPulse() {
-    this.pulsePower = 0.85;
+    this.pulsePower = Math.min(1.25, this.pulsePower + 0.85);
+    this.swimVelY += 1.65;
     if (window.audioEngine) window.audioEngine.playWaterDrop(440);
   }
 
@@ -804,15 +822,15 @@ class Jellyfish3D {
     requestAnimationFrame(this.animate);
     if (document.hidden || !this.renderer) return;
 
-    // Frame pacing: leave CPU/GPU headroom for hand tracking & unplugged battery life
-    const targetFps = this.cameraActive ? (this.ecoMode ? 12 : 18) : (this.ecoMode ? 24 : 30);
+    // Frame pacing: silky 60 FPS on normal laptops/desktops; gentle Eco/battery cap
+    const targetFps = this.cameraActive ? (this.ecoMode ? 20 : 30) : (this.ecoMode ? 30 : 60);
     const minInterval = 1000 / targetFps;
-    if (this.lastRenderTs && timestamp - this.lastRenderTs < minInterval) {
+    if (this.lastRenderTs && timestamp - this.lastRenderTs < minInterval * 0.92) {
       return;
     }
     this.lastRenderTs = timestamp;
 
-    const delta = Math.max(0.004, Math.min(0.08, (timestamp - this.lastFrameTs) / 1000));
+    const delta = Math.max(0.004, Math.min(0.05, (timestamp - this.lastFrameTs) / 1000));
     this.lastFrameTs = timestamp;
     const time = timestamp * 0.001;
     this.frameCounter++;
@@ -820,42 +838,102 @@ class Jellyfish3D {
     this.updateRGBFlow(delta, timestamp);
     if (!this.jellyGroup) return;
 
-    this.depthOffset += (this.targetDepthOffset - this.depthOffset) * 0.08;
-    this.targetDepthOffset *= 0.985;
-    this.camera.position.x = Math.sin(time * 0.16) * 0.85;
-    this.camera.position.y = -0.7 + this.depthOffset * 0.6;
-    const baseZ = window.innerWidth <= 640 ? 15.2 : 13.8;
-    this.camera.position.z = baseZ + Math.cos(time * 0.12) * 0.7;
-    this.camera.lookAt(0, -0.45, 0);
-
-    if (!this.isDragging) {
-      this.rotationVelocityX *= this.damping;
-      this.rotationVelocityY *= this.damping;
-      this.jellyGroup.rotation.x += this.rotationVelocityX;
-      this.jellyGroup.rotation.y += this.rotationVelocityY + 0.0020;
+    // 1. Asymmetric bio-inspired jet propulsion cycle (fast contraction, slow glide recovery)
+    this.swimCycle = (this.swimCycle + delta * this.swimSpeed) % 1.0;
+    let bellWave = 0;
+    let jetThrust = 0;
+    if (this.swimCycle < 0.28) {
+      // Power stroke: quick smooth squeeze pushing water downward
+      const p = this.swimCycle / 0.28;
+      bellWave = Math.sin(p * Math.PI * 0.5);
+      jetThrust = Math.sin(p * Math.PI) * 3.2;
+    } else {
+      // Recovery stroke: slow graceful expansion while coasting on momentum
+      const r = (this.swimCycle - 0.28) / 0.72;
+      bellWave = Math.cos(r * Math.PI * 0.5);
+      bellWave = Math.pow(Math.max(0, bellWave), 1.35);
+      jetThrust = -0.18 * Math.sin(r * Math.PI);
     }
 
-    this.swimPhase += delta * 2.15 * this.swimSpeed;
-    this.modeTimer += delta * 0.45;
-    const stroke = Math.sin(this.swimPhase);
-    const contractionPower = Math.pow(Math.max(0, stroke), 2.1) + this.pulsePower;
-    this.pulsePower *= 0.93;
+    const contractionPower = bellWave * 0.95 + this.pulsePower;
+    this.contraction += (contractionPower - this.contraction) * (1 - Math.exp(-14 * delta));
+    this.pulsePower *= Math.exp(-3.4 * delta);
 
-    this.jellyGroup.position.y =
-      1.35 + Math.sin(this.swimPhase - 0.7) * 0.36 + this.pulsePower * 0.45 + this.depthOffset * 0.3;
-    this.jellyGroup.position.x = Math.sin(this.modeTimer * 0.55) * 0.45;
-    this.jellyGroup.position.z = Math.cos(this.modeTimer * 0.48) * 0.35;
+    // 2. Fluid drag + buoyancy integration (natural acceleration & coasting)
+    const buoyancy = -this.swimOffsetY * 2.15;
+    this.swimVelY += (jetThrust + buoyancy) * delta;
+    const dragY = Math.exp(-(2.15 + Math.abs(this.swimVelY) * 0.55) * delta);
+    this.swimVelY *= dragY;
+    this.swimOffsetY += this.swimVelY * delta;
+    this.swimOffsetY = Math.max(-1.05, Math.min(1.05, this.swimOffsetY));
 
-    // Update GPU shader uniforms (bell + ribs + rings + rim dots + dust move in GPU!)
+    // Gentle ocean-current lateral drift with fluid inertia
+    this.modeTimer += delta * 0.34;
+    const currentForceX = Math.sin(this.modeTimer * 0.92) * 0.75 + Math.sin(this.modeTimer * 0.41 + 1.3) * 0.35;
+    const currentForceZ = Math.cos(this.modeTimer * 0.78) * 0.65 + Math.sin(this.modeTimer * 0.37 + 0.6) * 0.28;
+    this.driftVelX += (currentForceX - this.driftX * 1.15) * delta;
+    this.driftVelZ += (currentForceZ - this.driftZ * 1.15) * delta;
+    const dragXZ = Math.exp(-1.9 * delta);
+    this.driftVelX *= dragXZ;
+    this.driftVelZ *= dragXZ;
+    this.driftX += this.driftVelX * delta;
+    this.driftZ += this.driftVelZ * delta;
+
+    // 3. Depth offset & silky camera parallax
+    this.depthOffset += (this.targetDepthOffset - this.depthOffset) * (1 - Math.exp(-5.0 * delta));
+    this.targetDepthOffset *= Math.exp(-1.2 * delta);
+    this.camera.position.x = Math.sin(time * 0.14) * 0.78;
+    this.camera.position.y = -0.7 + this.depthOffset * 0.55;
+    const baseZ = window.innerWidth <= 640 ? 15.2 : 13.8;
+    this.camera.position.z = baseZ + Math.cos(time * 0.11) * 0.62;
+    this.camera.lookAt(0, -0.45, 0);
+
+    // 4. Damped rotational inertia + natural banking tilt into motion
+    const rotDamp = Math.pow(this.damping, delta * 60);
+    if (!this.isDragging) {
+      this.rotationVelocityX *= rotDamp;
+      this.rotationVelocityY *= rotDamp;
+      this.jellyGroup.rotation.y += this.rotationVelocityY + 0.11 * delta;
+      this.jellyGroup.rotation.x += this.rotationVelocityX;
+    }
+
+    const targetTiltZ = -this.driftVelX * 0.32 - this.rotationVelocityY * 0.55;
+    const targetTiltX = this.driftVelZ * 0.26 + this.rotationVelocityX * 0.45 - 0.14;
+    this.tiltVelZ += (targetTiltZ - this.bodyTiltZ) * 9.0 * delta;
+    this.tiltVelX += (targetTiltX - this.bodyTiltX) * 9.0 * delta;
+    const tiltDamp = Math.exp(-4.8 * delta);
+    this.tiltVelZ *= tiltDamp;
+    this.tiltVelX *= tiltDamp;
+    this.bodyTiltZ += this.tiltVelZ * delta;
+    this.bodyTiltX += this.tiltVelX * delta;
+    this.jellyGroup.rotation.z = this.bodyTiltZ;
+    if (!this.isDragging) {
+      this.jellyGroup.rotation.x += (this.bodyTiltX - this.jellyGroup.rotation.x) * (1 - Math.exp(-2.2 * delta));
+    }
+
+    const nextBellX = this.driftX;
+    const nextBellY = 1.25 + this.swimOffsetY + this.depthOffset * 0.28;
+    const nextBellZ = this.driftZ;
+    this.bellVelX = (nextBellX - this.prevBellX) / delta;
+    this.bellVelY = (nextBellY - this.prevBellY) / delta;
+    this.bellVelZ = (nextBellZ - this.prevBellZ) / delta;
+    this.prevBellX = nextBellX;
+    this.prevBellY = nextBellY;
+    this.prevBellZ = nextBellZ;
+
+    this.jellyGroup.position.set(nextBellX, nextBellY, nextBellZ);
+
+    // Drive GPU bell deformation shader with smooth asymmetric phase
+    const shaderPhase = this.swimCycle * Math.PI * 2;
     if (this.bellMat) {
       this.bellMat.uniforms.uTime.value = time;
-      this.bellMat.uniforms.uSwimPhase.value = this.swimPhase;
-      this.bellMat.uniforms.uPulse.value = contractionPower;
+      this.bellMat.uniforms.uSwimPhase.value = shaderPhase;
+      this.bellMat.uniforms.uPulse.value = this.contraction;
     }
     [this.ribMatPrimary, this.ribMatSecondary, this.ringMatPrimary, this.ringMatAccent, this.rimDotsMat].forEach((m) => {
       if (m) {
-        m.uniforms.uSwimPhase.value = this.swimPhase;
-        m.uniforms.uPulse.value = contractionPower;
+        m.uniforms.uSwimPhase.value = shaderPhase;
+        m.uniforms.uPulse.value = this.contraction;
       }
     });
     if (this.dustMat) {
@@ -863,69 +941,100 @@ class Jellyfish3D {
     }
 
     this.corePouches.forEach((p) => {
-      p.scale.setScalar(1.0 - contractionPower * 0.16);
+      p.scale.setScalar(1.0 - this.contraction * 0.16);
     });
 
-    // Lightweight fluid curves for oral arms & trailing tentacles
+    // 5. Framerate-independent spring-chain fluid physics (direct Float32Array writes!)
     const spinLagX = -this.rotationVelocityY * 14.0;
     const spinLagY = this.rotationVelocityX * 14.0;
+    const dragFromBellX = Math.max(-0.55, Math.min(0.55, -this.bellVelX * 0.24));
+    const dragFromBellY = Math.max(-0.42, Math.min(0.52, -this.bellVelY * 0.16));
+    const dragFromBellZ = Math.max(-0.55, Math.min(0.55, -this.bellVelZ * 0.24));
 
-    const updateStrandVertices = !this.ecoMode || this.frameCounter % 2 === 0;
-    if (updateStrandVertices) {
-      this.oralArms.forEach((arm) => {
-        const pos = arm.geometry.attributes.position;
-        const { baseAngle, radialSpread, armLen, armSegs, phaseOffset } = arm.userData;
-        for (let s = 0; s <= armSegs; s++) {
-          const t = s / armSegs;
-          const spiral = baseAngle + t * 2.4 + Math.sin(time * 1.8 - t * 4.5 + phaseOffset) * 0.45 * t;
-          const r = radialSpread * (1.0 - t * 0.45) + Math.sin(time * 2.6 - t * 5.2 + phaseOffset) * 0.16 * t;
-          const x = Math.cos(spiral) * r + spinLagX * t * t * 0.8 + Math.sin(time * 1.4 - t * 3.0 + phaseOffset) * 0.24 * t;
-          const y = 0.72 - t * armLen - contractionPower * 0.12 * (1.0 - t);
-          const z = Math.sin(spiral) * r + spinLagY * t * t * 0.8 + Math.cos(time * 1.3 - t * 2.8 + phaseOffset) * 0.22 * t;
-          pos.setXYZ(s, x, y, z);
+    const armFollowBase = 1.0 - Math.exp(-10.5 * delta);
+    for (let i = 0; i < this.oralArms.length; i++) {
+      const arm = this.oralArms[i];
+      const pos = arm.geometry.attributes.position;
+      const arr = pos.array;
+      const { baseAngle, radialSpread, armLen, armSegs, phaseOffset } = arm.userData;
+      const segLen = armLen / armSegs;
+      for (let s = 0; s <= armSegs; s++) {
+        const idx = s * 3;
+        const t = s / armSegs;
+        if (s === 0) {
+          arr[0] = Math.cos(baseAngle) * radialSpread;
+          arr[1] = 0.72 - this.contraction * 0.11;
+          arr[2] = Math.sin(baseAngle) * radialSpread;
+          continue;
         }
-        pos.needsUpdate = true;
-      });
+        const spiral = baseAngle + t * 2.55 + Math.sin(time * 1.35 - t * 4.2 + phaseOffset) * 0.42 * t;
+        const r = radialSpread * (1.0 - t * 0.42) + Math.sin(time * 2.0 - t * 4.8 + phaseOffset) * 0.18 * t;
+        const swayX = Math.sin(time * 1.25 - t * 3.1 + phaseOffset) * 0.26 * t;
+        const swayZ = Math.cos(time * 1.15 - t * 2.9 + phaseOffset) * 0.24 * t;
+        const prevX = arr[idx - 3];
+        const prevY = arr[idx - 2];
+        const prevZ = arr[idx - 1];
+        const targetX = prevX * 0.35 + (Math.cos(spiral) * r + swayX + spinLagX * t * t * 0.75 + dragFromBellX * t) * 0.65;
+        const targetY = prevY - segLen * (1.0 + Math.max(-0.2, dragFromBellY * 0.25));
+        const targetZ = prevZ * 0.35 + (Math.sin(spiral) * r + swayZ + spinLagY * t * t * 0.75 + dragFromBellZ * t) * 0.65;
+        const follow = armFollowBase * (1.0 - t * 0.35);
+        arr[idx] += (targetX - arr[idx]) * follow;
+        arr[idx + 1] += (targetY - arr[idx + 1]) * follow;
+        arr[idx + 2] += (targetZ - arr[idx + 2]) * follow;
+      }
+      pos.needsUpdate = true;
     }
 
     // Rim squeeze scalar matching GLSL formula for exact tentacle attachment
     const tRim = 0.99;
-    const rimWave = Math.sin(this.swimPhase - tRim * 3.1) * 0.18;
-    const rimSqueeze = 1.0 - contractionPower * 0.34 + rimWave * 0.45;
-    const rimStretchY = 1.0 + contractionPower * 0.08 * 0.6;
+    const rimWave = Math.sin(shaderPhase - tRim * 3.1) * 0.18;
+    const rimSqueeze = 1.0 - this.contraction * 0.34 + rimWave * 0.45;
+    const rimStretchY = 1.0 + this.contraction * 0.08 * 0.6;
+    const tentFollowBase = 1.0 - Math.exp(-12.0 * delta);
 
-    if (updateStrandVertices) {
-      this.tentacles.forEach((tentacle) => {
-        const pos = tentacle.geometry.attributes.position;
-        const { baseR, baseY, cosTheta, sinTheta, attachT, length, tSegs, phaseSeed } = tentacle.userData;
-        const ax = cosTheta * baseR * rimSqueeze;
-        const ay = baseY * rimStretchY - contractionPower * 0.08 * attachT;
-        const az = sinTheta * baseR * rimSqueeze;
+    for (let i = 0; i < this.tentacles.length; i++) {
+      const tentacle = this.tentacles[i];
+      const pos = tentacle.geometry.attributes.position;
+      const arr = pos.array;
+      const { baseR, baseY, cosTheta, sinTheta, attachT, length, tSegs, phaseSeed } = tentacle.userData;
+      const segLen = length / tSegs;
+      const ax = cosTheta * baseR * rimSqueeze;
+      const ay = baseY * rimStretchY - this.contraction * 0.08 * attachT;
+      const az = sinTheta * baseR * rimSqueeze;
 
-        for (let s = 0; s <= tSegs; s++) {
-          const t = s / tSegs;
-          if (s === 0) {
-            pos.setXYZ(0, ax, ay, az);
-            continue;
-          }
-          const waveX = Math.sin(time * 2.3 - t * 5.4 + phaseSeed) * 0.38 * t + Math.sin(time * 0.9 - t * 2.2) * 0.20 * t * t;
-          const waveZ = Math.cos(time * 2.0 - t * 4.8 + phaseSeed) * 0.34 * t + Math.cos(time * 1.1 - t * 2.0) * 0.18 * t * t;
-          const whipX = spinLagX * t * t * 1.65;
-          const whipZ = spinLagY * t * t * 1.65;
-          const spread = 1.0 + t * 0.10 - contractionPower * 0.08 * (1.0 - t);
+      arr[0] = ax;
+      arr[1] = ay;
+      arr[2] = az;
 
-          const targetX = ax * spread + waveX + whipX;
-          const targetY = ay - t * length;
-          const targetZ = az * spread + waveZ + whipZ;
+      for (let s = 1; s <= tSegs; s++) {
+        const idx = s * 3;
+        const t = s / tSegs;
+        const px = arr[idx - 3];
+        const py = arr[idx - 2];
+        const pz = arr[idx - 1];
 
-          const px = pos.getX(s);
-          const py = pos.getY(s);
-          const pz = pos.getZ(s);
-          const follow = 0.26;
-          pos.setXYZ(s, px + (targetX - px) * follow, py + (targetY - py) * follow, pz + (targetZ - pz) * follow);
-        }
-        pos.needsUpdate = true;
-      });
+        const waveX =
+          Math.sin(time * 1.9 - t * 5.6 + phaseSeed) * 0.11 * (0.4 + t) +
+          Math.sin(time * 0.8 - t * 2.1 + phaseSeed * 0.5) * 0.08 * t;
+        const waveZ =
+          Math.cos(time * 1.75 - t * 5.1 + phaseSeed) * 0.10 * (0.4 + t) +
+          Math.cos(time * 0.9 - t * 2.0 + phaseSeed * 0.5) * 0.07 * t;
+        const whipX = (spinLagX * 0.16 + dragFromBellX * 0.34) * t;
+        const whipZ = (spinLagY * 0.16 + dragFromBellZ * 0.34) * t;
+
+        // Follow parent segment with natural gravity droop + flare + ocean current
+        const flare = cosTheta * 0.014 * (1.0 - t * 0.65);
+        const flareZ = sinTheta * 0.014 * (1.0 - t * 0.65);
+        const targetX = px + waveX + whipX + flare;
+        const targetY = py - segLen * (0.98 + Math.max(-0.18, dragFromBellY * 0.24));
+        const targetZ = pz + waveZ + whipZ + flareZ;
+
+        const follow = tentFollowBase * (1.0 - t * 0.42);
+        arr[idx] += (targetX - arr[idx]) * follow;
+        arr[idx + 1] += (targetY - arr[idx + 1]) * follow;
+        arr[idx + 2] += (targetZ - arr[idx + 2]) * follow;
+      }
+      pos.needsUpdate = true;
     }
 
     this.renderer.render(this.scene, this.camera);

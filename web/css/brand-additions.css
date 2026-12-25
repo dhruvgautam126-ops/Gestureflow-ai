@@ -167,7 +167,7 @@
   box-shadow: 0 0 8px rgba(255,255,255,0.7);
 }
 
-/* Portfolio Brand Mark (bottom left) */
+/* Xpress Mascot Brand Mark (bottom left) */
 .xpress-bubble {
   position: fixed;
   left: 20px;
@@ -177,22 +177,22 @@
   align-items: center;
   gap: 8px;
   pointer-events: none;
-  opacity: 0.9;
+  opacity: 1;
 }
 
 .xpress-bubble .bubble-text {
-  background: rgba(8, 16, 30, 0.72);
+  background: rgba(8, 16, 30, 0.80);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   color: var(--text-muted);
-  border: 1px solid rgba(220, 238, 255, 0.14);
+  border: 1px solid rgba(220, 238, 255, 0.18);
   font-family: var(--font-mono);
   font-size: 10.5px;
   font-weight: 500;
   letter-spacing: 0.02em;
   padding: 5px 11px;
   border-radius: 999px;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.32);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.36);
   position: relative;
 }
 
@@ -201,14 +201,14 @@
 }
 
 .xpress-bubble canvas {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  background: rgba(8, 16, 30, 0.78);
-  border: 1px solid rgba(220, 238, 255, 0.14);
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: rgba(8, 16, 30, 0.84);
+  border: 1px solid rgba(220, 238, 255, 0.18);
   image-rendering: pixelated;
   image-rendering: crisp-edges;
-  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.4));
+  filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.48));
 }
 
 /* Mobile adjustments */
