@@ -473,6 +473,11 @@ def search_wispr_languages(query: str = "") -> list[tuple[str, str]]:
     return matched
 
 VOICE_WISPR_OPEN_PHRASES: tuple[str, ...] = (
+    "open listener",
+    "listener open",
+    "open open listener",
+    "start listener",
+    "open listner",
     "open wispr",
     "wispr open",
     "open open wispr",
@@ -492,6 +497,11 @@ VOICE_WISPR_OPEN_PHRASES: tuple[str, ...] = (
 )
 
 VOICE_WISPR_CLOSE_PHRASES: tuple[str, ...] = (
+    "close listener",
+    "listener close",
+    "stop listener",
+    "close listner",
+    "check",
     "close wispr",
     "wispr close",
     "close whisper",
@@ -512,6 +522,10 @@ VOICE_WISPR_CLOSE_PHRASES: tuple[str, ...] = (
 
 _LEADING_OPEN_PAIR_WORDS: frozenset[tuple[str, str]] = frozenset(
     {
+        ("open", "listener"),
+        ("listener", "open"),
+        ("start", "listener"),
+        ("open", "listner"),
         ("open", "wispr"),
         ("wispr", "open"),
         ("open", "whisper"),
@@ -537,6 +551,10 @@ _LEADING_OPEN_TRIPLE_WORDS: frozenset[tuple[str, str, str]] = frozenset(
 
 _TRAILING_CLOSE_PAIR_WORDS: frozenset[tuple[str, str]] = frozenset(
     {
+        ("close", "listener"),
+        ("listener", "close"),
+        ("stop", "listener"),
+        ("close", "listner"),
         ("close", "wispr"),
         ("wispr", "close"),
         ("close", "whisper"),
@@ -555,6 +573,8 @@ _TRAILING_CLOSE_PAIR_WORDS: frozenset[tuple[str, str]] = frozenset(
         ("stop", "vesper"),
     }
 )
+
+_TRAILING_CLOSE_SINGLE_WORDS: frozenset[str] = frozenset({"check", "cheque", "chek"})
 
 _TRAILING_CLOSE_TRIPLE_WORDS: frozenset[tuple[str, str, str]] = frozenset(
     {
@@ -675,9 +695,13 @@ def compute_rms_level(pcm_int16: bytes) -> float:
 
 
 def has_close_wispr_suffix(text: str) -> bool:
-    """Return True if trailing tokens are 'close wispr' / 'wispr close' (or common Vosk phonetics)."""
+    """Return True if utterance ends with 'check', 'close listener', or 'close wispr'."""
     tokens = [_norm_token(w) for w in str(text or "").split()]
     tokens = [t for t in tokens if t]
+    if not tokens:
+        return False
+    if tokens[-1] in _TRAILING_CLOSE_SINGLE_WORDS:
+        return True
     if len(tokens) >= 3 and (tokens[-3], tokens[-2], tokens[-1]) in _TRAILING_CLOSE_TRIPLE_WORDS:
         return True
     if len(tokens) >= 2 and (tokens[-2], tokens[-1]) in _TRAILING_CLOSE_PAIR_WORDS:
@@ -691,7 +715,7 @@ def polish_dictation_grammar(text: str, *, language_mode: str = "hinglish") -> s
     if not cleaned:
         return ""
 
-    # Strip hesitant noise fillers at utterance start/end when isolated
+    # Strip repeated/leading hesitation fillers at utterance start/end
     tokens = cleaned.split(" ")
     while tokens and _norm_token(tokens[0]) in ("uh", "um", "erm"):
         tokens.pop(0)
@@ -700,47 +724,70 @@ def polish_dictation_grammar(text: str, *, language_mode: str = "hinglish") -> s
     if not tokens:
         return ""
 
-    cleaned = " ".join(tokens)
-    # Repair frequent speech-to-text slurs for creator & project entities
-    cleaned = re.sub(
-        r"\b(?:drove\s+them|dhruv\s+gautham|dhruv\s+got\s*em|dhruv\s+got\s+them|bruce\s+goddamn)\b",
-        "Dhruv Gautam",
-        cleaned,
-        flags=re.IGNORECASE,
+    # Remove mid-sentence hesitation fillers & accidental immediate word stutters
+    deduped: list[str] = []
+    for tok in tokens:
+        nt = _norm_token(tok)
+        if nt in ("uh", "um", "erm"):
+            continue
+        if deduped and nt and nt == _norm_token(deduped[-1]) and nt in ("the", "a", "an", "i", "to", "in", "is", "it", "of", "and", "my", "we"):
+            continue
+        deduped.append(tok)
+    if not deduped:
+        return ""
+
+    cleaned = " ".join(deduped)
+    # Repair frequent speech-to-text slurs for creator, Indian names, and project entities
+    _ENTITY_FIXES: tuple[tuple[str, str], ...] = (
+        (r"\b(?:drove\s+them|dhruv\s+gautham|dhruv\s+got\s*em|dhruv\s+got\s+them|bruce\s+goddamn)\b", "Dhruv Gautam"),
+        (r"\bdhruv\b", "Dhruv"),
+        (r"\bgautam\b", "Gautam"),
+        (r"\b(?:vansh\s+chaudhary|once\s+chaudhary|vansh\s+choudhary|vansh\s+chaudhry)\b", "Vansh Chaudhary"),
+        (r"\bvansh\b", "Vansh"),
+        (r"\bchaudhary\b", "Chaudhary"),
+        # Popular Indian creators & common names frequently mangled by Whisper / Vosk
+        (r"\b(?:kaimnati|keimnati|carry\s*minati|kerry\s*minati|carrie\s*minati|cari\s*minati|kari\s*minati|kairi\s*minati|karri\s*minati|carry\s+me\s+nati|carey\s+minati|keriminati)\b", "CarryMinati"),
+        (r"\b(?:tanmay\s+bhatt|tanmay\s+bhat|tanmay\s+bat|tanmay\s+but|thanmay\s+bhatt?)\b", "Tanmay Bhat"),
+        (r"\b(?:thanmay|tonmay|tan\s+mai|tan\s+may|tanmy|tanmei)\b", "Tanmay"),
+        (r"\b(?:ajey\s+nagar|ajay\s+nager|ajay\s+nagar)\b", "Ajey Nagar"),
+        (r"\b(?:bhuvan\s+bam|bhuvan\s+bomb|bhuwan\s+bam|bhuvan\s+bum)\b", "Bhuvan Bam"),
+        (r"\b(?:ashish\s+chanchlani|aashish\s+chanchlani|ashish\s+chanclani)\b", "Ashish Chanchlani"),
+        (r"\b(?:harsh\s+beniwal|harsh\s+benival)\b", "Harsh Beniwal"),
+        (r"\b(?:triggered\s+insaan|triggered\s+insan|triggred\s+insaan)\b", "Triggered Insaan"),
+        (r"\b(?:techno\s+gamerz|techno\s+gamers)\b", "Techno Gamerz"),
+        (r"\b(?:dhruv\s+rathee|dhruv\s+rathi)\b", "Dhruv Rathee"),
+        (r"\b(?:samay\s+raina|samai\s+raina|samey\s+raina)\b", "Samay Raina"),
+        (r"\b(?:zakir\s+khan|zaakir\s+khan)\b", "Zakir Khan"),
+        (r"\b(?:arijit\s+singh|arijeet\s+singh)\b", "Arijit Singh"),
+        (r"\b(?:virat\s+kohli|virat\s+koli)\b", "Virat Kohli"),
+        (r"\b(?:rohit\s+sharma)\b", "Rohit Sharma"),
+        (r"\b(?:m\.?\s*s\.?\s*dhoni|ms\s+doni)\b", "MS Dhoni"),
+        # Project & developer ecosystem terms
+        (r"\b(?:or\s+just\s+airflow(?:\s+a)?|of\s+just\s+airflow)\b", "of GestureFlow AI"),
+        (r"\b(?:gesture\s*flow\s*a\.?\s*i\.?|gesture\s+flowing|just\s+airflow(?:\s*a\.?\s*i\.?)?)\b", "GestureFlow AI"),
+        (r"\b(?:gesture\s*flow)\b", "GestureFlow"),
+        (r"\b(?:open\s+wispr|open\s+whisper|open\s+visper|ओपन\s+विस्पर|ओपन\s+व्हिस्पर)\b", "OpenWhispr"),
+        (r"\b(?:wispr)\b", "Wispr"),
+        (r"\b(?:blue\s*stacks)\b", "BlueStacks"),
+        (r"\b(?:cursor\s*flow)\b", "CursorFlow"),
+        (r"\b(?:anti\s*gravity)\b", "Antigravity"),
+        (r"\b(?:media\s*pipe)\b", "MediaPipe"),
+        (r"\b(?:you\s*tube)\b", "YouTube"),
+        (r"\b(?:whats\s*app)\b", "WhatsApp"),
+        (r"\b(?:linked\s*in)\b", "LinkedIn"),
+        (r"\b(?:java\s*script)\b", "JavaScript"),
+        (r"\b(?:type\s*script)\b", "TypeScript"),
+        (r"\b(?:open\s*ai)\b", "OpenAI"),
+        (r"\b(?:git\s*hub)\b", "GitHub"),
+        (r"\b(?:mac\s*os)\b", "macOS"),
+        (r"\b(?:i\s*phone)\b", "iPhone"),
+        (r"\b(?:i\s*pad)\b", "iPad"),
+        (r"\b(open|on|in|from|to|check)\s+get\s+up\b", r"\1 GitHub"),
+        (r"\bi\s+(am|have|will|would|had)\b", lambda m: f"I {m.group(1)}"),
+        (r"\bi\s+(m|ve|ll|d)\b", lambda m: f"I'{m.group(1)}"),
     )
-    cleaned = re.sub(r"\bdhruv\b", "Dhruv", cleaned, flags=re.IGNORECASE)
-    cleaned = re.sub(r"\bgautam\b", "Gautam", cleaned, flags=re.IGNORECASE)
-    cleaned = re.sub(
-        r"\b(?:vansh\s+chaudhary|once\s+chaudhary|vansh\s+choudhary|vansh\s+chaudhry)\b",
-        "Vansh Chaudhary",
-        cleaned,
-        flags=re.IGNORECASE,
-    )
-    cleaned = re.sub(r"\bvansh\b", "Vansh", cleaned, flags=re.IGNORECASE)
-    cleaned = re.sub(r"\bchaudhary\b", "Chaudhary", cleaned, flags=re.IGNORECASE)
-    cleaned = re.sub(
-        r"\b(?:or\s+just\s+airflow(?:\s+a)?|of\s+just\s+airflow)\b",
-        "of GestureFlow AI",
-        cleaned,
-        flags=re.IGNORECASE,
-    )
-    cleaned = re.sub(
-        r"\b(?:gesture\s*flow\s*a\.?\s*i\.?|gesture\s+flowing|just\s+airflow(?:\s*a\.?\s*i\.?)?)\b",
-        "GestureFlow AI",
-        cleaned,
-        flags=re.IGNORECASE,
-    )
-    cleaned = re.sub(r"\b(?:gesture\s*flow)\b", "GestureFlow", cleaned, flags=re.IGNORECASE)
-    cleaned = re.sub(
-        r"\b(?:open\s+wispr|open\s+whisper|open\s+visper|ओपन\s+विस्पर|ओपन\s+व्हिस्पर)\b",
-        "OpenWhispr",
-        cleaned,
-        flags=re.IGNORECASE,
-    )
-    cleaned = re.sub(r"\b(?:wispr)\b", "Wispr", cleaned, flags=re.IGNORECASE)
-    cleaned = re.sub(r"\b(open|on|in|from|to|check)\s+get\s+up\b", r"\1 GitHub", cleaned, flags=re.IGNORECASE)
-    cleaned = re.sub(r"\bi\s+(am|have|will|would|had)\b", lambda m: f"I {m.group(1)}", cleaned)
-    cleaned = re.sub(r"\bi\s+(m|ve|ll|d)\b", lambda m: f"I'{m.group(1)}", cleaned)
+    for pat, repl in _ENTITY_FIXES:
+        cleaned = re.sub(pat, repl, cleaned, flags=re.IGNORECASE)
 
     out_words: list[str] = []
     for raw_w in cleaned.split(" "):
@@ -808,12 +855,12 @@ def clean_dictation_transcript(
             if (t0, t1) in _LEADING_OPEN_PAIR_WORDS:
                 words = words[2:]
                 continue
-        if len(words) >= 1 and _norm_token(words[0]) in ("wispr", "whisper", "whispr", "vesper"):
+        if len(words) >= 1 and _norm_token(words[0]) in ("listener", "listner", "wispr", "whisper", "whispr", "vesper"):
             words = words[1:]
             continue
         break
 
-    # Check if the utterance ends with a close-wispr command before doing any stripping
+    # Check if the utterance ends with 'check', 'close listener', or 'close wispr' before stripping
     stopped_by_command = False
     while words:
         if len(words) >= 3:
@@ -830,6 +877,12 @@ def clean_dictation_transcript(
                 if words and words[-1].endswith(","):
                     words[-1] = words[-1].rstrip(",")
                 continue
+        if _norm_token(words[-1]) in _TRAILING_CLOSE_SINGLE_WORDS:
+            words.pop()
+            stopped_by_command = True
+            if words and words[-1].endswith(","):
+                words[-1] = words[-1].rstrip(",")
+            continue
         if force_close_strip and not stopped_by_command:
             if len(words) >= 2 and (_norm_token(words[-2]), _norm_token(words[-1])) in _FORCE_CLOSE_TRAILING_PAIRS:
                 words = words[:-2]
@@ -840,6 +893,11 @@ def clean_dictation_transcript(
                 "clause",
                 "closed",
                 "stop",
+                "check",
+                "cheque",
+                "chek",
+                "listener",
+                "listner",
                 "wispr",
                 "whisper",
                 "vesper",

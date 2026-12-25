@@ -85,7 +85,7 @@
           <div class="brand-title">
             <span>GestureFlow</span> <span class="badge-ai">AI</span>
           </div>
-          <div class="brand-subtitle">Spatial hand &amp; voice interface · v2.0.39</div>
+          <div class="brand-subtitle">Spatial hand &amp; voice interface · v2.0.40</div>
         </div>
       </div>
     </div>
@@ -138,8 +138,8 @@
         <span class="hide-xs">Guide</span>
       </button>
 
-      <!-- Voice Commands & OpenWhispr -->
-      <button id="btn-toggle-voice" class="btn btn-secondary glass-btn-text" title="Toggle Voice Commands (Find, Camera, AI, Mouse, Open Wispr)">
+      <!-- Voice Commands & Listener -->
+      <button id="btn-toggle-voice" class="btn btn-secondary glass-btn-text" title="Toggle Voice Commands (Find, Camera, AI, Mouse, Open Listener)">
         <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <rect x="9" y="2" width="6" height="12" rx="3"/>
           <path d="M5 10a7 7 0 0 0 14 0"/>
@@ -227,13 +227,13 @@
         </div>
       </div>
 
-      <!-- Compact Desktop-Style Live Caption + Small OpenWhispr Bar (stays visible even in Mini View!) -->
+      <!-- Compact Desktop-Style Live Caption + Small Listener Bar (stays visible even in Mini View!) -->
       <div class="mini-hud-footer" id="mini-hud-footer">
         <div class="mini-caption-strip" id="mini-caption-strip">STANDBY · Hold hand in camera</div>
         <div class="mini-wispr-bar" id="mini-wispr-bar">
-          <button type="button" class="mini-pill-btn" id="btn-mini-wispr-lang" title="OpenWhispr Language (English Default · Cycle or Search in Settings)">EN (IN)</button>
-          <button type="button" class="mini-pill-btn accent" id="btn-mini-wispr-mic" title="Start / Stop OpenWhispr Dictation">Wispr</button>
-          <span class="mini-wispr-output" id="mini-wispr-output" title="Tap to copy latest dictation">OpenWhispr ready…</span>
+          <button type="button" class="mini-pill-btn" id="btn-mini-wispr-lang" title="Listener Language (English Default · Cycle or Search in Settings)">EN (IN)</button>
+          <button type="button" class="mini-pill-btn accent" id="btn-mini-wispr-mic" title="Start / Stop Listener Dictation (say 'check' to finish)">Listener</button>
+          <span class="mini-wispr-output" id="mini-wispr-output" title="Tap to copy latest dictation">Listener ready…</span>
         </div>
       </div>
     </div>
@@ -293,7 +293,7 @@
     <button type="button" id="btn-dock-ai" class="quick-dock-btn active">AI ON</button>
     <button type="button" id="btn-dock-mouse" class="quick-dock-btn active">Mouse ON</button>
     <button type="button" id="btn-dock-fps" class="quick-dock-btn">30 FPS</button>
-    <button type="button" id="btn-dock-wispr" class="quick-dock-btn">OpenWhispr</button>
+    <button type="button" id="btn-dock-wispr" class="quick-dock-btn">Listener</button>
     <button type="button" id="btn-dock-settings" class="quick-dock-btn">Settings</button>
   </nav>
 
@@ -318,7 +318,7 @@
             <button type="button" class="btn btn-secondary btn-sm" id="btn-settings-fps">FPS: <span id="settings-fps-tag">30Hz</span></button>
             <button type="button" class="btn btn-secondary btn-sm" id="btn-settings-eco">Eco: Auto</button>
             <button type="button" class="btn btn-secondary btn-sm" id="btn-settings-voice">Voice</button>
-            <button type="button" class="btn btn-secondary btn-sm" id="btn-settings-wispr">OpenWhispr</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-settings-wispr">Listener</button>
             <button type="button" class="btn btn-secondary btn-sm" id="btn-settings-desktop">Desktop Bridge</button>
             <button type="button" class="btn btn-secondary btn-sm" id="btn-settings-guide">Guide</button>
             <button type="button" class="btn btn-secondary btn-sm" id="btn-settings-privacy">Privacy &amp; Terms</button>
@@ -355,7 +355,7 @@
           </div>
           <div class="wispr-lang-picker" id="wispr-lang-picker">
             <div class="wispr-lang-header">
-              <span><strong>OpenWhispr Language:</strong> <span id="wispr-active-lang-label">English (IN / Global)</span></span>
+              <span><strong>Listener Language:</strong> <span id="wispr-active-lang-label">English (IN / Global)</span></span>
               <span class="bg-status-chip" id="wispr-lang-count">101</span>
             </div>
             <div class="wispr-lang-search-row">
@@ -425,10 +425,10 @@
     </div>
   </div>
 
-  <!-- Monochrome OpenWhispr Mobile Dictation Pill -->
+  <!-- Monochrome Listener Mobile Dictation Pill -->
   <div id="mobile-wispr-pill" class="mobile-wispr-pill hidden" role="status" aria-live="polite">
     <span class="wispr-dot" aria-hidden="true"></span>
-    <span id="mobile-wispr-text" class="wispr-text">OpenWhispr listening… say "close wispr" to finish</span>
+    <span id="mobile-wispr-text" class="wispr-text">Listener active… end with "check" to finish</span>
   </div>
 
   <!-- Bottom-Center Live & Picked Gesture Caption -->
@@ -569,8 +569,8 @@
             <p>Hybrid 3D landmark geometry, calibrated 36-feature 12-gesture MLP classifier, and MediaPipe Hands. Desktop app, native bottom-center captions, and Air-Grab work offline without internet.</p>
           </div>
           <div class="tip-card">
-            <h4>Voice hardware &amp; OpenWhispr controls</h4>
-            <p>Say <strong>"find"</strong>, <strong>"select the camera number 1"</strong>, <strong>"activate camera"</strong>, <strong>"switch on the ai"</strong>, <strong>"switch on the mouse"</strong>, <strong>"display"</strong>, <strong>"repository"</strong>, <strong>"open wispr"</strong>, <strong>"mini"</strong>, or <strong>"shadow sleep"</strong> — exact same commands across Windows, macOS, Android, and iOS.</p>
+            <h4>Voice hardware &amp; Listener controls</h4>
+            <p>Say <strong>"find"</strong>, <strong>"select the camera number 1"</strong>, <strong>"activate camera"</strong>, <strong>"switch on the ai"</strong>, <strong>"switch on the mouse"</strong>, <strong>"display"</strong>, <strong>"repository"</strong>, <strong>"open listener"</strong> (end with <strong>"check"</strong> to finish), <strong>"mini"</strong>, or <strong>"shadow sleep"</strong> — exact same commands across Windows, macOS, Android, and iOS.</p>
           </div>
           <div class="tip-card">
             <h4>Virtual Mouse Arrow Pointer</h4>
@@ -589,15 +589,15 @@
   </div>
 
   <!-- Scripts -->
-  <script src="js/brand-script.js?v=31"></script>
-  <script src="js/audio-engine.js?v=31"></script>
-  <script src="js/jellyfish3d.js?v=31"></script>
-  <script src="js/pet-dog.js?v=31"></script>
-  <script src="js/gesture-engine.js?v=31"></script>
-  <script src="js/hand-tracker.js?v=31"></script>
-  <script src="js/virtual-cursor.js?v=31"></script>
-  <script src="js/desktop-bridge.js?v=31"></script>
-  <script src="js/voice-commands.js?v=31"></script>
-  <script src="js/app.js?v=31"></script>
+  <script src="js/brand-script.js?v=32"></script>
+  <script src="js/audio-engine.js?v=32"></script>
+  <script src="js/jellyfish3d.js?v=32"></script>
+  <script src="js/pet-dog.js?v=32"></script>
+  <script src="js/gesture-engine.js?v=32"></script>
+  <script src="js/hand-tracker.js?v=32"></script>
+  <script src="js/virtual-cursor.js?v=32"></script>
+  <script src="js/desktop-bridge.js?v=32"></script>
+  <script src="js/voice-commands.js?v=32"></script>
+  <script src="js/app.js?v=32"></script>
 </body>
 </html>

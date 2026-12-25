@@ -70,6 +70,9 @@ class VoiceCommandManager(
     private var speechRetryCount: Int = 0
 
     private val commandPhrases: List<String> = listOf(
+        "open listener", "listener open", "start listener",
+        "close listener", "listener close", "stop listener",
+        "open listener english", "open listener hindi", "open listener hindi english",
         "open whisper", "whisper open", "start whisper",
         "close whisper", "whisper close", "stop whisper", "stop listening",
         "open whisper english", "open whisper hindi", "open whisper hindi english",
@@ -329,7 +332,7 @@ class VoiceCommandManager(
             val grammarJson = JSONArray(commandPhrases).toString()
             val cmdRec = Recognizer(model, 16000f, grammarJson).apply { setWords(true) }
             val wisprCloseJson = JSONArray(
-                listOf("close whisper", "whisper close", "stop whisper", "stop listening", "[unk]")
+                listOf("check", "close listener", "listener close", "stop listener", "close whisper", "whisper close", "stop whisper", "stop listening", "[unk]")
             ).toString()
             val closeRec = Recognizer(model, 16000f, wisprCloseJson).apply { setWords(true) }
             val dictRec = Recognizer(model, 16000f)
@@ -1158,7 +1161,7 @@ class VoiceCommandManager(
             s = s.replace(Regex("\\b(?:gesture\\s*flow|just\\s*a\\s*flow|just\\s*airflow|jest\\s*airflow)\\b"), "gestureflow")
             s = s.replace(Regex("\\bfullscreen\\b"), "full screen")
             s = s.replace(Regex("\\ba\\s+i\\b"), "ai")
-            s = s.replace(Regex("\\b(?:whisper|whispr|wispar|vesper|whisp|with\\s+spear|with\\s+severe|this\\s+per)\\b"), "wispr")
+            s = s.replace(Regex("\\b(?:listener|listner|whisper|whispr|wispar|vesper|whisp|with\\s+spear|with\\s+severe|this\\s+per)\\b"), "wispr")
             return s
         }
 
@@ -1299,7 +1302,7 @@ class VoiceCommandManager(
         fun hasCloseWisprSuffix(text: String): Boolean {
             if (text.trim().endsWith("बंद करो")) return true
             val s = normalizeVoicePhrase(text)
-            return Regex("(?:close|stop|clothes|closed|exit|end)\\s+wispr$|wispr\\s+close$|band\\s+karo$").containsMatchIn(s)
+            return Regex("(?:^|\\s)(?:check|cheque|chek)$|(?:close|stop|clothes|closed|exit|end)\\s+(?:wispr|listener)$|(?:wispr|listener)\\s+close$|band\\s+karo$").containsMatchIn(s)
         }
 
         fun cleanDictationText(
@@ -1310,28 +1313,54 @@ class VoiceCommandManager(
             val mode = normalizeLanguageMode(languageMode)
             var s = raw.trim()
             s = s.replace(
-                Regex("^(?:open\\s+(?:wispr|whisper|whispr|vesper|with\\s+spear|with\\s+severe)(?:\\s+(?:in\\s+)?(?:indian\\s+english|proper\\s+hindi|hindi\\s+english|hinglish|hindi|english))?|(?:wispr|whisper)\\s+open)\\b[\\s,.:;-]*", RegexOption.IGNORE_CASE),
+                Regex("^(?:open\\s+(?:listener|listner|wispr|whisper|whispr|vesper|with\\s+spear|with\\s+severe)(?:\\s+(?:in\\s+)?(?:indian\\s+english|proper\\s+hindi|hindi\\s+english|hinglish|hindi|english))?|(?:listener|listner|wispr|whisper)\\s+open)\\b[\\s,.:;-]*", RegexOption.IGNORE_CASE),
                 "",
             )
             val closePattern = Regex(
-                "[\\s,.:;-]*(?:(?:close|stop|clothes|closed|exit|end)\\s+(?:wispr|whisper|whispr|vesper|with\\s+spear|with\\s+severe)|(?:wispr|whisper)\\s+close|band\\s+karo|बंद\\s+करो)[.!?]*$",
+                "[\\s,.:;-]*(?:(?:close|stop|clothes|closed|exit|end)\\s+(?:listener|listner|wispr|whisper|whispr|vesper|with\\s+spear|with\\s+severe)|(?:listener|listner|wispr|whisper)\\s+close|band\\s+karo|बंद\\s+करो|\\b(?:check|cheque|chek))[.!?]*$",
                 RegexOption.IGNORE_CASE,
             )
             val hadCloseCmd = closePattern.containsMatchIn(s)
             s = s.replace(closePattern, "").trim()
             if (mode == "en" || mode == "hinglish") {
-                s = s.replace(Regex("\\b(?:drove\\s+them|dhruv\\s+gotham|dhruv\\s+gautham|drew\\s+gotham|dhruv\\s+got\\s+them)\\b", RegexOption.IGNORE_CASE), "Dhruv Gautam")
+                s = s.replace(Regex("\\b(?:uh|um|erm)\\b", RegexOption.IGNORE_CASE), "")
+                    .replace(Regex("\\b(?:drove\\s+them|dhruv\\s+gotham|dhruv\\s+gautham|drew\\s+gotham|dhruv\\s+got\\s+them)\\b", RegexOption.IGNORE_CASE), "Dhruv Gautam")
                     .replace(Regex("\\b(?:vansh\\s+chaudhary|once\\s+chaudhary|vansh\\s+choudhary|vansh\\s+chaudhry)\\b", RegexOption.IGNORE_CASE), "Vansh Chaudhary")
+                    .replace(Regex("\\b(?:kaimnati|keimnati|carry\\s*minati|kerry\\s*minati|carrie\\s*minati|cari\\s*minati|kari\\s*minati|kairi\\s*minati|karri\\s*minati|carry\\s+me\\s+nati|carey\\s+minati|keriminati)\\b", RegexOption.IGNORE_CASE), "CarryMinati")
+                    .replace(Regex("\\b(?:tanmay\\s+bhatt|tanmay\\s+bhat|tanmay\\s+bat|tanmay\\s+but|thanmay\\s+bhatt?)\\b", RegexOption.IGNORE_CASE), "Tanmay Bhat")
+                    .replace(Regex("\\b(?:thanmay|tonmay|tan\\s+mai|tan\\s+may|tanmy|tanmei)\\b", RegexOption.IGNORE_CASE), "Tanmay")
+                    .replace(Regex("\\b(?:ajey\\s+nagar|ajay\\s+nager|ajay\\s+nagar)\\b", RegexOption.IGNORE_CASE), "Ajey Nagar")
+                    .replace(Regex("\\b(?:bhuvan\\s+bam|bhuvan\\s+bomb|bhuwan\\s+bam|bhuvan\\s+bum)\\b", RegexOption.IGNORE_CASE), "Bhuvan Bam")
+                    .replace(Regex("\\b(?:ashish\\s+chanchlani|aashish\\s+chanchlani|ashish\\s+chanclani)\\b", RegexOption.IGNORE_CASE), "Ashish Chanchlani")
+                    .replace(Regex("\\b(?:triggered\\s+insaan|triggered\\s+insan|triggred\\s+insaan)\\b", RegexOption.IGNORE_CASE), "Triggered Insaan")
+                    .replace(Regex("\\b(?:samay\\s+raina|samai\\s+raina|samey\\s+raina)\\b", RegexOption.IGNORE_CASE), "Samay Raina")
+                    .replace(Regex("\\b(?:dhruv\\s+rathee|dhruv\\s+rathi)\\b", RegexOption.IGNORE_CASE), "Dhruv Rathee")
+                    .replace(Regex("\\b(?:virat\\s+kohli|virat\\s+koli)\\b", RegexOption.IGNORE_CASE), "Virat Kohli")
+                    .replace(Regex("\\b(?:m\\.?\\s*s\\.?\\s*dhoni|ms\\s+doni)\\b", RegexOption.IGNORE_CASE), "MS Dhoni")
                     .replace(Regex("\\b(?:or|of)\\s+(?:just\\s+airflow|jest\\s+airflow|chest\\s+airflow|just\\s+air\\s+flow|gesture\\s*flow)(?:\\s+(?:ai|a\\s+i|a\\s+clause|a))?\\b", RegexOption.IGNORE_CASE), "of GestureFlow AI")
                     .replace(Regex("\\b(?:just\\s+airflow|jest\\s+airflow|chest\\s+airflow|just\\s+air\\s+flow|gesture\\s*flow)(?:\\s+(?:ai|a\\s+i|a\\s+clause))?\\b", RegexOption.IGNORE_CASE), "GestureFlow AI")
                     .replace(Regex("\\b(?:open\\s+(?:wispr|whisper|vesper|with\\s+spear))\\b", RegexOption.IGNORE_CASE), "OpenWhispr")
-                    .replace(Regex("\\bopen\\s+get\\s+up\\b", RegexOption.IGNORE_CASE), "open GitHub")
+                    .replace(Regex("\\b(?:blue\\s*stacks)\\b", RegexOption.IGNORE_CASE), "BlueStacks")
+                    .replace(Regex("\\b(?:cursor\\s*flow)\\b", RegexOption.IGNORE_CASE), "CursorFlow")
+                    .replace(Regex("\\b(?:anti\\s*gravity)\\b", RegexOption.IGNORE_CASE), "Antigravity")
+                    .replace(Regex("\\b(?:media\\s*pipe)\\b", RegexOption.IGNORE_CASE), "MediaPipe")
+                    .replace(Regex("\\b(?:you\\s*tube)\\b", RegexOption.IGNORE_CASE), "YouTube")
+                    .replace(Regex("\\b(?:whats\\s*app)\\b", RegexOption.IGNORE_CASE), "WhatsApp")
+                    .replace(Regex("\\b(?:linked\\s*in)\\b", RegexOption.IGNORE_CASE), "LinkedIn")
+                    .replace(Regex("\\b(?:git\\s*hub)\\b", RegexOption.IGNORE_CASE), "GitHub")
+                    .replace(Regex("\\b(open|on|in|from|to|check)\\s+get\\s+up\\b", RegexOption.IGNORE_CASE)) { "${it.groupValues[1]} GitHub" }
+                    .replace(Regex("\\b(the|a|an|i|to|in|is|it|of|and|my|we)\\s+\\1\\b", RegexOption.IGNORE_CASE), "$1")
                     .replace(Regex("\\bi\\b"), "I")
                     .replace(Regex("\\bi'(m|ve|ll|d)\\b", RegexOption.IGNORE_CASE)) { "I'${it.groupValues[1].lowercase(Locale.US)}" }
                     .replace(Regex("\\bim\\b", RegexOption.IGNORE_CASE), "I'm")
                     .replace(Regex("\\bdont\\b", RegexOption.IGNORE_CASE), "don't")
                     .replace(Regex("\\bcant\\b", RegexOption.IGNORE_CASE), "can't")
                     .replace(Regex("\\bwont\\b", RegexOption.IGNORE_CASE), "won't")
+                    .replace(Regex("\\bdidnt\\b", RegexOption.IGNORE_CASE), "didn't")
+                    .replace(Regex("\\bdoesnt\\b", RegexOption.IGNORE_CASE), "doesn't")
+                    .replace(Regex("\\byoure\\b", RegexOption.IGNORE_CASE), "you're")
+                    .replace(Regex("\\bthats\\b", RegexOption.IGNORE_CASE), "that's")
+                    .replace(Regex("\\btheres\\b", RegexOption.IGNORE_CASE), "there's")
                     .replace(Regex("^(Hey|Hi|Hello)\\s+(?=my\\s+name\\s+is\\b)", RegexOption.IGNORE_CASE)) { "${it.groupValues[1]}, " }
             }
             if (hadCloseCmd || forceCloseStrip) {

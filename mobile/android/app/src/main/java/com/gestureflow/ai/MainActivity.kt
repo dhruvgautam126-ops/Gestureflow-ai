@@ -342,7 +342,7 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
         }
 
         header.addView(TextView(this).apply {
-            text = "GestureFlow AI · v2.0.39"
+            text = "GestureFlow AI · v2.0.40"
             setTextColor(MonochromeTheme.INK_PRIMARY)
             textSize = 17f
             paint.isFakeBoldText = true
@@ -450,7 +450,7 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
             paint.isFakeBoldText = true
             textSize = 13.5f
         }
-        wisprMainBtn = makePillButton("OpenWhispr") {
+        wisprMainBtn = makePillButton("Listener") {
             if (!voiceManager.voiceEnabled) {
                 voiceManager.setVoiceWakeEnabled(true)
             }
@@ -532,7 +532,7 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
 
         // Status & Live Caption (transferred from main screen)
         liveCaptionPill = TextView(this).apply {
-            text = "● STANDBY  |  Hold hand in camera · Say 'open wispr' or 'mini'"
+            text = "● STANDBY  |  Hold hand in camera · Say 'open listener' or 'mini'"
             setTextColor(MonochromeTheme.CYAN_ACCENT)
             textSize = 11.5f
             paint.isFakeBoldText = true
@@ -626,7 +626,7 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
             ViewGroup.LayoutParams.WRAP_CONTENT, dp(34f)
         ).apply { rightMargin = dp(6f) })
         addSettingsAction("Privacy & Terms") { selectTab("privacy") }
-        addSettingsAction("Wispr") { voiceManager.toggleWispr() }
+        addSettingsAction("Listener") { voiceManager.toggleWispr() }
         addSettingsAction("Shadow Sleep") { enterShadowSleep() }
         addSettingsAction("Mini View") { enterMiniMode() }
         addSettingsAction("Fullscreen") { setFullscreen(!isFullscreenMode) }
@@ -1572,7 +1572,7 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
             btn.setTextColor(if (active) MonochromeTheme.BG_OBSIDIAN else MonochromeTheme.INK_PRIMARY)
         }
         if (::wisprInputBox.isInitialized) {
-            wisprInputBox.hint = "OpenWhispr output (${VoiceCommandManager.languageDisplayName(current)}) — say 'open wispr'…"
+            wisprInputBox.hint = "Listener output (${VoiceCommandManager.languageDisplayName(current)}) — say 'open listener' / end with 'check'…"
         }
     }
 
@@ -1587,8 +1587,8 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
         bgToggleBtn?.text = if (bgOn) "Stop 24/7 Background Service" else "Start 24/7 Background Service"
 
         specsStatusLabel?.text = """
-            RUNTIME & HARDWARE DIAGNOSTICS · v2.0.39
-            • App Release: GestureFlow AI v2.0.39 (Build 39)
+            RUNTIME & HARDWARE DIAGNOSTICS · v2.0.40
+            • App Release: GestureFlow AI v2.0.40 (Build 40)
             • Camera Input: ${gestureEngine.currentCameraLabel()} (${if (gestureEngine.isCameraRunning()) "Streaming" else "Off"})
             • Camera FPS: ${String.format(Locale.US, "%.1f", latestFps)} FPS  ·  AI Latency: ${latestLatencyMs} ms
             • Voice AI Engine: $currentVoiceStatus
@@ -1670,111 +1670,117 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
         latestFps = fps
         if (!isForegroundActive) return
 
-        val nowMs = SystemClock.uptimeMillis()
-        if (nowMs - lastFpsLabelUpdateAt >= 350L) {
-            lastFpsLabelUpdateAt = nowMs
-            val liveStr = if (fps > 0f) " · ${fps.toInt()}" else ""
-            if (::fpsOptionBtn.isInitialized) fpsOptionBtn.text = "${gestureEngine.targetFps} FPS$liveStr"
-            if (::quickFpsPill.isInitialized) quickFpsPill.text = "${gestureEngine.targetFps} FPS$liveStr"
-        }
+        // MediaPipe invokes result callbacks on a background thread; ALWAYS hop to the UI
+        // thread before mutating any Android View (prevents CalledFromWrongThreadException crash).
+        runOnUiThread {
+            if (!isForegroundActive || isFinishing || isDestroyed) return@runOnUiThread
 
-        val showVirtualMouse = gestureEngine.mouseEnabled
-        val badge = if (hands.isEmpty()) actionLabel else "$primaryGesture · $actionLabel"
-        val badgeColor = if (hands.isEmpty()) MonochromeTheme.INK_MUTED else MonochromeTheme.CYAN_ACCENT
-        val mirrorHoriz = gestureEngine.isFrontCamera() && gestureEngine.mirrorPreview
-        val wantScaleX = if (gestureEngine.isFrontCamera() && !gestureEngine.mirrorPreview) -1f else 1f
-        if (previewView.scaleX != wantScaleX) {
-            previewView.scaleX = wantScaleX
-        }
+            val nowMs = SystemClock.uptimeMillis()
+            if (nowMs - lastFpsLabelUpdateAt >= 350L) {
+                lastFpsLabelUpdateAt = nowMs
+                val liveStr = if (fps > 0f) " · ${fps.toInt()}" else ""
+                if (::fpsOptionBtn.isInitialized) fpsOptionBtn.text = "${gestureEngine.targetFps} FPS$liveStr"
+                if (::quickFpsPill.isInitialized) quickFpsPill.text = "${gestureEngine.targetFps} FPS$liveStr"
+            }
 
-        overlayView.updateFrame(hands, badge, badgeColor, mirrorHoriz, frameWidth, frameHeight)
+            val showVirtualMouse = gestureEngine.mouseEnabled
+            val badge = if (hands.isEmpty()) actionLabel else "$primaryGesture · $actionLabel"
+            val badgeColor = if (hands.isEmpty()) MonochromeTheme.INK_MUTED else MonochromeTheme.CYAN_ACCENT
+            val mirrorHoriz = gestureEngine.isFrontCamera() && gestureEngine.mirrorPreview
+            val wantScaleX = if (gestureEngine.isFrontCamera() && !gestureEngine.mirrorPreview) -1f else 1f
+            if (previewView.scaleX != wantScaleX) {
+                previewView.scaleX = wantScaleX
+            }
 
-        if (airGrabManager.bridgeConnected && hands.isNotEmpty()) {
-            airGrabManager.sendBridgeLandmarks(hands[0].points, primaryGesture, mirrorHoriz)
-        }
+            overlayView.updateFrame(hands, badge, badgeColor, mirrorHoriz, frameWidth, frameHeight)
 
-        // Update Desktop-style Live Caption Bar at bottom
-        if (::liveCaptionPill.isInitialized) {
-            if (hands.isEmpty()) {
-                liveCaptionPill.text = "○ STANDBY  |  $actionLabel"
-                liveCaptionPill.setTextColor(MonochromeTheme.INK_MUTED)
-            } else {
-                val picked = leftClickEvent || rightClickEvent || doubleClickEvent || dragEvent != null || extraAction != null
-                liveCaptionPill.text = "● $primaryGesture  |  $actionLabel"
-                liveCaptionPill.setTextColor(if (picked) MonochromeTheme.EMERALD else MonochromeTheme.CYAN_ACCENT)
+            if (airGrabManager.bridgeConnected && hands.isNotEmpty()) {
+                airGrabManager.sendBridgeLandmarks(hands[0].points, primaryGesture, mirrorHoriz)
             }
-        }
 
-        // Draw in-app full-screen Virtual Mouse Arrow unless system overlay already draws above app
-        val systemOverlayCursorActive = Settings.canDrawOverlays(this) && BackgroundCursorService.isRunning
-        if (::appMouseCursor.isInitialized) {
-            val showInAppArrow = showVirtualMouse && hands.isNotEmpty() && !systemOverlayCursorActive
-            appMouseCursor.updatePointer(cursorNormX, cursorNormY, showInAppArrow, isPinching)
-        }
-        GestureFlowAccessibilityService.updatePointer(cursorNormX, cursorNormY, showVirtualMouse && hands.isNotEmpty(), isPinching)
+            // Update Desktop-style Live Caption Bar at bottom
+            if (::liveCaptionPill.isInitialized) {
+                if (hands.isEmpty()) {
+                    liveCaptionPill.text = "○ STANDBY  |  $actionLabel"
+                    liveCaptionPill.setTextColor(MonochromeTheme.INK_MUTED)
+                } else {
+                    val picked = leftClickEvent || rightClickEvent || doubleClickEvent || dragEvent != null || extraAction != null
+                    liveCaptionPill.text = "● $primaryGesture  |  $actionLabel"
+                    liveCaptionPill.setTextColor(if (picked) MonochromeTheme.EMERALD else MonochromeTheme.CYAN_ACCENT)
+                }
+            }
 
-        if (leftClickEvent) {
-            if (!GestureFlowAccessibilityService.tapCurrent()) {
-                dispatchInAppTap(cursorNormX, cursorNormY)
+            // Draw in-app full-screen Virtual Mouse Arrow unless system overlay already draws above app
+            val systemOverlayCursorActive = Settings.canDrawOverlays(this) && BackgroundCursorService.isRunning
+            if (::appMouseCursor.isInitialized) {
+                val showInAppArrow = showVirtualMouse && hands.isNotEmpty() && !systemOverlayCursorActive
+                appMouseCursor.updatePointer(cursorNormX, cursorNormY, showInAppArrow, isPinching)
             }
-        }
-        if (dragEvent != null && dragEvent.size >= 4) {
-            if (!GestureFlowAccessibilityService.dragBetween(dragEvent[0], dragEvent[1], dragEvent[2], dragEvent[3])) {
-                dispatchInAppDrag(dragEvent[0], dragEvent[1], dragEvent[2], dragEvent[3])
-            }
-        }
-        if (doubleClickEvent) {
-            if (!GestureFlowAccessibilityService.doubleTapCurrent()) {
-                dispatchInAppTap(cursorNormX, cursorNormY)
-                appMouseCursor.postDelayed({ dispatchInAppTap(cursorNormX, cursorNormY) }, 80L)
-            }
-        }
-        if (rightClickEvent) {
-            if (!GestureFlowAccessibilityService.performBack()) {
-                onBackPressedDispatcher.onBackPressed()
-            }
-        }
-        if (kotlin.math.abs(scrollDeltaY) > 12f) {
-            if (!GestureFlowAccessibilityService.scrollBy(scrollDeltaY)) {
-                val dyPx = -scrollDeltaY.toInt() / 3
-                mainScrollView?.smoothScrollBy(0, dyPx)
-                (tabPanels[activeTabKey] as? ScrollView)?.smoothScrollBy(0, dyPx)
-            }
-        }
-        when (extraAction) {
-            "MIDDLE_CLICK" -> {
+            GestureFlowAccessibilityService.updatePointer(cursorNormX, cursorNormY, showVirtualMouse && hands.isNotEmpty(), isPinching)
+
+            if (leftClickEvent) {
                 if (!GestureFlowAccessibilityService.tapCurrent()) {
                     dispatchInAppTap(cursorNormX, cursorNormY)
                 }
-                setNotice("Gesture THREE FINGERS -> Middle click")
             }
-            "MEDIA_PLAY_PAUSE" -> {
-                GestureFlowAccessibilityService.mediaPlayPause(this)
-                setNotice("Gesture SHAKA -> Play / Pause")
-            }
-            "MUTE_AUDIO" -> {
-                GestureFlowAccessibilityService.toggleMute(this)
-                setNotice("Gesture OK SIGN -> Mute toggled")
-            }
-            "APP_SWITCH_PREV" -> {
-                if (!GestureFlowAccessibilityService.swipeHorizontal(false)) {
-                    val keys = listOf("tune", "gestures", "share", "specs", "expo")
-                    val idx = (keys.indexOf(activeTabKey) - 1 + keys.size) % keys.size
-                    selectTab(keys[idx])
+            if (dragEvent != null && dragEvent.size >= 4) {
+                if (!GestureFlowAccessibilityService.dragBetween(dragEvent[0], dragEvent[1], dragEvent[2], dragEvent[3])) {
+                    dispatchInAppDrag(dragEvent[0], dragEvent[1], dragEvent[2], dragEvent[3])
                 }
-                setNotice("Gesture APP SWITCH -> <- Prev")
             }
-            "APP_SWITCH_NEXT" -> {
-                if (!GestureFlowAccessibilityService.swipeHorizontal(true)) {
-                    val keys = listOf("tune", "gestures", "share", "specs", "expo")
-                    val idx = (keys.indexOf(activeTabKey) + 1) % keys.size
-                    selectTab(keys[idx])
+            if (doubleClickEvent) {
+                if (!GestureFlowAccessibilityService.doubleTapCurrent()) {
+                    dispatchInAppTap(cursorNormX, cursorNormY)
+                    appMouseCursor.postDelayed({ dispatchInAppTap(cursorNormX, cursorNormY) }, 80L)
                 }
-                setNotice("Gesture APP SWITCH -> Next ->")
             }
-        }
-        if (activeTabKey == "specs") {
-            updateSpecsAndBadges()
+            if (rightClickEvent) {
+                if (!GestureFlowAccessibilityService.performBack()) {
+                    onBackPressedDispatcher.onBackPressed()
+                }
+            }
+            if (kotlin.math.abs(scrollDeltaY) > 12f) {
+                if (!GestureFlowAccessibilityService.scrollBy(scrollDeltaY)) {
+                    val dyPx = -scrollDeltaY.toInt() / 3
+                    mainScrollView?.smoothScrollBy(0, dyPx)
+                    (tabPanels[activeTabKey] as? ScrollView)?.smoothScrollBy(0, dyPx)
+                }
+            }
+            when (extraAction) {
+                "MIDDLE_CLICK" -> {
+                    if (!GestureFlowAccessibilityService.tapCurrent()) {
+                        dispatchInAppTap(cursorNormX, cursorNormY)
+                    }
+                    setNotice("Gesture THREE FINGERS -> Middle click")
+                }
+                "MEDIA_PLAY_PAUSE" -> {
+                    GestureFlowAccessibilityService.mediaPlayPause(this)
+                    setNotice("Gesture SHAKA -> Play / Pause")
+                }
+                "MUTE_AUDIO" -> {
+                    GestureFlowAccessibilityService.toggleMute(this)
+                    setNotice("Gesture OK SIGN -> Mute toggled")
+                }
+                "APP_SWITCH_PREV" -> {
+                    if (!GestureFlowAccessibilityService.swipeHorizontal(false)) {
+                        val keys = listOf("tune", "gestures", "share", "specs", "expo")
+                        val idx = (keys.indexOf(activeTabKey) - 1 + keys.size) % keys.size
+                        selectTab(keys[idx])
+                    }
+                    setNotice("Gesture APP SWITCH -> <- Prev")
+                }
+                "APP_SWITCH_NEXT" -> {
+                    if (!GestureFlowAccessibilityService.swipeHorizontal(true)) {
+                        val keys = listOf("tune", "gestures", "share", "specs", "expo")
+                        val idx = (keys.indexOf(activeTabKey) + 1) % keys.size
+                        selectTab(keys[idx])
+                    }
+                    setNotice("Gesture APP SWITCH -> Next ->")
+                }
+            }
+            if (activeTabKey == "specs") {
+                updateSpecsAndBadges()
+            }
         }
     }
 
@@ -1887,19 +1893,19 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
             }
             action == "wispr_open" -> {
                 openSettingsModal()
-                onRuntimeWisprState(true, "OpenWhispr listening…", 0f)
+                onRuntimeWisprState(true, "Listener active… end with 'check'", 0f)
             }
             action.startsWith("wispr_open:") -> {
                 val mode = action.substringAfter(":")
                 prefs.edit().putString("wisprLanguageMode", mode).apply()
                 refreshWisprLangButtons()
-                onRuntimeWisprState(true, "OpenWhispr (${VoiceCommandManager.languageDisplayName(mode)})…", 0f)
+                onRuntimeWisprState(true, "Listener (${VoiceCommandManager.languageDisplayName(mode)})… end with 'check'", 0f)
             }
             action.startsWith("wispr_lang:") -> {
                 val mode = action.substringAfter(":")
                 prefs.edit().putString("wisprLanguageMode", mode).apply()
                 refreshWisprLangButtons()
-                setNotice("OpenWhispr switched to ${VoiceCommandManager.languageDisplayName(mode)}")
+                setNotice("Listener switched to ${VoiceCommandManager.languageDisplayName(mode)}")
             }
         }
     }
@@ -1912,7 +1918,7 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
             lp.width = dp(24f + rmsLevel * 220f)
             wisprWaveformBar.layoutParams = lp
             if (::liveCaptionPill.isInitialized && partialText.isNotBlank()) {
-                liveCaptionPill.text = "● WISPR  |  $partialText"
+                liveCaptionPill.text = "● LISTENER  |  $partialText"
                 liveCaptionPill.setTextColor(MonochromeTheme.CYAN_ACCENT)
             }
         }
@@ -1924,15 +1930,15 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
             val prev = wisprInputBox.text?.toString().orEmpty().trim()
             wisprInputBox.setText(if (prev.isBlank()) cleanedText else "$prev $cleanedText")
             val clip = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-            clip?.setPrimaryClip(ClipData.newPlainText("OpenWhispr", cleanedText))
+            clip?.setPrimaryClip(ClipData.newPlainText("Listener", cleanedText))
             GestureFlowAccessibilityService.typeOrCopyText(cleanedText)
-            setNotice("OpenWhispr typed & copied: \"$cleanedText\"")
+            setNotice("Listener typed & copied: \"$cleanedText\"")
             if (::liveCaptionPill.isInitialized) {
                 liveCaptionPill.text = "● TYPED  |  $cleanedText"
                 liveCaptionPill.setTextColor(MonochromeTheme.EMERALD)
             }
         } else {
-            setNotice(if (stoppedByCommand) "OpenWhispr closed." else "OpenWhispr stopped (silence).")
+            setNotice(if (stoppedByCommand) "Listener finished." else "Listener stopped (silence).")
         }
     }
 

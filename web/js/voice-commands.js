@@ -172,7 +172,7 @@
     text = text.replace(/[^a-z0-9\s]/g, " ");
     text = text.replace(/\s+/g, " ").trim();
     text = text
-      .replace(/\b(?:whisper|whispr|wispar|vesper|vissper|visper|whisp|with\s+spear|with\s+severe|this\s+per|with\s+her)\b/g, "wispr")
+      .replace(/\b(?:listener|listner|whisper|whispr|wispar|vesper|vissper|visper|whisp|with\s+spear|with\s+severe|this\s+per|with\s+her)\b/g, "wispr")
       .replace(/\b(?:hinglish|hindi\s+plus\s+english|hindi\s+and\s+english)\b/g, "hindi english")
       .replace(/\b(?:gesture\s*flow|just\s*a\s*flow|just\s*airflow|jest\s*airflow)\b/g, "gestureflow")
       .replace(/\b(?:a\s+i|eye)\b/g, "ai");
@@ -336,11 +336,11 @@
     const forceCloseStrip = Boolean(options.forceCloseStrip);
     let text = String(raw || "").trim();
     text = text.replace(
-      /^(?:open\s+(?:wispr|whisper|whispr|vesper|with\s+spear|with\s+severe|this\s+per)(?:\s+(?:in\s+)?(?:indian\s+english|proper\s+hindi|hindi\s+english|hinglish|hindi|english))?|(?:wispr|whisper|vesper)\s+open)\b[\s,.:;-]*/i,
+      /^(?:open\s+(?:listener|listner|wispr|whisper|whispr|vesper|with\s+spear|with\s+severe|this\s+per)(?:\s+(?:in\s+)?(?:indian\s+english|proper\s+hindi|hindi\s+english|hinglish|hindi|english))?|(?:listener|listner|wispr|whisper|vesper)\s+open)\b[\s,.:;-]*/i,
       ""
     );
     const closeMatch = text.match(
-      /[\s,.:;-]*(?:(?:close|stop|clothes|closed|exit|end)\s+(?:wispr|whisper|whispr|vesper|with\s+spear|with\s+severe|this\s+per|with\s+her)|(?:wispr|whisper)\s+close|band\s+karo|बंद\s+करो)[.!?]*$/i
+      /[\s,.:;-]*(?:(?:close|stop|clothes|closed|exit|end)\s+(?:listener|listner|wispr|whisper|whispr|vesper|with\s+spear|with\s+severe|this\s+per|with\s+her)|(?:listener|listner|wispr|whisper)\s+close|band\s+karo|बंद\s+करो|\b(?:check|cheque|chek))[.!?]*$/i
     );
     let closedByCommand = false;
     if (closeMatch) {
@@ -350,18 +350,42 @@
 
     if (languageMode === "en" || languageMode === "hinglish") {
       text = text
+        .replace(/\b(?:uh|um|erm)\b/gi, "")
         .replace(/\b(?:drove\s+them|dhruv\s+gotham|dhruv\s+gautham|drew\s+gotham|dhruv\s+got\s+them)\b/gi, "Dhruv Gautam")
         .replace(/\b(?:vansh\s+chaudhary|once\s+chaudhary|vansh\s+choudhary|vansh\s+chaudhry)\b/gi, "Vansh Chaudhary")
+        .replace(/\b(?:kaimnati|keimnati|carry\s*minati|kerry\s*minati|carrie\s*minati|cari\s*minati|kari\s*minati|kairi\s*minati|karri\s*minati|carry\s+me\s+nati|carey\s+minati|keriminati)\b/gi, "CarryMinati")
+        .replace(/\b(?:tanmay\s+bhatt|tanmay\s+bhat|tanmay\s+bat|tanmay\s+but|thanmay\s+bhatt?)\b/gi, "Tanmay Bhat")
+        .replace(/\b(?:thanmay|tonmay|tan\s+mai|tan\s+may|tanmy|tanmei)\b/gi, "Tanmay")
+        .replace(/\b(?:ajey\s+nagar|ajay\s+nager|ajay\s+nagar)\b/gi, "Ajey Nagar")
+        .replace(/\b(?:bhuvan\s+bam|bhuvan\s+bomb|bhuwan\s+bam|bhuvan\s+bum)\b/gi, "Bhuvan Bam")
+        .replace(/\b(?:ashish\s+chanchlani|aashish\s+chanchlani|ashish\s+chanclani)\b/gi, "Ashish Chanchlani")
+        .replace(/\b(?:triggered\s+insaan|triggered\s+insan|triggred\s+insaan)\b/gi, "Triggered Insaan")
+        .replace(/\b(?:samay\s+raina|samai\s+raina|samey\s+raina)\b/gi, "Samay Raina")
+        .replace(/\b(?:dhruv\s+rathee|dhruv\s+rathi)\b/gi, "Dhruv Rathee")
+        .replace(/\b(?:virat\s+kohli|virat\s+koli)\b/gi, "Virat Kohli")
+        .replace(/\b(?:m\.?\s*s\.?\s*dhoni|ms\s+doni)\b/gi, "MS Dhoni")
         .replace(/\b(?:or|of)\s+(?:just\s+airflow|jest\s+airflow|chest\s+airflow|just\s+air\s+flow|gesture\s*flow)(?:\s+(?:ai|a\s+i|a\s+clause|a))?\b/gi, "of GestureFlow AI")
         .replace(/\b(?:just\s+airflow|jest\s+airflow|chest\s+airflow|just\s+air\s+flow|gesture\s*flow)(?:\s+(?:ai|a\s+i|a\s+clause))?\b/gi, "GestureFlow AI")
         .replace(/\b(?:open\s+(?:wispr|whisper|vesper|with\s+spear))\b/gi, "OpenWhispr")
-        .replace(/\bopen\s+get\s+up\b/gi, "open GitHub")
+        .replace(/\b(?:blue\s*stacks)\b/gi, "BlueStacks")
+        .replace(/\b(?:cursor\s*flow)\b/gi, "CursorFlow")
+        .replace(/\b(?:anti\s*gravity)\b/gi, "Antigravity")
+        .replace(/\b(?:media\s*pipe)\b/gi, "MediaPipe")
+        .replace(/\b(?:you\s*tube)\b/gi, "YouTube")
+        .replace(/\b(?:whats\s*app)\b/gi, "WhatsApp")
+        .replace(/\b(?:linked\s*in)\b/gi, "LinkedIn")
+        .replace(/\b(?:git\s*hub)\b/gi, "GitHub")
+        .replace(/\b(open|on|in|from|to|check)\s+get\s+up\b/gi, "$1 GitHub")
+        .replace(/\b(the|a|an|i|to|in|is|it|of|and|my|we)\s+\1\b/gi, "$1")
         .replace(/\bi\b/g, "I")
         .replace(/\bi'(m|ve|ll|d)\b/gi, (_, sfx) => `I'${sfx.toLowerCase()}`)
         .replace(/\b(im)\b/gi, "I'm")
         .replace(/\b(dont)\b/gi, "don't")
         .replace(/\b(cant)\b/gi, "can't")
         .replace(/\b(wont)\b/gi, "won't")
+        .replace(/\b(didnt)\b/gi, "didn't")
+        .replace(/\b(doesnt)\b/gi, "doesn't")
+        .replace(/\b(youre)\b/gi, "you're")
         .replace(/\b(hes)\b/gi, "he's")
         .replace(/\b(shes)\b/gi, "she's")
         .replace(/\b(thats)\b/gi, "that's")

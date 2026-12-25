@@ -438,7 +438,7 @@ class MiniVideoWindow(tk.Toplevel):
 
         self.wispr_button = PillButton(
             wispr_bar,
-            text="Wispr",
+            text="Listener",
             command=on_toggle_wispr or (lambda: None),
             variant="primary",
             surface_bg=SURFACE_CARD,
@@ -450,7 +450,7 @@ class MiniVideoWindow(tk.Toplevel):
 
         self.wispr_text_label = tk.Label(
             wispr_bar,
-            text="OpenWhispr ready…",
+            text="Listener ready…",
             bg=PILL_BG,
             fg=MUTED,
             font=("Segoe UI", 8),
@@ -520,7 +520,7 @@ class MiniVideoWindow(tk.Toplevel):
     ) -> None:
         short_label = gesture_text.split("·")[0].strip() if gesture_text else "Standby"
         lang_tag = get_wispr_language_label(wispr_lang, short=True)
-        snippet = (wispr_text or ("Listening…" if wispr_open else "OpenWhispr ready…")).strip()
+        snippet = (wispr_text or ("Listening…" if wispr_open else "Listener ready…")).strip()
         if len(snippet) > 36:
             snippet = snippet[-36:]
         sync_key = (cam_on, mouse_on, mirror_on, short_label, gesture_text, wispr_open, lang_tag, snippet)
@@ -538,7 +538,7 @@ class MiniVideoWindow(tk.Toplevel):
             fg=MINT if gesture_text.startswith("Picked:") else SKY,
         )
         self.wispr_lang_button.configure(text=lang_tag)
-        self.wispr_button.configure(text="Stop" if wispr_open else "Wispr")
+        self.wispr_button.configure(text="Stop" if wispr_open else "Listener")
         self.wispr_text_label.configure(
             text=snippet,
             fg=TEXT if (wispr_open or wispr_text) else MUTED,
@@ -613,7 +613,7 @@ class LiquidGlassWindow(DetectionWindow):
         )
         ttk.Label(
             brand,
-            text="Offline Hand Gesture & Air Handoff · v2.0.39",
+            text="Offline Hand Gesture & Air Handoff · v2.0.40",
             style="Subtitle.TLabel",
         ).grid(row=1, column=0, sticky="w", pady=(2, 0))
 
@@ -917,7 +917,7 @@ class LiquidGlassWindow(DetectionWindow):
         self._info_segmented = SegmentedPill(
             info_panel,
             options=(
-                ("wispr", "OpenWhispr"),
+                ("wispr", "Listener"),
                 ("tune", "Settings"),
                 ("gestures", "Gestures"),
                 ("specs", "System"),
@@ -941,7 +941,7 @@ class LiquidGlassWindow(DetectionWindow):
         wispr_hdr.columnconfigure(0, weight=1)
         ttk.Label(
             wispr_hdr,
-            text='OFFLINE VOICE ("ARISE" / "OPEN WISPR") & TRAY',
+            text='OFFLINE VOICE ("ARISE" / "OPEN LISTENER") & TRAY',
             style="InnerTitle.TLabel",
         ).grid(row=0, column=0, sticky="w")
         self.voice_status_label = ttk.Label(
@@ -967,7 +967,7 @@ class LiquidGlassWindow(DetectionWindow):
 
         self.wispr_button = PillButton(
             voice_row,
-            text="Open Wispr",
+            text="Open Listener",
             command=self._toggle_wispr_dictation,
             variant="primary",
             surface_bg=SURFACE_CARD,
@@ -1738,7 +1738,7 @@ class LiquidGlassWindow(DetectionWindow):
                 style="InnerActive.TLabel" if self._voice_wake_enabled else "InnerMuted.TLabel",
             )
         self._set_camera_notice(
-            f"Offline Voice Wake {state} ('arise' / 'shadow sleep' / 'open wispr' · Ctrl+Alt+A/S/W)."
+            f"Offline Voice Wake {state} ('arise' / 'shadow sleep' / 'open listener' · Ctrl+Alt+A/S/W)."
         )
 
     def _sync_wispr_scroll_region(self, _event=None) -> None:
@@ -1905,7 +1905,7 @@ class LiquidGlassWindow(DetectionWindow):
             except Exception:
                 pass
         self._refresh_wispr_lang_indicators(key)
-        self._set_camera_notice(f"OpenWhispr Language -> {get_wispr_language_label(key)}")
+        self._set_camera_notice(f"Listener Language -> {get_wispr_language_label(key)}")
 
     def _cycle_wispr_language(self) -> None:
         """Cycle through core primary language options (English -> Hinglish -> Hindi)."""
@@ -1928,13 +1928,13 @@ class LiquidGlassWindow(DetectionWindow):
         self.wispr_waveform_overlay.reset_wave()
         self.wispr_waveform_overlay.show_wave(0.0)
         if hasattr(self, "wispr_button"):
-            self.wispr_button.configure(text="Close Wispr")
+            self.wispr_button.configure(text="Close Listener")
         lang_tag = get_wispr_language_label(
             getattr(self.tray_voice, "dictation_language", DEFAULT_WISPR_LANGUAGE),
             short=True,
         )
         self._set_camera_notice(
-            f"OpenWhispr [{lang_tag}] ON · Speak now, then say 'close wispr' (or pause 6s)."
+            f"Listener [{lang_tag}] ON · Speak now, then end with 'check' (or pause 6s)."
         )
         if self._wispr_wave_after_id is None:
             self._wispr_wave_after_id = self.after(55, self._tick_wispr_waveform)
@@ -1948,7 +1948,7 @@ class LiquidGlassWindow(DetectionWindow):
             self._wispr_wave_after_id = None
         self.wispr_waveform_overlay.hide()
         if hasattr(self, "wispr_button"):
-            self.wispr_button.configure(text="Open Wispr")
+            self.wispr_button.configure(text="Open Listener")
 
     def _tick_wispr_waveform(self) -> None:
         self._wispr_wave_after_id = None
@@ -1969,7 +1969,7 @@ class LiquidGlassWindow(DetectionWindow):
             self._start_wispr_ui()
         else:
             self._set_camera_notice(
-                "Offline Vosk model is required to run OpenWhispr voice keyboard."
+                "Offline Vosk model is required to run Listener voice keyboard."
             )
 
     def _poll_tray_voice(self) -> None:
@@ -2012,7 +2012,7 @@ class LiquidGlassWindow(DetectionWindow):
                         self._set_camera_notice(f'Wispr listening: "{ev.text[-68:]}"')
                     elif ev.action == "processing":
                         self._stop_wispr_ui()
-                        self._set_camera_notice(f"OpenWhispr finalizing ({ev.phrase or 'hinglish'})…")
+                        self._set_camera_notice(f"Listener finalizing ({ev.phrase or 'hinglish'})…")
                     elif ev.action == "commit":
                         self._stop_wispr_ui()
                         if ev.text:
@@ -2032,9 +2032,9 @@ class LiquidGlassWindow(DetectionWindow):
                             self._set_camera_notice(f'Wispr typed & synced: "{spoken_text[:64]}"')
                         else:
                             msg = (
-                                "OpenWhispr stopped (6s silence)."
+                                "Listener stopped (6s silence)."
                                 if ev.phrase == "timeout"
-                                else "OpenWhispr voice keyboard closed."
+                                else "Listener voice keyboard closed."
                             )
                             self._set_camera_notice(msg)
                 elif ev.action == "wispr_open" or (ev.action and ev.action.startswith("wispr_open:")):

@@ -95,6 +95,8 @@ class GestureEngine(
     @Volatile var mirrorPreview: Boolean = true
     @Volatile var targetFps: Int = if (isLowRamProfile) 15 else 30 // 15 on 2-4 GB RAM devices, 30 default
     @Volatile private var lastFrameSubmittedAt: Long = 0L
+    @Volatile private var inferenceInFlight: Boolean = false
+    @Volatile private var inferenceStartedAt: Long = 0L
 
     @Volatile var sensitivity: Float = 1.35f     // 0.7 .. 2.5
     @Volatile var smoothing: Float = 0.55f       // 0.15 .. 0.85 (higher = smoother)
@@ -238,8 +240,12 @@ class GestureEngine(
                 .setMinHandDetectionConfidence(0.45f)
                 .setMinHandPresenceConfidence(0.45f)
                 .setMinTrackingConfidence(0.45f)
-                .setResultListener { result, _ -> handleRecognizerResult(result) }
+                .setResultListener { result, _ ->
+                    inferenceInFlight = false
+                    handleRecognizerResult(result)
+                }
                 .setErrorListener { err ->
+                    inferenceInFlight = false
                     listener.onCameraStateChanged(cameraRunning, currentCamera.label, "AI: ${err.message}")
                 }
                 .build()
@@ -386,13 +392,15 @@ class GestureEngine(
     private fun processCameraFrame(proxy: ImageProxy) {
         try {
             if (closedEngine || !cameraRunning || !aiEnabled) return
+            val now = SystemClock.uptimeMillis()
+            // Prevent unbounded async MediaPipe queues on emulators / 2-4 GB RAM CPUs
+            if (inferenceInFlight && (now - inferenceStartedAt) < 1500L) return
             val fpsCap = targetFps
             if (fpsCap > 0) {
-                val now = SystemClock.uptimeMillis()
                 val minIntervalMs = (1000L / fpsCap).coerceAtLeast(1L)
                 if (now - lastFrameSubmittedAt < minIntervalMs) return
-                lastFrameSubmittedAt = now
             }
+            lastFrameSubmittedAt = now
 
             val raw = imageProxyToBitmap(proxy) ?: return
             // Physically rotate the bitmap upright and pass an isolated snapshot copy so
@@ -412,7 +420,13 @@ class GestureEngine(
                 val rawNow = SystemClock.uptimeMillis()
                 val monoTs = if (rawNow <= lastLiveTimestampMs) lastLiveTimestampMs + 1L else rawNow
                 lastLiveTimestampMs = monoTs
-                rec.recognizeAsync(mpImage, opts, monoTs)
+                inferenceInFlight = true
+                inferenceStartedAt = rawNow
+                try {
+                    rec.recognizeAsync(mpImage, opts, monoTs)
+                } catch (_: Throwable) {
+                    inferenceInFlight = false
+                }
             }
         } catch (_: Throwable) {
         } finally {

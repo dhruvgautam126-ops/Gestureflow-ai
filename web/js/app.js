@@ -813,7 +813,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (miniWisprLangBtn) miniWisprLangBtn.textContent = shortLangLabel(mobileVoice.languageMode);
     if (wisprActiveLangLabelEl) wisprActiveLangLabelEl.textContent = fullLangLabel(mobileVoice.languageMode);
     if (miniWisprMicBtn) {
-      miniWisprMicBtn.textContent = mobileVoice.wisprOpen ? "Stop" : "Wispr";
+      miniWisprMicBtn.textContent = mobileVoice.wisprOpen ? "Stop" : "Listener";
       miniWisprMicBtn.classList.toggle("active", Boolean(mobileVoice.wisprOpen));
     }
     renderWisprLanguageList(wisprLangSearchEl ? wisprLangSearchEl.value : "");
@@ -845,7 +845,7 @@ document.addEventListener("DOMContentLoaded", () => {
           if (miniWisprOutEl && text) miniWisprOutEl.textContent = text;
           if (!wisprPillEl) return;
           wisprPillEl.classList.toggle("hidden", !open);
-          if (wisprTextEl) wisprTextEl.textContent = text || "OpenWhispr listening…";
+          if (wisprTextEl) wisprTextEl.textContent = text || 'Listener active… end with "check" to finish';
         },
         onWisprCommit: (spokenText) => {
           syncMiniWisprUI();
@@ -1046,7 +1046,7 @@ document.addEventListener("DOMContentLoaded", () => {
   if (miniWisprOutEl) {
     miniWisprOutEl.addEventListener("click", () => {
       const txt = miniWisprOutEl.textContent || "";
-      if (txt && !txt.startsWith("OpenWhispr") && navigator.clipboard?.writeText) {
+      if (txt && !txt.startsWith("Listener") && !txt.startsWith("OpenWhispr") && navigator.clipboard?.writeText) {
         navigator.clipboard.writeText(txt).catch(() => {});
         updateBottomCaption("COPIED", txt, true);
       }

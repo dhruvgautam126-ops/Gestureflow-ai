@@ -284,6 +284,15 @@ def build_vosk_command_grammar() -> list[str]:
     seen: set[str] = set()
     grammar: list[str] = []
     for raw in (
+        "open listener",
+        "listener open",
+        "start listener",
+        "close listener",
+        "listener close",
+        "stop listener",
+        "open listener english",
+        "open listener hindi",
+        "open listener hindi english",
         "open whisper",
         "whisper open",
         "start whisper",
@@ -403,7 +412,7 @@ def parse_voice_phrase(
                 alias_lang = _WISPR_LANGUAGE_ALIASES[tok]
                 break
 
-    if any(w in ("wispr", "whisper", "whispr", "vesper", "whisp") for w in words):
+    if any(w in ("listener", "listner", "wispr", "whisper", "whispr", "vesper", "whisp") for w in words):
         if any(w in ("close", "clothes", "closed", "stop") for w in words):
             return "wispr_close"
         if any(w in ("open", "start", "switch") for w in words):
@@ -643,7 +652,7 @@ $menu = New-Object System.Windows.Forms.ContextMenuStrip
 $itemOpen = $menu.Items.Add('Arise / Open GestureFlow AI (Ctrl+Alt+A)')
 $itemMini = $menu.Items.Add('Mini Floating View (Ctrl+Alt+M)')
 $itemHide = $menu.Items.Add('Shadow Sleep to Tray (Ctrl+Alt+S)')
-$itemWispr = $menu.Items.Add('OpenWhispr Voice Keyboard (Ctrl+Alt+W)')
+$itemWispr = $menu.Items.Add('Listener Voice Keyboard (Ctrl+Alt+W)')
 $null = $menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
 $itemVoice = New-Object System.Windows.Forms.ToolStripMenuItem('Voice Wake (Offline)')
 $itemVoice.Checked = $voiceWanted
@@ -1150,6 +1159,10 @@ class TrayVoiceController:
             cmd_rec.SetWords(True)
             wispr_close_grammar = json.dumps(
                 [
+                    "check",
+                    "close listener",
+                    "listener close",
+                    "stop listener",
                     "close whisper",
                     "whisper close",
                     "stop whisper",
