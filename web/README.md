@@ -1,6 +1,6 @@
-# 🌊 GestureFlow AI — In-Browser Hand Gesture & 3D Medusae Experience
+# 🌊 GestureFlow AI — Powered by GESTRA · 3D Medusae Web Experience
 
-GestureFlow AI runs **100% client-side in your browser** on **Windows, macOS, iPad, iPhone, and Android** using WebAssembly and WebGL — no desktop install or backend server required. The only requirement is a **physical camera**.
+**GestureFlow AI** runs **100% client-side in your browser** on **Windows, macOS, iPad, iPhone, and Android** using WebAssembly and WebGL — powered by **G.E.S.T.R.A.** (*Gesture-Enabled System for Tracking, Recognition and Automation*, **“Beyond Touch. Beyond Voice.”**). No desktop install or backend server required — the only requirement is a **physical camera**.
 
 - **Live Hosted Site:** <https://dhruvgautam126-ops.github.io/Gestureflow-ai/>
 

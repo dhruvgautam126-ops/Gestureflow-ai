@@ -1,7 +1,7 @@
 {
   "name": "GestureFlow AI",
   "short_name": "GestureFlow",
-  "description": "Touchless hand tracking, voice keyboard & mobile desktop cursor controller.",
+  "description": "GestureFlow AI powered by GESTRA (Gesture-Enabled System for Tracking, Recognition and Automation) — Beyond Touch. Beyond Voice.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",

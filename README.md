@@ -1,5 +1,9 @@
 # 🌊 GestureFlow AI (Windows, macOS, Android & iOS · CBSE Expo, Meerut)
 
+### Powered by **G.E.S.T.R.A.** — *Gesture-Enabled System for Tracking, Recognition and Automation*
+> **“Beyond Touch. Beyond Voice.”**  
+> *"Hello, I'm GESTRA — your intelligent interaction assistant. I transform natural human gestures and commands into seamless digital actions."*
+
 **Created by Dhruv Gautam ([@dhruvgautam126-ops](https://github.com/dhruvgautam126-ops)) & Vansh Chaudhary ([@VANSH-MONSTER](https://github.com/VANSH-MONSTER)) — Team Contributors & Presenters at the CBSE Expo, Meerut.**
 
 **We have built GestureFlow AI across Windows, macOS, Android, and iOS** — officially **showcased at the CBSE Expo, Meerut** (with **Vansh Chaudhary**, classmate and team contributor, helping build the project and helping present Dhruv Gautam and GestureFlow AI at the exhibition) — a **100% offline-capable** hybrid 3D computer-vision desktop controller, voice-activated tray & OpenWhispr dictation suite, Wi-Fi Air-Grab file handoff system, and synchronized **Android & iOS mobile apps** powered by **MediaPipe** hand tracking with the **exact same hand, cursor, and voice controls** across every platform.
@@ -19,10 +23,11 @@
 
 ---
 
-## 🧩 Modules & Things GestureFlow AI Can Do
+## 🧩 Modules & Things GestureFlow AI + GESTRA Can Do
 
 | Module | File(s) | What It Does |
 | --- | --- | --- |
+| **GESTRA Intelligent AI Assistant** | [`__init__.py`](gestureflow_ai/__init__.py), [`liquid_glass_window.py`](gestureflow_ai/ui/liquid_glass_window.py), [`web/index.html`](web/index.html) | The intelligent interaction identity powering GestureFlow AI — calm, analytical, context-aware, and adaptive across Desktop, Android, iOS, and Web (*Beyond Touch. Beyond Voice.*). |
 | **Gesture Module (Hybrid 3D Vision + MLP)** | [`hand_gesture_advanced.py`](gestureflow_ai/hand_gesture_advanced.py), [`pose_classifier.npz`](models/gesture/pose_classifier.npz) | Combines MediaPipe 21-landmark detection with calibrated 3D joint angles, shaft/blade geometry, beginner-tolerant pose thresholds, and an offline `26 -> 48 -> 10` neural pose classifier (`99.92%` held-out validation). |
 | **Hand Control & Palm Pointer** | [`gesture_mouse_control.py`](gestureflow_ai/gesture_mouse_control.py) | Drives the real Windows mouse via `ctypes` / `user32` (`SendInput`), anchoring cursor aim at the center of the palm with anti-overlap debounce and 60 Hz ballistic smoothing. |
 | **Desktop App (Clear Glass UI & Mini View)** | [`liquid_glass_window.py`](gestureflow_ai/ui/liquid_glass_window.py), [`water_effects.py`](gestureflow_ai/ui/water_effects.py) | Translucent crystal Liquid Glass dashboard, Dynamic Island status pill, live **Tune / Gestures / System** tabs, always-on-top **Mini PiP**, **Native Win32 Bottom-Center Display Captions** (visible above fullscreen apps even when minimized), and click-through optical reticle. |

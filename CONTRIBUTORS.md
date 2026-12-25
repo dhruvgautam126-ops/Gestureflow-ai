@@ -1,6 +1,6 @@
 # GestureFlow AI — Creators & Team Contributors (CBSE Expo, Meerut)
 
-GestureFlow AI was created and showcased for the **CBSE Expo, Meerut** through the joint work of:
+GestureFlow AI — and its intelligent AI assistant **GESTRA** (*Gesture-Enabled System for Tracking, Recognition and Automation · “Beyond Touch. Beyond Voice.”*) — was created and showcased for the **CBSE Expo, Meerut** through the joint work of:
 
 ## Team Contributors & Creators
 

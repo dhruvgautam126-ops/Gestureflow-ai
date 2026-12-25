@@ -1729,16 +1729,16 @@ class TestOfflineVoiceAndTray(unittest.TestCase):
         for dock_id in ("quick-dock", "btn-dock-start-all", "btn-dock-cam", "btn-dock-ai", "btn-dock-mouse", "btn-dock-fps", "btn-dock-wispr", "btn-dock-settings"):
             self.assertIn(dock_id, web_html)
         kt_main = (app_root / "mobile" / "android" / "app" / "src" / "main" / "java" / "com" / "gestureflow" / "ai" / "MainActivity.kt").read_text(encoding="utf-8")
-        for kt_sym in ("quickCamPill", "quickAiPill", "quickMousePill", "quickFpsPill", "headerVoiceChip", "v2.0.40"):
+        for kt_sym in ("quickCamPill", "quickAiPill", "quickMousePill", "quickFpsPill", "headerVoiceChip", "v2.0.41"):
             self.assertIn(kt_sym, kt_main)
 
         from gestureflow_ai import __version__ as pkg_version
 
-        self.assertEqual(pkg_version, "2.0.40")
+        self.assertEqual(pkg_version, "2.0.41")
         gradle_text = (app_root / "mobile" / "android" / "app" / "build.gradle.kts").read_text(encoding="utf-8")
         self.assertIn("minSdk = 24", gradle_text)
-        self.assertIn("versionCode = 40", gradle_text)
-        self.assertIn('versionName = "2.0.40"', gradle_text)
+        self.assertIn("versionCode = 41", gradle_text)
+        self.assertIn('versionName = "2.0.41"', gradle_text)
         self.assertIn("enableV1Signing = true", gradle_text)
         self.assertIn("enableV3Signing = true", gradle_text)
         self.assertIn('abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86")', gradle_text)
@@ -1756,11 +1756,11 @@ class TestOfflineVoiceAndTray(unittest.TestCase):
         self.assertIn(":app:bundleRelease", workflow_text)
         self.assertIn("GestureFlowAI-Android-PlayStore.aab", workflow_text)
         ios_plist = (app_root / "mobile" / "ios" / "GestureFlowAI" / "Info.plist").read_text(encoding="utf-8")
-        self.assertIn("<string>2.0.40</string>", ios_plist)
-        self.assertIn("<string>40</string>", ios_plist)
+        self.assertIn("<string>2.0.41</string>", ios_plist)
+        self.assertIn("<string>41</string>", ios_plist)
         ios_vc = (app_root / "mobile" / "ios" / "GestureFlowAI" / "ViewController.swift").read_text(encoding="utf-8")
         self.assertIn("confidence: avgConf", ios_vc)
-        self.assertIn("v2.0.40", web_html)
+        self.assertIn("v2.0.41", web_html)
 
     def test_camera_os_import_and_full_voice_phrase_coverage(self) -> None:
         import numpy as np
@@ -1866,6 +1866,36 @@ class TestOfflineVoiceAndTray(unittest.TestCase):
         )
         self.assertTrue(stopped)
         self.assertEqual(cleaned, "CarryMinati and Tanmay Bhat played the game on BlueStacks")
+
+    def test_gestra_assistant_rebrand_preserves_parent_and_credits(self) -> None:
+        from gestureflow_ai import (
+            ASSISTANT_FULL_NAME,
+            ASSISTANT_INTRO,
+            ASSISTANT_NAME,
+            ASSISTANT_TAGLINE,
+        )
+
+        self.assertEqual(ASSISTANT_NAME, "GESTRA")
+        self.assertEqual(
+            ASSISTANT_FULL_NAME,
+            "Gesture-Enabled System for Tracking, Recognition and Automation",
+        )
+        self.assertEqual(ASSISTANT_TAGLINE, "Beyond Touch. Beyond Voice.")
+        self.assertIn("GESTRA", ASSISTANT_INTRO)
+
+        app_root = get_app_root()
+        for rel in (
+            "README.md",
+            "GUIDE.md",
+            "CONTRIBUTORS.md",
+            "web/README.md",
+            "web/index.html",
+            "mobile/android/app/src/main/java/com/gestureflow/ai/MainActivity.kt",
+        ):
+            txt = (app_root / rel).read_text(encoding="utf-8")
+            self.assertIn("GestureFlow AI", txt, msg=rel)
+            self.assertIn("GESTRA", txt, msg=rel)
+            self.assertIn("Beyond Touch. Beyond Voice.", txt, msg=rel)
 
 
 if __name__ == "__main__":

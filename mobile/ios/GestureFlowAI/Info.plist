@@ -17,9 +17,9 @@
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>2.0.40</string>
+  <string>2.0.41</string>
   <key>CFBundleVersion</key>
-  <string>40</string>
+  <string>41</string>
   <key>ITSAppUsesNonExemptEncryption</key>
   <false/>
   <key>LSRequiresIPhoneOS</key>
@@ -37,11 +37,11 @@
     <string>UIInterfaceOrientationLandscapeRight</string>
   </array>
   <key>NSCameraUsageDescription</key>
-  <string>GestureFlow AI uses the camera for local hand-gesture tracking and the Virtual Mouse arrow pointer.</string>
+  <string>GestureFlow AI uses the camera locally for GESTRA hand-gesture tracking and the Virtual Mouse arrow pointer.</string>
   <key>NSMicrophoneUsageDescription</key>
-  <string>GestureFlow AI listens for voice commands (Find, Camera, AI, Mouse, Display, Open Wispr).</string>
+  <string>GestureFlow AI (GESTRA) listens for voice commands (Find, Camera, AI, Mouse, Display, Open Listener).</string>
   <key>NSSpeechRecognitionUsageDescription</key>
-  <string>GestureFlow AI processes voice commands and OpenWhispr speech dictation on iOS.</string>
+  <string>GestureFlow AI (GESTRA) processes voice commands and Listener/OpenWhispr speech dictation on iOS.</string>
   <key>NSLocalNetworkUsageDescription</key>
   <string>GestureFlow AI connects to your Windows or macOS desktop cursor bridge over local Wi-Fi.</string>
   <key>UIBackgroundModes</key>

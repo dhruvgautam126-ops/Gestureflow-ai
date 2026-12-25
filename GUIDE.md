@@ -1,5 +1,9 @@
 # GestureFlow AI — Guide
 
+> **Meet G.E.S.T.R.A.** — *Gesture-Enabled System for Tracking, Recognition and Automation*  
+> **“Beyond Touch. Beyond Voice.”**  
+> *"Hello, I'm GESTRA — your intelligent interaction assistant. I transform natural human gestures and commands into seamless digital actions."*
+
 > **Creators & Team Contributors (CBSE Expo, Meerut):** **Dhruv Gautam** (`@dhruvgautam126-ops`) & **Vansh Chaudhary** (`@VANSH-MONSTER`, classmate & team contributor who helped build GestureFlow AI and present it at the **CBSE Expo, Meerut**).  
 > Looking for the full school exhibition dossier (merging earlier **HomeGuardAI** engineering stages with **GestureFlow AI**)? See [`EXHIBITION_PROJECT.md`](EXHIBITION_PROJECT.md) and [`CONTRIBUTORS.md`](CONTRIBUTORS.md).
 

@@ -114,7 +114,7 @@ document.addEventListener("DOMContentLoaded", () => {
         "",
         1.0
       );
-      updateBottomCaption("READY", "Show one hand clearly", false);
+      updateBottomCaption("GESTRA", "Ready — show one hand clearly", false);
       gestures.resetDwell();
       cursor.hide();
       if (bridge && bridge.connected) bridge.notifyNoHand();
@@ -226,7 +226,7 @@ document.addEventListener("DOMContentLoaded", () => {
       primary = `NOW: ${liveGesture} · ${liveAction}`;
       secondary = pickedGestureState.gesture ? `Last picked: ${pickedGestureState.gesture} (${pickedGestureState.action})` : "Unified palm-anchored gestures active";
     } else {
-      primary = "READY · Show hand cleanly";
+      primary = "GESTRA · READY · Show hand cleanly";
       secondary = pickedGestureState.gesture ? `Last picked: ${pickedGestureState.gesture} (${pickedGestureState.action})` : "Captions update live below";
     }
 
@@ -941,7 +941,7 @@ document.addEventListener("DOMContentLoaded", () => {
             isTrackingPaused = false;
             isAiEnabled = true;
             if (camWin) camWin.classList.remove("minimized");
-            updateBottomCaption("EXPAND", "Expanded GestureFlow AI", true);
+            updateBottomCaption("EXPAND", "GESTRA · Expanded GestureFlow AI", true);
           } else if (action === "modal_close") {
             if (devicesModalCtrl) devicesModalCtrl.hide();
             if (featuresModalCtrl) featuresModalCtrl.hide();

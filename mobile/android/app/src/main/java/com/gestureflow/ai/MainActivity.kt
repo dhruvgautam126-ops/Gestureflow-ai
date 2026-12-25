@@ -209,7 +209,7 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
         super.onNewIntent(intent)
         if (intent.getBooleanExtra("arise", false)) {
             GestureFlowRuntime.miniModeActive = false
-            setNotice("GestureFlow AI Arisen.")
+            setNotice("GESTRA ready — GestureFlow AI arisen.")
         }
         val tabReq = intent.getStringExtra("openTab")
         if (!tabReq.isNullOrBlank()) {
@@ -342,7 +342,7 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
         }
 
         header.addView(TextView(this).apply {
-            text = "GestureFlow AI · v2.0.40"
+            text = "GestureFlow AI · v2.0.41"
             setTextColor(MonochromeTheme.INK_PRIMARY)
             textSize = 17f
             paint.isFakeBoldText = true
@@ -513,7 +513,7 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
             paint.isFakeBoldText = true
         })
         voiceChip = TextView(this).apply {
-            text = "● Initializing Offline Voice AI…"
+            text = "● GESTRA · Initializing Offline Voice AI…"
             setTextColor(MonochromeTheme.CYAN_ACCENT)
             textSize = 11.5f
         }
@@ -547,7 +547,7 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
         ).apply { bottomMargin = dp(6f) })
 
         noticeText = TextView(this).apply {
-            text = "Ready · GestureFlow AI Offline Mobile & Tablet Edition"
+            text = "Ready · GestureFlow AI powered by GESTRA · Beyond Touch. Beyond Voice."
             setTextColor(MonochromeTheme.INK_SECONDARY)
             textSize = 11.5f
             setPadding(dp(12f), dp(6f), dp(12f), dp(6f))
@@ -1183,15 +1183,19 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val card = TextView(this).apply {
             text = """
-                GESTUREFLOW AI · CBSE EXPO, MEERUT FLAGSHIP
-                Co-Creators & Team Contributors:
+                GESTUREFLOW AI · POWERED BY GESTRA
+                G.E.S.T.R.A. — Gesture-Enabled System for Tracking, Recognition and Automation
+                “Beyond Touch. Beyond Voice.”
+                “Hello, I'm GESTRA — your intelligent interaction assistant. I transform natural human gestures and commands into seamless digital actions.”
+
+                CBSE EXPO, MEERUT FLAGSHIP — Co-Creators & Team Contributors:
                 • Dhruv Gautam (@dhruvgautam126-ops)
                 • Vansh Chaudhary (@VANSH-MONSTER) — Classmate, Team Contributor & Presentation Co-Lead who helped build GestureFlow AI and present Dhruv Gautam & GestureFlow AI at the CBSE Expo, Meerut.
                 
                 Most Successful Project — Built as a unified, privacy-first touchless Human-Computer Interaction suite running natively across Windows, macOS, Android Phones & Tablets, iOS, and Web.
                 
                 • 100% On-Device Vision: Bundles Google MediaPipe gesture_recognizer.task right inside this APK (no internet required).
-                • Offline Voice + OpenWhispr: Understands full desktop wake, window, camera, AI, mouse, fullscreen, and OpenWhispr dictation commands natively.
+                • Offline Voice + Listener / OpenWhispr: Understands full desktop wake, window, camera, AI, mouse, fullscreen, and dictation commands natively ('open listener', end with 'check').
                 • Virtual Mouse Arrow Pointer: Full-screen Android Virtual Mouse arrow moves freely outside the video box across apps (auto-hidden when a physical mouse is attached).
                 • Cross-Device Air-Grab Share Drop: Transfers files between your Android Phone/Tablet and Windows/Mac laptop directly over Wi-Fi.
             """.trimIndent()
@@ -1587,8 +1591,8 @@ class MainActivity : AppCompatActivity(), GestureFlowRuntime.Client, LanAirGrabM
         bgToggleBtn?.text = if (bgOn) "Stop 24/7 Background Service" else "Start 24/7 Background Service"
 
         specsStatusLabel?.text = """
-            RUNTIME & HARDWARE DIAGNOSTICS · v2.0.40
-            • App Release: GestureFlow AI v2.0.40 (Build 40)
+            RUNTIME & HARDWARE DIAGNOSTICS · v2.0.41
+            • App Release: GestureFlow AI · Powered by GESTRA v2.0.41 (Build 41)
             • Camera Input: ${gestureEngine.currentCameraLabel()} (${if (gestureEngine.isCameraRunning()) "Streaming" else "Off"})
             • Camera FPS: ${String.format(Locale.US, "%.1f", latestFps)} FPS  ·  AI Latency: ${latestLatencyMs} ms
             • Voice AI Engine: $currentVoiceStatus

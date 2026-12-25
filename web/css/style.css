@@ -17,11 +17,14 @@
   --border-glass: rgba(220, 238, 255, 0.13);
   --border-glass-bright: rgba(186, 230, 253, 0.34);
 
-  /* Text & Accents */
+  /* Text & Accents — GESTRA Dark Navy · Electric Blue · Cyan */
   --text-main: #f8fafc;
   --text-muted: #c2d6ea;
   --text-dim: #7f9bb8;
+  --accent-blue: #3b82f6;
+  --accent-blue-soft: rgba(59, 130, 246, 0.22);
   --accent-cyan: #22d3ee;
+  --accent-cyan-soft: rgba(34, 211, 238, 0.16);
   --accent-green: #34d399;
   --accent-orange: #fbbf24;
   --accent-red: #f43f5e;

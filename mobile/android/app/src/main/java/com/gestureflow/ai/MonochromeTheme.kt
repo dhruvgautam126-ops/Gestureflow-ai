@@ -24,6 +24,8 @@ object MonochromeTheme {
     val INK_PRIMARY: Int = Color.parseColor("#F8FAFC")
     val INK_SECONDARY: Int = Color.parseColor("#94A3B8")
     val INK_MUTED: Int = Color.parseColor("#64748B")
+    val ELECTRIC_BLUE: Int = Color.parseColor("#3B82F6")
+    val ELECTRIC_BLUE_SOFT: Int = Color.parseColor("#1E3A8A")
     val CYAN_ACCENT: Int = Color.parseColor("#22D3EE")
     val EMERALD: Int = Color.parseColor("#10B981")
     val CORAL: Int = Color.parseColor("#FB7185")

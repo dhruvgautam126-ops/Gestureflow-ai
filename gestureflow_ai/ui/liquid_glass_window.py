@@ -22,6 +22,13 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageTk
 
+from gestureflow_ai import (
+    ASSISTANT_FULL_NAME,
+    ASSISTANT_INTRO,
+    ASSISTANT_NAME,
+    ASSISTANT_TAGLINE,
+    __version__ as APP_VERSION,
+)
 from gestureflow_ai.app_installer import (
     ICON_REL_ICO,
     ICON_REL_PNG,
@@ -368,7 +375,7 @@ class MiniVideoWindow(tk.Toplevel):
 
         self._title_lbl = tk.Label(
             header,
-            text="GestureFlow Mini · Standby",
+            text=f"{ASSISTANT_NAME} Mini · Standby",
             bg=SURFACE_CARD,
             fg=TEXT,
             font=("Segoe UI", 8, "bold"),
@@ -613,7 +620,7 @@ class LiquidGlassWindow(DetectionWindow):
         )
         ttk.Label(
             brand,
-            text="Offline Hand Gesture & Air Handoff · v2.0.40",
+            text=f"Powered by {ASSISTANT_NAME} · {ASSISTANT_TAGLINE} · v{APP_VERSION}",
             style="Subtitle.TLabel",
         ).grid(row=1, column=0, sticky="w", pady=(2, 0))
 
@@ -941,7 +948,7 @@ class LiquidGlassWindow(DetectionWindow):
         wispr_hdr.columnconfigure(0, weight=1)
         ttk.Label(
             wispr_hdr,
-            text='OFFLINE VOICE ("ARISE" / "OPEN LISTENER") & TRAY',
+            text=f'{ASSISTANT_NAME} VOICE ("ARISE" / "OPEN LISTENER") & TRAY',
             style="InnerTitle.TLabel",
         ).grid(row=0, column=0, sticky="w")
         self.voice_status_label = ttk.Label(
@@ -1285,6 +1292,7 @@ class LiquidGlassWindow(DetectionWindow):
         specs_tab.columnconfigure(1, weight=1)
         self._specs_labels: dict[str, ttk.Label] = {}
         spec_rows = (
+            ("assistant", "Assistant", f"{ASSISTANT_NAME} — {ASSISTANT_TAGLINE}"),
             ("session", "Session", "Standby · 0 frames"),
             ("rates", "Speed", "Cam — · View — · AI —"),
             ("model", "Model", "Hybrid 3D Landmarks + FP16"),
@@ -1919,7 +1927,7 @@ class LiquidGlassWindow(DetectionWindow):
         try:
             webbrowser.open(GITHUB_REPO_URL)
             self._set_camera_notice(
-                f"Opened GitHub repository: {GITHUB_REPO_URL} · Learn everything about GestureFlow AI"
+                f"{ASSISTANT_NAME}: Opened GitHub repository ({GITHUB_REPO_URL})."
             )
         except Exception as exc:
             self._set_camera_notice(f"Could not open GitHub: {exc}")
@@ -2226,7 +2234,7 @@ class LiquidGlassWindow(DetectionWindow):
             pass
         win = tk.Toplevel(self.parent)
         win.title("GestureFlow AI · Guide")
-        win.geometry("590x540")
+        win.geometry("610x640")
         win.configure(bg=BG)
         win.transient(self.parent)
         self._expo_guide_window = win
@@ -2237,11 +2245,17 @@ class LiquidGlassWindow(DetectionWindow):
 
         ttk.Label(
             body,
-            text="Guide",
+            text=f"GestureFlow AI · {ASSISTANT_NAME}",
             style="Brand.TLabel",
         ).grid(row=0, column=0, sticky="w", pady=(0, 8))
 
         sections = (
+            (
+                f"G.E.S.T.R.A. — {ASSISTANT_FULL_NAME}",
+                f"“{ASSISTANT_TAGLINE}”\n"
+                f"{ASSISTANT_INTRO}\n"
+                "Intelligent AI Assistant powering GestureFlow AI — analytical, calm, adaptive, and engineered to turn natural gestures into effortless digital actions.",
+            ),
             (
                 "Creators & Team Contributors (CBSE Expo, Meerut)",
                 "• Co-Creators: Dhruv Gautam (@dhruvgautam126-ops) & Vansh Chaudhary (@VANSH-MONSTER).\n"
@@ -2250,14 +2264,14 @@ class LiquidGlassWindow(DetectionWindow):
             (
                 "Project Evolution (HomeGuardAI -> GestureFlow AI)",
                 "• Evolved from our multi-phase HomeGuardAI architecture (async camera capture, FrameCoordinator, human-body association, persistent hand Track IDs, and volatile memory security principles) into GestureFlow AI.\n"
-                "• 100% Offline Desktop Engine: MediaPipe FP16 landmarks + our 26-feature 3D pose model + Windows System.Speech voice wake run completely offline on local CPU.\n"
+                "• 100% Offline Desktop Engine: MediaPipe FP16 landmarks + our 26-feature 3D pose model + offline voice wake run completely offline on local CPU.\n"
                 "• Palm-Anchored Pointer: Cursor aiming anchors at the middle of your palm with a fixed endpoint mark, so opening/tapping fingers never pulls the cursor away.",
             ),
             (
                 "What It Can Do + Voice & Background Tray",
                 "• Desktop Mouse: Pointing (palm-anchored aim), Thumb Tap on 1st finger (left click), Pinch (drag or tip-tap click), Victory V / Peace (right click), Three Fingers (middle click), Rock On (double click), Closed Fist (lock cursor).\n"
                 "• Slides, App Switch & Media: Open Hand palm up/down moves 1 slide or smooth-scrolls; Vertical Blade Palm swipes left/right across Windows apps; Shaka toggles Play/Pause; OK Sign mutes audio.\n"
-                "• Offline Voice & Taskbar Tray: Say 'GestureFlow arise' to pop the app onto the screen or 'GestureFlow close' to hide it into the system tray near the clock/battery arrow, plus LAN Air-Grab handoff & native display captions.",
+                "• Offline Voice & Taskbar Tray: Say 'GestureFlow arise' to pop the app onto the screen, 'open listener' to dictate (end with 'check'), or 'GestureFlow close' to hide it into the system tray.",
             ),
         )
         for idx, (title, copy) in enumerate(sections):
