@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import threading
 import time
 from dataclasses import dataclass
@@ -11,8 +12,8 @@ import numpy as np
 
 
 CAMERA_INDEX = 0
-REQUESTED_WIDTH = 960
-REQUESTED_HEIGHT = 540
+REQUESTED_WIDTH = 640
+REQUESTED_HEIGHT = 360
 REQUESTED_FPS = 30
 
 
@@ -62,7 +63,11 @@ class CameraCapture:
             return ()
 
         available: list[int] = []
-        backends = (cv2.CAP_DSHOW, None) if os.name == "nt" else (None,)
+        if os.name == "nt":
+            msmf = getattr(cv2, "CAP_MSMF", None)
+            backends = (cv2.CAP_DSHOW, msmf, None) if msmf is not None else (cv2.CAP_DSHOW, None)
+        else:
+            backends = (None,)
         for camera_index in range(max_index):
             for backend in backends:
                 camera = None
@@ -316,29 +321,54 @@ class CameraCapture:
             )
 
     def _open_camera(self, camera_index: int):
-        camera = (
-            cv2.VideoCapture(camera_index, cv2.CAP_DSHOW)
-            if os.name == "nt"
-            else cv2.VideoCapture(camera_index)
-        )
-        if os.name == "nt" and not camera.isOpened():
-            camera.release()
-            camera = cv2.VideoCapture(camera_index)
-        if not camera.isOpened():
-            camera.release()
-            return None
+        if os.name == "nt":
+            msmf = getattr(cv2, "CAP_MSMF", None)
+            backends = (cv2.CAP_DSHOW, msmf, None) if msmf is not None else (cv2.CAP_DSHOW, None)
+        else:
+            backends = (None,)
 
-        # Prefer MJPG on Windows DirectShow so 720p USB/laptop webcams deliver
-        # smooth ~30 FPS instead of falling back to slow uncompressed YUY2.
-        for prop, val in (
-            (cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG")),
-            (cv2.CAP_PROP_FRAME_WIDTH, REQUESTED_WIDTH),
-            (cv2.CAP_PROP_FRAME_HEIGHT, REQUESTED_HEIGHT),
-            (cv2.CAP_PROP_FPS, REQUESTED_FPS),
-            (cv2.CAP_PROP_BUFFERSIZE, 1),
-        ):
-            try:
-                camera.set(prop, val)
-            except (cv2.error, AttributeError):
-                pass
-        return camera
+        for backend in backends:
+            for use_mjpg in (True, False):
+                camera = None
+                try:
+                    camera = (
+                        cv2.VideoCapture(camera_index)
+                        if backend is None
+                        else cv2.VideoCapture(camera_index, backend)
+                    )
+                    if not camera.isOpened():
+                        camera.release()
+                        camera = None
+                        break
+
+                    props = [
+                        (cv2.CAP_PROP_FRAME_WIDTH, REQUESTED_WIDTH),
+                        (cv2.CAP_PROP_FRAME_HEIGHT, REQUESTED_HEIGHT),
+                        (cv2.CAP_PROP_FPS, REQUESTED_FPS),
+                        (cv2.CAP_PROP_BUFFERSIZE, 1),
+                    ]
+                    if use_mjpg:
+                        props.insert(0, (cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG")))
+                    for prop, val in props:
+                        try:
+                            camera.set(prop, val)
+                        except (cv2.error, AttributeError):
+                            pass
+
+                    # Confirm the backend delivers at least one real frame instead of
+                    # hanging on a black/empty DirectShow or MJPG stream.
+                    got_frame = False
+                    for attempt in range(4):
+                        ok, frame = camera.read()
+                        if ok and frame is not None and getattr(frame, "size", 0) > 0:
+                            got_frame = True
+                            break
+                        if attempt < 3:
+                            time.sleep(0.05)
+                    if got_frame:
+                        return camera
+                except (cv2.error, OSError):
+                    pass
+                if camera is not None:
+                    camera.release()
+        return None

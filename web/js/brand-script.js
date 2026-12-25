@@ -8,8 +8,10 @@
   if (!canvas) return;
 
   const ctx = canvas.getContext('2d');
-  const size = 44;
-  const block = 4;
+  const size = 48;
+  const block = 3;
+  canvas.width = size;
+  canvas.height = size;
 
   ctx.clearRect(0, 0, size, size);
 
@@ -77,9 +79,6 @@
   }
 
   btn.addEventListener('click', toggle);
-  btn.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' || e.key === ' ') toggle();
-  });
 
   // Click outside to close
   document.addEventListener('click', (e) => {

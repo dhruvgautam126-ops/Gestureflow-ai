@@ -29,11 +29,21 @@ class Jellyfish3D {
     this.dustMat = null;
     this.glowTexture = null;
 
-    // Mobile / GPU capability detection
-    this.isMobileProfile =
-      window.innerWidth <= 900 ||
-      (window.matchMedia && window.matchMedia("(pointer: coarse)").matches) ||
+    // Mobile / low-RAM / battery GPU capability detection
+    const prefersReducedMotion =
+      window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    this.isLowEndHardware =
+      prefersReducedMotion ||
+      (navigator.deviceMemory && navigator.deviceMemory <= 4) ||
       (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4);
+    this.isMobileProfile =
+      this.isLowEndHardware ||
+      window.innerWidth <= 900 ||
+      (window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
+    this.ecoMode = Boolean(this.isLowEndHardware || this.isMobileProfile);
+    this.cameraActive = false;
+    this.userEcoOverride = null;
+    this.lastRenderTs = 0;
 
     // Bioluminescent palette state
     this.colorCycleSpeed = 0.22;
@@ -100,15 +110,23 @@ class Jellyfish3D {
     this.camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 200);
     this.camera.position.set(0, -0.7, width <= 640 ? 15.2 : 13.8);
 
-    this.renderer = new THREE.WebGLRenderer({
-      canvas: this.canvas,
-      antialias: !this.isMobileProfile,
-      alpha: true,
-      powerPreference: "high-performance",
-    });
+    try {
+      this.renderer = new THREE.WebGLRenderer({
+        canvas: this.canvas,
+        antialias: !this.ecoMode && !this.isMobileProfile,
+        alpha: true,
+        // Avoid waking/throttling discrete GPUs on hybrid laptops running on battery
+        powerPreference: "low-power",
+      });
+    } catch (err) {
+      console.warn("WebGL unavailable, using lightweight CSS backdrop:", err);
+      this.renderer = null;
+      this.setEcoMode(true, false);
+      return;
+    }
     this.renderer.setSize(width, height);
-    const maxDpr = this.isMobileProfile ? 1.25 : 1.5;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
+    this.applyEcoVisualTier();
+    this.initBatteryEcoMonitor();
 
     this.glowTexture = this.createSoftGlowTexture();
 
@@ -719,8 +737,10 @@ class Jellyfish3D {
       t.material.uniforms.uColorB.value.copy(this.secondaryColor);
     });
 
-    // Throttle DOM CSS custom properties to ~7 Hz so frosted glass doesn't re-blur 60x/s!
-    if (now - this.lastThemeSyncAt >= 140) {
+    // Throttle DOM CSS custom properties heavily (skip in Eco mode) to avoid
+    // full-page backdrop-filter repaints on low-end / unplugged devices.
+    const themeSyncInterval = this.ecoMode ? 0 : 600;
+    if (themeSyncInterval > 0 && now - this.lastThemeSyncAt >= themeSyncInterval) {
       this.lastThemeSyncAt = now;
       const pHex = `#${this.primaryColor.getHexString()}`;
       const sHex = `#${this.secondaryColor.getHexString()}`;
@@ -744,10 +764,55 @@ class Jellyfish3D {
     }
   }
 
+  applyEcoVisualTier() {
+    document.body.classList.toggle("eco-mode", Boolean(this.ecoMode));
+    if (this.renderer) {
+      const maxDpr = this.ecoMode ? 1.0 : this.isMobileProfile ? 1.15 : 1.35;
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
+    }
+  }
+
+  setEcoMode(enabled, isUserOverride = true) {
+    this.ecoMode = Boolean(enabled);
+    if (isUserOverride) this.userEcoOverride = this.ecoMode;
+    this.applyEcoVisualTier();
+    return this.ecoMode;
+  }
+
+  setCameraActive(active) {
+    this.cameraActive = Boolean(active);
+  }
+
+  initBatteryEcoMonitor() {
+    if (typeof navigator.getBattery !== "function") return;
+    navigator.getBattery().then((battery) => {
+      const sync = () => {
+        if (this.userEcoOverride !== null) return;
+        const shouldEco = !battery.charging || battery.level <= 0.35 || this.isLowEndHardware || this.isMobileProfile;
+        if (shouldEco !== this.ecoMode) {
+          this.ecoMode = shouldEco;
+          this.applyEcoVisualTier();
+        }
+      };
+      sync();
+      battery.addEventListener("chargingchange", sync);
+      battery.addEventListener("levelchange", sync);
+    }).catch(() => {});
+  }
+
   animate(timestamp) {
     requestAnimationFrame(this.animate);
+    if (document.hidden || !this.renderer) return;
 
-    const delta = Math.max(0.004, Math.min(0.05, (timestamp - this.lastFrameTs) / 1000));
+    // Frame pacing: leave CPU/GPU headroom for hand tracking & unplugged battery life
+    const targetFps = this.cameraActive ? (this.ecoMode ? 12 : 18) : (this.ecoMode ? 24 : 30);
+    const minInterval = 1000 / targetFps;
+    if (this.lastRenderTs && timestamp - this.lastRenderTs < minInterval) {
+      return;
+    }
+    this.lastRenderTs = timestamp;
+
+    const delta = Math.max(0.004, Math.min(0.08, (timestamp - this.lastFrameTs) / 1000));
     this.lastFrameTs = timestamp;
     const time = timestamp * 0.001;
     this.frameCounter++;
@@ -805,20 +870,23 @@ class Jellyfish3D {
     const spinLagX = -this.rotationVelocityY * 14.0;
     const spinLagY = this.rotationVelocityX * 14.0;
 
-    this.oralArms.forEach((arm) => {
-      const pos = arm.geometry.attributes.position;
-      const { baseAngle, radialSpread, armLen, armSegs, phaseOffset } = arm.userData;
-      for (let s = 0; s <= armSegs; s++) {
-        const t = s / armSegs;
-        const spiral = baseAngle + t * 2.4 + Math.sin(time * 1.8 - t * 4.5 + phaseOffset) * 0.45 * t;
-        const r = radialSpread * (1.0 - t * 0.45) + Math.sin(time * 2.6 - t * 5.2 + phaseOffset) * 0.16 * t;
-        const x = Math.cos(spiral) * r + spinLagX * t * t * 0.8 + Math.sin(time * 1.4 - t * 3.0 + phaseOffset) * 0.24 * t;
-        const y = 0.72 - t * armLen - contractionPower * 0.12 * (1.0 - t);
-        const z = Math.sin(spiral) * r + spinLagY * t * t * 0.8 + Math.cos(time * 1.3 - t * 2.8 + phaseOffset) * 0.22 * t;
-        pos.setXYZ(s, x, y, z);
-      }
-      pos.needsUpdate = true;
-    });
+    const updateStrandVertices = !this.ecoMode || this.frameCounter % 2 === 0;
+    if (updateStrandVertices) {
+      this.oralArms.forEach((arm) => {
+        const pos = arm.geometry.attributes.position;
+        const { baseAngle, radialSpread, armLen, armSegs, phaseOffset } = arm.userData;
+        for (let s = 0; s <= armSegs; s++) {
+          const t = s / armSegs;
+          const spiral = baseAngle + t * 2.4 + Math.sin(time * 1.8 - t * 4.5 + phaseOffset) * 0.45 * t;
+          const r = radialSpread * (1.0 - t * 0.45) + Math.sin(time * 2.6 - t * 5.2 + phaseOffset) * 0.16 * t;
+          const x = Math.cos(spiral) * r + spinLagX * t * t * 0.8 + Math.sin(time * 1.4 - t * 3.0 + phaseOffset) * 0.24 * t;
+          const y = 0.72 - t * armLen - contractionPower * 0.12 * (1.0 - t);
+          const z = Math.sin(spiral) * r + spinLagY * t * t * 0.8 + Math.cos(time * 1.3 - t * 2.8 + phaseOffset) * 0.22 * t;
+          pos.setXYZ(s, x, y, z);
+        }
+        pos.needsUpdate = true;
+      });
+    }
 
     // Rim squeeze scalar matching GLSL formula for exact tentacle attachment
     const tRim = 0.99;
@@ -826,37 +894,39 @@ class Jellyfish3D {
     const rimSqueeze = 1.0 - contractionPower * 0.34 + rimWave * 0.45;
     const rimStretchY = 1.0 + contractionPower * 0.08 * 0.6;
 
-    this.tentacles.forEach((tentacle) => {
-      const pos = tentacle.geometry.attributes.position;
-      const { baseR, baseY, cosTheta, sinTheta, attachT, length, tSegs, phaseSeed } = tentacle.userData;
-      const ax = cosTheta * baseR * rimSqueeze;
-      const ay = baseY * rimStretchY - contractionPower * 0.08 * attachT;
-      const az = sinTheta * baseR * rimSqueeze;
+    if (updateStrandVertices) {
+      this.tentacles.forEach((tentacle) => {
+        const pos = tentacle.geometry.attributes.position;
+        const { baseR, baseY, cosTheta, sinTheta, attachT, length, tSegs, phaseSeed } = tentacle.userData;
+        const ax = cosTheta * baseR * rimSqueeze;
+        const ay = baseY * rimStretchY - contractionPower * 0.08 * attachT;
+        const az = sinTheta * baseR * rimSqueeze;
 
-      for (let s = 0; s <= tSegs; s++) {
-        const t = s / tSegs;
-        if (s === 0) {
-          pos.setXYZ(0, ax, ay, az);
-          continue;
+        for (let s = 0; s <= tSegs; s++) {
+          const t = s / tSegs;
+          if (s === 0) {
+            pos.setXYZ(0, ax, ay, az);
+            continue;
+          }
+          const waveX = Math.sin(time * 2.3 - t * 5.4 + phaseSeed) * 0.38 * t + Math.sin(time * 0.9 - t * 2.2) * 0.20 * t * t;
+          const waveZ = Math.cos(time * 2.0 - t * 4.8 + phaseSeed) * 0.34 * t + Math.cos(time * 1.1 - t * 2.0) * 0.18 * t * t;
+          const whipX = spinLagX * t * t * 1.65;
+          const whipZ = spinLagY * t * t * 1.65;
+          const spread = 1.0 + t * 0.10 - contractionPower * 0.08 * (1.0 - t);
+
+          const targetX = ax * spread + waveX + whipX;
+          const targetY = ay - t * length;
+          const targetZ = az * spread + waveZ + whipZ;
+
+          const px = pos.getX(s);
+          const py = pos.getY(s);
+          const pz = pos.getZ(s);
+          const follow = 0.26;
+          pos.setXYZ(s, px + (targetX - px) * follow, py + (targetY - py) * follow, pz + (targetZ - pz) * follow);
         }
-        const waveX = Math.sin(time * 2.3 - t * 5.4 + phaseSeed) * 0.38 * t + Math.sin(time * 0.9 - t * 2.2) * 0.20 * t * t;
-        const waveZ = Math.cos(time * 2.0 - t * 4.8 + phaseSeed) * 0.34 * t + Math.cos(time * 1.1 - t * 2.0) * 0.18 * t * t;
-        const whipX = spinLagX * t * t * 1.65;
-        const whipZ = spinLagY * t * t * 1.65;
-        const spread = 1.0 + t * 0.10 - contractionPower * 0.08 * (1.0 - t);
-
-        const targetX = ax * spread + waveX + whipX;
-        const targetY = ay - t * length;
-        const targetZ = az * spread + waveZ + whipZ;
-
-        const px = pos.getX(s);
-        const py = pos.getY(s);
-        const pz = pos.getZ(s);
-        const follow = 0.26;
-        pos.setXYZ(s, px + (targetX - px) * follow, py + (targetY - py) * follow, pz + (targetZ - pz) * follow);
-      }
-      pos.needsUpdate = true;
-    });
+        pos.needsUpdate = true;
+      });
+    }
 
     this.renderer.render(this.scene, this.camera);
   }

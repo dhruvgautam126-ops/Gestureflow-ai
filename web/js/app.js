@@ -88,13 +88,15 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function loopFPS() {
-    frameCount++;
-    const now = performance.now();
-    if (now - lastTime >= 1000) {
-      const fps = Math.max(1, Math.round((frameCount * 1000) / (now - lastTime)));
-      if (fpsEl) fpsEl.textContent = fps;
-      frameCount = 0;
-      lastTime = now;
+    if (!document.hidden) {
+      frameCount++;
+      const now = performance.now();
+      if (now - lastTime >= 1000) {
+        const fps = Math.max(1, Math.round((frameCount * 1000) / (now - lastTime)));
+        if (fpsEl) fpsEl.textContent = fps;
+        frameCount = 0;
+        lastTime = now;
+      }
     }
     requestAnimationFrame(loopFPS);
   }
@@ -378,8 +380,11 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function syncCamToggleUI(started) {
+    if (jellyfish && typeof jellyfish.setCameraActive === "function") {
+      jellyfish.setCameraActive(Boolean(started));
+    }
     if (started) {
-      if (btnCamText) btnCamText.innerHTML = '🛑 <span class="hide-xs">Stop Camera</span><span class="show-xs-inline">Stop</span>';
+      if (btnCamText) btnCamText.innerHTML = '<span class="hide-xs">Stop Camera</span><span class="show-xs-inline">Stop</span>';
       if (btnToggleCam) btnToggleCam.classList.add("btn-danger");
       cursor.show();
       if (audio) audio.playWaterDrop(520);
@@ -476,8 +481,8 @@ document.addEventListener("DOMContentLoaded", () => {
   if (btnToggleAudio) {
     btnToggleAudio.addEventListener("click", () => {
       const isMuted = audio.toggleMute();
-      iconSoundOn.classList.toggle("hidden", isMuted);
-      iconSoundOff.classList.toggle("hidden", !isMuted);
+      if (iconSoundOn) iconSoundOn.classList.toggle("hidden", isMuted);
+      if (iconSoundOff) iconSoundOff.classList.toggle("hidden", !isMuted);
       if (!isMuted) audio.playWaterDrop(620);
     });
   }
@@ -546,7 +551,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const isSelected = (selectedId || "") === (cam.deviceId || "");
       item.className = `cam-switcher-item${isSelected ? " active" : ""}`;
       const labelSpan = document.createElement("span");
-      labelSpan.textContent = `📷 ${cam.label}`;
+      labelSpan.textContent = cam.label;
       const checkSpan = document.createElement("span");
       checkSpan.textContent = isSelected ? "✓" : "";
       item.appendChild(labelSpan);
@@ -565,7 +570,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const scanItem = document.createElement("button");
     scanItem.type = "button";
     scanItem.className = "cam-switcher-item refresh";
-    scanItem.textContent = "🔍 Scan / Unlock Camera Names";
+    scanItem.textContent = "Scan / Unlock Camera Names";
     scanItem.addEventListener("click", async (ev) => {
       ev.stopPropagation();
       await tracker.populateCameraDevices(true);
@@ -605,8 +610,8 @@ document.addEventListener("DOMContentLoaded", () => {
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(window.location.href).catch(() => {});
       }
-      btnCopyUrl.textContent = "Copied! ✅";
-      setTimeout(() => (btnCopyUrl.textContent = "📋 Copy"), 2000);
+      btnCopyUrl.textContent = "Copied";
+      setTimeout(() => (btnCopyUrl.textContent = "Copy"), 2000);
     });
   }
 
@@ -882,6 +887,20 @@ document.addEventListener("DOMContentLoaded", () => {
             if (!tracker.isActive) await handleCamToggle();
           } else if (action === "camera_off") {
             if (tracker.isActive) await handleCamToggle();
+          } else if (action === "voice_on") {
+            if (mobileVoice && !mobileVoice.listening) mobileVoice.start();
+          } else if (action === "voice_off") {
+            if (mobileVoice && mobileVoice.listening) mobileVoice.stop();
+          } else if (action === "toggle_voice") {
+            if (mobileVoice) mobileVoice.toggleListening();
+          } else if (action === "mirror_on" || action === "mirror_off" || action === "mirror_toggle") {
+            const wantMirror = action === "mirror_toggle" ? !tracker.isMirror : action === "mirror_on";
+            if (tracker.isMirror !== wantMirror) tracker.toggleMirror();
+            const chkM = document.getElementById("setting-mirror-enabled");
+            if (chkM) chkM.checked = tracker.isMirror;
+            const btnM = document.getElementById("btn-cam-mirror");
+            if (btnM) btnM.classList.toggle("active", tracker.isMirror);
+            updateBottomCaption("MIRROR", tracker.isMirror ? "Mirror ON" : "Mirror OFF", true);
           } else if (action === "ai_on" || action === "ai_off" || action === "ai_toggle") {
             isAiEnabled = action === "ai_toggle" ? !isAiEnabled : action === "ai_on";
             const elAi = document.getElementById("setting-ai-enabled");
@@ -916,16 +935,46 @@ document.addEventListener("DOMContentLoaded", () => {
             updateBottomCaption("SCREEN", "Exited fullscreen", true);
           } else if (action === "expand") {
             document.body.classList.remove("app-expanded");
+            if (document.fullscreenElement && document.exitFullscreen) {
+              document.exitFullscreen().catch(() => {});
+            }
             isTrackingPaused = false;
             isAiEnabled = true;
             if (camWin) camWin.classList.remove("minimized");
             updateBottomCaption("EXPAND", "Expanded GestureFlow AI", true);
-          } else if (action === "guide_open") {
+          } else if (action === "modal_close") {
+            if (devicesModalCtrl) devicesModalCtrl.hide();
+            if (featuresModalCtrl) featuresModalCtrl.hide();
+            if (desktopModalCtrl) desktopModalCtrl.hide();
+          } else if (action === "guide_open" || action === "tab_gestures") {
+            if (devicesModalCtrl) devicesModalCtrl.hide();
+            if (desktopModalCtrl) desktopModalCtrl.hide();
             if (featuresModalCtrl) featuresModalCtrl.show();
+          } else if (action === "tab_specs" || action === "tab_tune") {
+            if (featuresModalCtrl) featuresModalCtrl.hide();
+            if (desktopModalCtrl) desktopModalCtrl.hide();
+            if (devicesModalCtrl) devicesModalCtrl.show();
+          } else if (action === "tab_privacy") {
+            if (featuresModalCtrl) featuresModalCtrl.hide();
+            if (desktopModalCtrl) desktopModalCtrl.hide();
+            if (devicesModalCtrl) devicesModalCtrl.show();
+            const privacyEl = document.getElementById("privacy-terms-card");
+            if (privacyEl && typeof privacyEl.scrollIntoView === "function") {
+              setTimeout(() => privacyEl.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
+            }
+          } else if (action === "tab_share") {
+            if (devicesModalCtrl) devicesModalCtrl.hide();
+            if (featuresModalCtrl) featuresModalCtrl.hide();
+            if (desktopModalCtrl) desktopModalCtrl.show();
           } else if (action === "repo_open") {
             openExternalDestination("https://github.com/dhruvgautam126-ops/Gestureflow-ai");
           } else if (action === "mini") {
             if (camWin) camWin.classList.toggle("minimized");
+          } else if (action === "exit") {
+            if (tracker.isActive) await handleCamToggle();
+            if (mobileVoice && mobileVoice.listening) mobileVoice.stop();
+            isTrackingPaused = true;
+            updateBottomCaption("EXIT", "GestureFlow AI paused", true);
           } else if (action === "hide") {
             isTrackingPaused = true;
             if (devicesModalCtrl) devicesModalCtrl.hide();
@@ -1035,6 +1084,23 @@ document.addEventListener("DOMContentLoaded", () => {
     if (el) el.addEventListener("click", handler);
   };
   wireSettingsButton("btn-settings-fps", cycleFpsCap);
+  const btnSettingsEco = document.getElementById("btn-settings-eco");
+  function syncEcoButton() {
+    if (!btnSettingsEco || !jellyfish) return;
+    btnSettingsEco.textContent = jellyfish.ecoMode ? "Eco: ON" : "Eco: Auto";
+  }
+  syncEcoButton();
+  if (btnSettingsEco && jellyfish && typeof jellyfish.setEcoMode === "function") {
+    btnSettingsEco.addEventListener("click", () => {
+      const next = jellyfish.setEcoMode(!jellyfish.ecoMode, true);
+      if (next && tracker.targetFps > 15) {
+        tracker.setTargetFps(15);
+        syncFpsCapUI();
+      }
+      syncEcoButton();
+      updateBottomCaption("ECO", next ? "Eco mode ON (low RAM / battery)" : "Eco mode OFF", true);
+    });
+  }
   wireSettingsButton("btn-settings-voice", () => {
     if (mobileVoice) mobileVoice.toggleListening();
   });
@@ -1145,8 +1211,8 @@ document.addEventListener("DOMContentLoaded", () => {
         const label = document.getElementById("btn-desktop-label");
         if (label) {
           label.innerHTML = isConnected
-            ? '🖥️ <span class="hide-xs">Backend Live</span>'
-            : '🖥️ <span class="hide-xs">Desktop</span>';
+            ? '<span class="hide-xs">Backend Live</span>'
+            : '<span class="hide-xs">Desktop</span>';
         }
       }
       if (btnConnect) btnConnect.classList.toggle("hidden", Boolean(isConnected));

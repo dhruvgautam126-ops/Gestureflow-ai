@@ -167,28 +167,32 @@
   box-shadow: 0 0 8px rgba(255,255,255,0.7);
 }
 
-/* Hero floating quote bubble (Xpress style) */
+/* Portfolio Brand Mark (bottom left) */
 .xpress-bubble {
   position: fixed;
-  left: 24px;
-  bottom: 24px;
+  left: 20px;
+  bottom: 16px;
   z-index: 150;
   display: flex;
-  align-items: flex-end;
-  gap: 10px;
+  align-items: center;
+  gap: 8px;
   pointer-events: none;
+  opacity: 0.9;
 }
 
 .xpress-bubble .bubble-text {
-  background: rgba(12, 24, 42, 0.88);
+  background: rgba(8, 16, 30, 0.72);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
   color: var(--text-muted);
-  border: 1px solid rgba(200, 232, 255, 0.14);
+  border: 1px solid rgba(220, 238, 255, 0.14);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 500;
-  padding: 6px 12px;
-  border-radius: 8px;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.36);
+  letter-spacing: 0.02em;
+  padding: 5px 11px;
+  border-radius: 999px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.32);
   position: relative;
 }
 
@@ -197,11 +201,14 @@
 }
 
 .xpress-bubble canvas {
-  width: 40px;
-  height: 40px;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: rgba(8, 16, 30, 0.78);
+  border: 1px solid rgba(220, 238, 255, 0.14);
   image-rendering: pixelated;
   image-rendering: crisp-edges;
-  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.5));
+  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.4));
 }
 
 /* Mobile adjustments */
@@ -215,20 +222,20 @@
 .bottom-gesture-caption {
   position: fixed;
   left: 50%;
-  bottom: 16px;
+  bottom: 12px;
   transform: translateX(-50%);
   z-index: 1005;
   display: inline-flex;
   align-items: center;
-  gap: 12px;
-  max-width: min(92vw, 480px);
-  padding: 8px 16px;
-  border-radius: 12px;
-  background: rgba(8, 18, 34, 0.88);
-  backdrop-filter: blur(16px) saturate(140%);
-  -webkit-backdrop-filter: blur(16px) saturate(140%);
-  border: 1px solid rgba(200, 232, 255, 0.22);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.48);
+  gap: 10px;
+  max-width: min(92vw, 460px);
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(8, 16, 30, 0.84);
+  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  border: 1px solid rgba(220, 238, 255, 0.16);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.44);
   pointer-events: none;
   transition: border-color 0.2s ease, background-color 0.2s ease;
 }

@@ -10,7 +10,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-from gestureflow_ai.paths import get_app_root
+from gestureflow_ai.paths import get_app_root, get_resource_path
 
 APP_NAME = "GestureFlow AI"
 STARTUP_LINK_NAME = "GestureFlow AI (24-7 Tray).lnk"

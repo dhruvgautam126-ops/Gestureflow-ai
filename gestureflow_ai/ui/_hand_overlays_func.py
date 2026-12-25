@@ -15,6 +15,8 @@ def _draw_hand_overlays(frame, hand_info_text: str) -> object:
     return annotated
 
 def _enable_windows_dpi() -> None:
+    import ctypes
+
     try:
         ctypes.windll.shcore.SetProcessDpiAwareness(1)
     except (AttributeError, OSError):

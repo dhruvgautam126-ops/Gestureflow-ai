@@ -612,6 +612,7 @@ class TestLiquidGlassAndShareUI(unittest.TestCase):
         configure_glass_style(root)
         win = LiquidGlassWindow(root)
         win.pack(fill="both", expand=True)
+        root.update_idletasks()
         root.update()
 
         sidebar = win._hand_card
@@ -1728,16 +1729,16 @@ class TestOfflineVoiceAndTray(unittest.TestCase):
         for dock_id in ("quick-dock", "btn-dock-start-all", "btn-dock-cam", "btn-dock-ai", "btn-dock-mouse", "btn-dock-fps", "btn-dock-wispr", "btn-dock-settings"):
             self.assertIn(dock_id, web_html)
         kt_main = (app_root / "mobile" / "android" / "app" / "src" / "main" / "java" / "com" / "gestureflow" / "ai" / "MainActivity.kt").read_text(encoding="utf-8")
-        for kt_sym in ("quickCamPill", "quickAiPill", "quickMousePill", "quickFpsPill", "headerVoiceChip", "v2.0.38"):
+        for kt_sym in ("quickCamPill", "quickAiPill", "quickMousePill", "quickFpsPill", "headerVoiceChip", "v2.0.39"):
             self.assertIn(kt_sym, kt_main)
 
         from gestureflow_ai import __version__ as pkg_version
 
-        self.assertEqual(pkg_version, "2.0.38")
+        self.assertEqual(pkg_version, "2.0.39")
         gradle_text = (app_root / "mobile" / "android" / "app" / "build.gradle.kts").read_text(encoding="utf-8")
         self.assertIn("minSdk = 24", gradle_text)
-        self.assertIn("versionCode = 38", gradle_text)
-        self.assertIn('versionName = "2.0.38"', gradle_text)
+        self.assertIn("versionCode = 39", gradle_text)
+        self.assertIn('versionName = "2.0.39"', gradle_text)
         self.assertIn("enableV1Signing = true", gradle_text)
         self.assertIn("enableV3Signing = true", gradle_text)
         self.assertIn('abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86")', gradle_text)
@@ -1755,11 +1756,89 @@ class TestOfflineVoiceAndTray(unittest.TestCase):
         self.assertIn(":app:bundleRelease", workflow_text)
         self.assertIn("GestureFlowAI-Android-PlayStore.aab", workflow_text)
         ios_plist = (app_root / "mobile" / "ios" / "GestureFlowAI" / "Info.plist").read_text(encoding="utf-8")
-        self.assertIn("<string>2.0.38</string>", ios_plist)
-        self.assertIn("<string>38</string>", ios_plist)
+        self.assertIn("<string>2.0.39</string>", ios_plist)
+        self.assertIn("<string>39</string>", ios_plist)
         ios_vc = (app_root / "mobile" / "ios" / "GestureFlowAI" / "ViewController.swift").read_text(encoding="utf-8")
         self.assertIn("confidence: avgConf", ios_vc)
-        self.assertIn("v2.0.38", web_html)
+        self.assertIn("v2.0.39", web_html)
+
+    def test_camera_os_import_and_full_voice_phrase_coverage(self) -> None:
+        import numpy as np
+        from gestureflow_ai import app_installer
+        from gestureflow_ai.camera.capture import CameraCapture
+        from gestureflow_ai.tray_and_voice import (
+            ALL_VOICE_PHRASES,
+            build_vosk_command_grammar,
+        )
+        from gestureflow_ai.ui import _hand_overlays_func
+
+        # 1. CameraCapture.find_available_indices & _open_camera must not raise NameError (missing os import)
+        fake_frame = np.zeros((240, 320, 3), dtype=np.uint8)
+
+        class _FakeCap:
+            def __init__(self, idx, backend=None):
+                self.idx = idx
+                self.released = False
+
+            def isOpened(self):
+                return self.idx == 0
+
+            def set(self, prop, val):
+                return True
+
+            def read(self):
+                return (self.idx == 0), (fake_frame if self.idx == 0 else None)
+
+            def release(self):
+                self.released = True
+
+        with patch("gestureflow_ai.camera.capture.cv2.VideoCapture", side_effect=_FakeCap):
+            self.assertEqual(CameraCapture.find_available_indices(max_index=2), (0,))
+            cap = CameraCapture(camera_index=0)
+            opened = cap._open_camera(0)
+            self.assertIsNotNone(opened)
+            opened.release()
+
+        # 2. Missing-import guards
+        self.assertTrue(hasattr(app_installer, "get_resource_path"))
+        _hand_overlays_func._enable_windows_dpi()
+
+        # 3. Every phrase in ALL_VOICE_PHRASES and build_vosk_command_grammar must parse cleanly
+        for phrase in ALL_VOICE_PHRASES:
+            self.assertIsNotNone(
+                parse_voice_phrase(phrase, confidence=1.0, min_confidence=0.38),
+                f"ALL_VOICE_PHRASES entry returned None: {phrase!r}",
+            )
+        for phrase in build_vosk_command_grammar():
+            if phrase == "[unk]":
+                continue
+            self.assertIsNotNone(
+                parse_voice_phrase(phrase, confidence=1.0, min_confidence=0.38),
+                f"Vosk grammar entry returned None: {phrase!r}",
+            )
+
+        # 4. Natural voice controls that previously failed
+        expected = {
+            "voice on": "voice_on",
+            "voice off": "voice_off",
+            "turn on voice": "voice_on",
+            "turn off voice": "voice_off",
+            "mute": "voice_off",
+            "unmute": "voice_on",
+            "pause ai": "ai_off",
+            "resume ai": "ai_on",
+            "mirror on": "mirror_on",
+            "mirror off": "mirror_off",
+            "toggle mirror": "mirror_toggle",
+            "normal screen": "fullscreen_off",
+            "hinglish": "wispr_lang:hinglish",
+            "go mini": "mini",
+            "open mini": "mini",
+            "switch to english": "wispr_lang:en",
+            "switch to hindi": "wispr_lang:hi",
+        }
+        for spoken, want in expected.items():
+            self.assertEqual(parse_voice_phrase(spoken, confidence=0.95), want, spoken)
 
 
 if __name__ == "__main__":

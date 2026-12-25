@@ -161,7 +161,7 @@ class WaterBackdrop(tk.Canvas):
             width=2,
         )
         composed = Image.alpha_composite(composed, rim_layer)
-        return ImageTk.PhotoImage(composed.convert("RGB")), center_hex
+        return ImageTk.PhotoImage(composed.convert("RGB"), master=self), center_hex
 
     def _ensure_gradient_sources(self) -> tuple[Image.Image, Image.Image]:
         if self._base_source is not None and self._frosted_source is not None:
@@ -211,7 +211,7 @@ class WaterBackdrop(tk.Canvas):
         water_image = base_small.resize((width, height), Image.Resampling.BILINEAR)
         self._base_image = water_image
         self._frosted_image = frosted_small.resize((width, height), Image.Resampling.BILINEAR)
-        self._photo = ImageTk.PhotoImage(water_image)
+        self._photo = ImageTk.PhotoImage(water_image, master=self)
         self.itemconfigure(self._image_id, image=self._photo)
 
     def _animate(self) -> None:

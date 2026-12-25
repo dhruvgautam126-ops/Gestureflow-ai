@@ -1,5 +1,6 @@
 package com.gestureflow.ai
 
+import android.app.ActivityManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -10,6 +11,7 @@ import android.hardware.display.DisplayManager
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Size
 import android.view.Surface
 import android.view.WindowManager
 import androidx.camera.core.AspectRatio
@@ -74,10 +76,24 @@ class GestureEngine(
         val label: String,
     )
 
+    private val isLowRamProfile: Boolean = run {
+        try {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            if (am == null) false
+            else {
+                val info = ActivityManager.MemoryInfo()
+                am.getMemoryInfo(info)
+                am.isLowRamDevice || info.totalMem <= 4_500_000_000L
+            }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
     @Volatile var aiEnabled: Boolean = true
     @Volatile var mouseEnabled: Boolean = false
     @Volatile var mirrorPreview: Boolean = true
-    @Volatile var targetFps: Int = 30            // 15, 30, 60, or 0 (Max)
+    @Volatile var targetFps: Int = if (isLowRamProfile) 15 else 30 // 15 on 2-4 GB RAM devices, 30 default
     @Volatile private var lastFrameSubmittedAt: Long = 0L
 
     @Volatile var sensitivity: Float = 1.35f     // 0.7 .. 2.5
@@ -218,7 +234,7 @@ class GestureEngine(
             val options = GestureRecognizer.GestureRecognizerOptions.builder()
                 .setBaseOptions(baseOptions)
                 .setRunningMode(RunningMode.LIVE_STREAM)
-                .setNumHands(2)
+                .setNumHands(if (isLowRamProfile) 1 else 2)
                 .setMinHandDetectionConfidence(0.45f)
                 .setMinHandPresenceConfidence(0.45f)
                 .setMinTrackingConfidence(0.45f)
@@ -289,12 +305,16 @@ class GestureEngine(
                         setSurfaceProvider(previewView.surfaceProvider)
                     }
                 @Suppress("DEPRECATION")
-                val analysis = ImageAnalysis.Builder()
-                    .setTargetAspectRatio(AspectRatio.RATIO_4_3)
+                val analysisBuilder = ImageAnalysis.Builder()
                     .setTargetRotation(targetRot)
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
-                    .build()
+                if (isLowRamProfile) {
+                    analysisBuilder.setTargetResolution(Size(480, 360))
+                } else {
+                    analysisBuilder.setTargetAspectRatio(AspectRatio.RATIO_4_3)
+                }
+                val analysis = analysisBuilder.build()
                     .apply {
                         setAnalyzer(analysisExecutor) { proxy ->
                             processCameraFrame(proxy)

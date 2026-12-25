@@ -480,8 +480,10 @@ class VoiceCommandManager(
                 if (rms == 0f) {
                     flatZeroFrames += 1
                     if (flatZeroFrames >= 160 && !speechFallbackActive && MainActivity.isForegroundActive && SpeechRecognizer.isRecognitionAvailable(context)) {
-                        // Mic HAL delivering pure dead silence; allow Android SpeechRecognizer fallback automatically
+                        // Mic HAL delivering pure dead silence; switch to Android SpeechRecognizer fallback automatically
                         flatZeroFrames = 0
+                        mainHandler.post { startAndroidSpeechFallback() }
+                        break
                     }
                 } else {
                     flatZeroFrames = 0
@@ -1149,7 +1151,7 @@ class VoiceCommandManager(
         fun normalizeVoicePhrase(phrase: String): String {
             var s = phrase.lowercase(Locale.US).replace(Regex("[^a-z0-9\\s]+"), " ")
             s = s.replace(Regex("\\s+"), " ").trim()
-            if (s.startsWith("Listening (", ignoreCase = true) || s.startsWith("Listening Offline (", ignoreCase = true)) {
+            if (s.startsWith("listening ", ignoreCase = true) || s.startsWith("listening offline ", ignoreCase = true)) {
                 return ""
             }
             s = s.replace(Regex("\\b(?:hinglish|hindi\\s+plus\\s+english|hindi\\s+and\\s+english)\\b"), "hindi english")
@@ -1246,8 +1248,8 @@ class VoiceCommandManager(
                 if (words.any { it in setOf("stop", "off", "disable", "deactivate") }) return "stop_all"
             }
 
-            if (norm.contains("full screen")) {
-                return if (words.any { it in setOf("exit", "leave", "off", "close", "stop", "disable", "normal", "restore") }) {
+            if (norm == "normal screen" || norm.contains("full screen")) {
+                return if (norm == "normal screen" || words.any { it in setOf("exit", "leave", "off", "close", "stop", "disable", "normal", "restore") }) {
                     "fullscreen_off"
                 } else {
                     "fullscreen_on"
@@ -1266,6 +1268,7 @@ class VoiceCommandManager(
 
             if (
                 norm == "mini" || norm == "minimize" ||
+                norm == "go mini" || norm == "open mini" ||
                 norm.contains("mini view") || norm.contains("mini mode") ||
                 norm.contains("minimize window") || norm.contains("minimize gestureflow") ||
                 (words.contains("mini") && words.contains("gestureflow"))
@@ -1335,7 +1338,7 @@ class VoiceCommandManager(
                 s = s.replace(Regex("[\\s,.:;-]+(?:the\\s+clause|a\\s+clause|clause)[.!?]*$", RegexOption.IGNORE_CASE), "").trim()
             }
             s = s.replace(Regex("\\s+"), " ").trim()
-            if (s.startsWith("Listening (", ignoreCase = true) || s.startsWith("Listening Offline (", ignoreCase = true)) {
+            if (s.startsWith("listening ", ignoreCase = true) || s.startsWith("listening offline ", ignoreCase = true)) {
                 return ""
             }
             if (s.isNotEmpty() && s[0] in 'a'..'z') {

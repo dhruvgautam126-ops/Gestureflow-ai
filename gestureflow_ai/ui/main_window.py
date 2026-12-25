@@ -326,7 +326,7 @@ class MainWindow(ttk.Frame):
             )
         else:
             self.gesture_control_info.configure(
-                text="Gesture control currently requires Windows.",
+                text="Gesture control requires Windows or macOS.",
                 foreground=DANGER,
             )
 

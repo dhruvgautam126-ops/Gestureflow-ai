@@ -201,7 +201,7 @@
       if (spokenLang) return `wispr_open:${spokenLang}`;
       return "wispr_open";
     }
-    if (/\b(?:hindi english|hindi english mode|bilingual mode|switch to hindi english|use hindi english|open hindi english)\b/.test(clean)) {
+    if (clean === "hindi english" || /\b(?:hindi english mode|bilingual mode|switch to hindi english|use hindi english|open hindi english)\b/.test(clean)) {
       return "wispr_lang:hinglish";
     }
     if (/\b(?:hindi mode|switch to hindi|use proper hindi|use hindi|proper hindi)\b/.test(clean)) {
@@ -229,24 +229,42 @@
     if (/\b(?:find|find camera|camera finder|open finder|scan camera|search camera)\b/.test(clean)) {
       return "camera_find";
     }
-    if (/\b(?:activate camera|open camera|start camera|turn on camera|camera on)\b/.test(clean)) {
+    if (/\b(?:activate|open|start|turn on|switch on|enable)\s+(?:the\s+)?(?:camera|cam)\b|\b(?:camera|cam)\s+on\b/.test(clean)) {
       return "camera_on";
     }
-    if (/\b(?:deactivate camera|close camera|stop camera|turn off camera|camera off)\b/.test(clean)) {
+    if (/\b(?:deactivate|close|stop|turn off|switch off|disable)\s+(?:the\s+)?(?:camera|cam)\b|\b(?:camera|cam)\s+off\b/.test(clean)) {
       return "camera_off";
     }
 
-    if (/\b(?:switch on and switch off|switch on off|toggle)\s+(?:the\s+)?ai\b/.test(clean)) {
+    if (/\b(?:switch on and (?:switch )?off|switch on off|toggle)\s+(?:the\s+)?voice\b/.test(clean)) {
+      return "toggle_voice";
+    }
+    if (/\b(?:switch on|turn on|activate|enable|start|unmute)\s+(?:the\s+)?voice\b|\bvoice on\b/.test(clean)) {
+      return "voice_on";
+    }
+    if (/\b(?:switch off|turn off|deactivate|disable|stop|mute)\s+(?:the\s+)?voice\b|\bvoice off\b/.test(clean)) {
+      return "voice_off";
+    }
+    if (clean === "mute") return "voice_off";
+    if (clean === "unmute") return "voice_on";
+
+    if (/\bmirror\b/.test(clean)) {
+      if (/\b(?:on|enable|activate)\b/.test(clean)) return "mirror_on";
+      if (/\b(?:off|disable|deactivate)\b/.test(clean)) return "mirror_off";
+      return "mirror_toggle";
+    }
+
+    if (/\b(?:switch on and (?:switch )?off|switch on off|toggle)\s+(?:the\s+)?ai\b/.test(clean)) {
       return "ai_toggle";
     }
-    if (/\b(?:switch on|turn on|activate|enable)\s+(?:the\s+)?ai\b|\bai on\b/.test(clean)) {
+    if (/\b(?:switch on|turn on|activate|enable|start|resume)\s+(?:the\s+)?ai\b|\bai on\b/.test(clean)) {
       return "ai_on";
     }
-    if (/\b(?:switch off|turn off|deactivate|disable)\s+(?:the\s+)?ai\b|\bai off\b/.test(clean)) {
+    if (/\b(?:switch off|turn off|deactivate|disable|stop|pause)\s+(?:the\s+)?ai\b|\bai off\b/.test(clean)) {
       return "ai_off";
     }
 
-    if (/\b(?:switch on and switch off|switch on off|toggle)\s+(?:the\s+)?(?:mouse|cursor)\b/.test(clean)) {
+    if (/\b(?:switch on and (?:switch )?off|switch on off|toggle)\s+(?:the\s+)?(?:mouse|cursor)\b/.test(clean)) {
       return "mouse_toggle";
     }
     if (/\b(?:switch on|turn on|activate|enable|start)\s+(?:the\s+)?(?:mouse|cursor)\b|\b(?:mouse|cursor) on\b/.test(clean)) {
@@ -263,8 +281,8 @@
       return "stop_all";
     }
 
-    if (/\b(?:full\s*to\s*full\s*screen|full\s*screen|fullscreen)\b/.test(clean)) {
-      if (/\b(?:exit|leave|off|close|stop|disable|normal|restore)\b/.test(clean)) {
+    if (clean === "normal screen" || /\b(?:full\s*to\s*full\s*screen|full\s*screen|fullscreen)\b/.test(clean)) {
+      if (clean === "normal screen" || /\b(?:exit|leave|off|close|stop|disable|normal|restore)\b/.test(clean)) {
         return "fullscreen_off";
       }
       return "fullscreen_on";
@@ -273,20 +291,41 @@
       return "expand";
     }
 
+    if (/\b(?:close|hide)\s+(?:the\s+)?(?:settings|specs|guide|privacy|modal|dialog)\b/.test(clean)) {
+      return "modal_close";
+    }
     if (/\b(?:display|show guide|open guide|display guide)\b/.test(clean)) {
       return "guide_open";
+    }
+    if (/\b(?:open|show)\s+(?:the\s+)?(?:settings|specs)\b/.test(clean)) {
+      return "tab_specs";
+    }
+    if (/\b(?:open|show)\s+(?:the\s+)?privacy\b/.test(clean)) {
+      return "tab_privacy";
+    }
+    if (/\b(?:open|show)\s+(?:the\s+)?gestures\b/.test(clean)) {
+      return "tab_gestures";
+    }
+    if (/\b(?:open|show)\s+(?:the\s+)?tune\b/.test(clean)) {
+      return "tab_tune";
+    }
+    if (/\b(?:open|show)\s+(?:the\s+)?share(?:\s+drop)?\b/.test(clean)) {
+      return "tab_share";
     }
     if (/\b(?:repository|repositories|open repository|open repositories|github repo)\b/.test(clean)) {
       return "repo_open";
     }
 
-    if (/^(?:mini|minimize)$/.test(clean) || /\b(?:mini view|mini mode|mini viewer|minimize window|minimize gestureflow|gestureflow mini)\b/.test(clean)) {
+    if (/^(?:mini|minimize|go mini|open mini)$/.test(clean) || /\b(?:mini view|mini mode|mini viewer|minimize window|minimize gestureflow|gestureflow mini)\b/.test(clean)) {
       return "mini";
+    }
+    if (/^(?:exit|quit)$/.test(clean) || /\b(?:exit|quit)\s+gestureflow\b/.test(clean)) {
+      return "exit";
     }
     if (/^(?:close|hide|sleep)$/.test(clean) || /\b(?:shadow sleep|hide gestureflow|close gestureflow|close app|close window|hide app|hide window|go to tray)\b/.test(clean)) {
       return "hide";
     }
-    if (/\b(?:arise|arises|a rise|uh rise|rise|arrive|arrived|her eyes|a rice|open|show|gestureflow arise|open gestureflow)\b/.test(clean)) {
+    if (/\b(?:arise|arises|a rise|uh rise|rise|arrive|arrived|her eyes|a rice|gestureflow arise|open gestureflow|show gestureflow)\b/.test(clean) || /^(?:open|open app|show)$/.test(clean)) {
       return "show";
     }
     return null;

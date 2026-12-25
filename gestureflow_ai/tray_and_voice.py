@@ -399,7 +399,7 @@ def parse_voice_phrase(
         alias_lang = "en"
     else:
         for tok in words:
-            if tok in _WISPR_LANGUAGE_ALIASES:
+            if len(tok) >= 3 and tok in _WISPR_LANGUAGE_ALIASES:
                 alias_lang = _WISPR_LANGUAGE_ALIASES[tok]
                 break
 
@@ -410,7 +410,13 @@ def parse_voice_phrase(
             if alias_lang is not None:
                 return f"wispr_open:{alias_lang}"
             return "wispr_open"
-    if alias_lang is not None and ("mode" in words or "use" in words or "proper" in words):
+    if alias_lang is not None and (
+        "mode" in words
+        or "use" in words
+        or "proper" in words
+        or "switch" in words
+        or normalized == "hinglish"
+    ):
         return f"wispr_lang:{alias_lang}"
     if any(p in normalized for p in ("open with spear", "open with severe", "open this per", "open with her")):
         return "wispr_open"
@@ -439,10 +445,29 @@ def parse_voice_phrase(
     if "search camera" in normalized or "scan camera" in normalized:
         return "camera_find"
 
+    # 3b. Voice Wake & Mirror Preview controls
+    if "voice" in words:
+        has_on = any(w in ("on", "enable", "start", "activate", "unmute") for w in words)
+        has_off = any(w in ("off", "disable", "stop", "deactivate", "mute") for w in words)
+        if (has_on and has_off) or "toggle" in words:
+            return "toggle_voice"
+        if has_on:
+            return "voice_on"
+        if has_off:
+            return "voice_off"
+    if normalized in ("mute", "unmute"):
+        return "voice_off" if normalized == "mute" else "voice_on"
+    if "mirror" in words:
+        if any(w in ("on", "enable", "activate") for w in words):
+            return "mirror_on"
+        if any(w in ("off", "disable", "deactivate") for w in words):
+            return "mirror_off"
+        return "mirror_toggle"
+
     # 4. AI Switch ("switch on the AI", "switch off the AI", "switch on and off the AI")
     if "ai" in words:
-        has_on = any(w in ("on", "enable", "start", "activate") for w in words)
-        has_off = any(w in ("off", "disable", "stop", "deactivate") for w in words)
+        has_on = any(w in ("on", "enable", "start", "activate", "resume") for w in words)
+        has_off = any(w in ("off", "disable", "stop", "deactivate", "pause") for w in words)
         if (has_on and has_off) or "toggle" in words:
             return "ai_toggle"
         if has_on:
@@ -469,8 +494,8 @@ def parse_voice_phrase(
             return "stop_all"
 
     # 6. Fullscreen & Expand (checked BEFORE generic "exit" / "close"!)
-    if "full screen" in normalized or "fullscreen" in words:
-        if any(w in ("exit", "leave", "off", "close", "stop", "disable", "normal", "restore") for w in words):
+    if "full screen" in normalized or "fullscreen" in words or normalized == "normal screen":
+        if normalized == "normal screen" or any(w in ("exit", "leave", "off", "close", "stop", "disable", "normal", "restore") for w in words):
             return "fullscreen_off"
         return "fullscreen_on"
     if any(w in ("expand", "expanded", "maximize", "maximise") for w in words):
@@ -517,6 +542,7 @@ def parse_voice_phrase(
     if (
         "mini view" in normalized
         or "mini mode" in normalized
+        or normalized in ("go mini", "open mini")
         or "minimize window" in normalized
         or "minimize gestureflow" in normalized
         or ("mini" in words and "gestureflow" in words)

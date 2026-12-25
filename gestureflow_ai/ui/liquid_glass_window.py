@@ -613,7 +613,7 @@ class LiquidGlassWindow(DetectionWindow):
         )
         ttk.Label(
             brand,
-            text="Offline Hand Gesture & Air Handoff · v2.0.38",
+            text="Offline Hand Gesture & Air Handoff · v2.0.39",
             style="Subtitle.TLabel",
         ).grid(row=1, column=0, sticky="w", pady=(2, 0))
 
@@ -2085,6 +2085,19 @@ class LiquidGlassWindow(DetectionWindow):
                 elif ev.action == "voice_off":
                     if self._voice_wake_enabled:
                         self._toggle_voice_wake()
+                elif ev.action == "mirror_on":
+                    if not self.mirror_preview:
+                        self._toggle_mirror_preview()
+                    self._set_camera_notice("Camera mirror preview ON.")
+                elif ev.action == "mirror_off":
+                    if self.mirror_preview:
+                        self._toggle_mirror_preview()
+                    self._set_camera_notice("Camera mirror preview OFF.")
+                elif ev.action == "mirror_toggle":
+                    self._toggle_mirror_preview()
+                    self._set_camera_notice(
+                        f"Camera mirror preview {'ON' if self.mirror_preview else 'OFF'}."
+                    )
                 elif ev.action == "fullscreen_on":
                     self._set_fullscreen(True)
                 elif ev.action == "fullscreen_off":
@@ -2730,7 +2743,7 @@ class LiquidGlassWindow(DetectionWindow):
                 fill=255,
             )
             base.paste(inner, (0, 0), mask)
-            self._placeholder = ImageTk.PhotoImage(base)
+            self._placeholder = ImageTk.PhotoImage(base, master=self)
             self._placeholder_size = (width, height)
         if self._photo is not self._placeholder or self._photo_target is not target:
             target.configure(image=self._placeholder)

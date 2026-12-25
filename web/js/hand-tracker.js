@@ -21,6 +21,9 @@ class HandTracker {
 
     this.ctx = this.canvas ? this.canvas.getContext("2d") : null;
 
+    this.isLowRamDevice =
+      (navigator.deviceMemory && navigator.deviceMemory <= 4) ||
+      (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4);
     this.isMobileDevice =
       window.innerWidth <= 900 ||
       /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || "");
@@ -32,7 +35,7 @@ class HandTracker {
     this.isMirror = true;
     this.sendingFrame = false;
     this.vfcHandle = null;
-    this.targetFps = 30;
+    this.targetFps = this.isLowRamDevice ? 15 : 30;
     this._lastSentAt = 0;
 
     this.selectedDeviceId = null;
@@ -183,77 +186,79 @@ class HandTracker {
     if (this._startPromise) return await this._startPromise;
 
     this._startPromise = (async () => {
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        this.showPlaceholderMessage(
-          "Camera API Unavailable",
-          "Use HTTPS or localhost in Chrome, Edge, or Safari to enable webcam access."
-        );
-        return false;
-      }
-
-      if (this._mpInitPromise) {
-        await this._mpInitPromise;
-      } else {
-        await this.resolveMediaPipeBaseUrl();
-      }
-      if (!this.hands && window.Hands) {
-        this.initMediaPipe();
-      }
-      if (!this.hands) {
-        this.showPlaceholderMessage(
-          "AI Model Not Loaded",
-          "Hand-tracking runtime could not initialize. Reload or check offline assets."
-        );
-        return false;
-      }
-
-      const reqW = this.isMobileDevice ? 480 : 640;
-      const reqH = this.isMobileDevice ? 360 : 480;
-
-      const buildConstraints = (deviceId) => {
-        const video = {
-          width: { ideal: reqW },
-          height: { ideal: reqH },
-          frameRate: { ideal: 30, max: 60 },
-        };
-        if (deviceId) {
-          video.deviceId = { exact: deviceId };
-        } else {
-          video.facingMode = "user";
-        }
-        return { video, audio: false };
-      };
-
       try {
-        try {
-          this.stream = await navigator.mediaDevices.getUserMedia(buildConstraints(this.selectedDeviceId));
-        } catch (firstErr) {
-          if (this.selectedDeviceId && (firstErr.name === "OverconstrainedError" || firstErr.name === "NotFoundError")) {
-            this.selectedDeviceId = "";
-            this.stream = await navigator.mediaDevices.getUserMedia(buildConstraints(""));
-          } else {
-            throw firstErr;
-          }
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          this.showPlaceholderMessage(
+            "Camera API Unavailable",
+            "Use HTTPS or localhost in Chrome, Edge, or Safari to enable webcam access."
+          );
+          return false;
         }
-        this.video.srcObject = this.stream;
-        await this.video.play();
 
-        this._sessionGen = (this._sessionGen || 0) + 1;
-        this.isActive = true;
-        window.handTrackingActive = true;
-        if (this.cameraPlaceholder) this.cameraPlaceholder.style.display = "none";
-        this.updateResolutionLabel();
-        this.populateCameraDevices();
+        if (this._mpInitPromise) {
+          await this._mpInitPromise;
+        } else {
+          await this.resolveMediaPipeBaseUrl();
+        }
+        if (!this.hands && window.Hands) {
+          this.initMediaPipe();
+        }
+        if (!this.hands) {
+          this.showPlaceholderMessage(
+            "AI Model Not Loaded",
+            "Hand-tracking runtime could not initialize. Reload or check offline assets."
+          );
+          return false;
+        }
 
-        this.startFramePump(this._sessionGen);
-        return true;
-      } catch (err) {
-        console.error("Camera access error:", err);
-        this.showPlaceholderMessage(
-          "Camera Permission Needed",
-          "Allow browser camera access or connect a webcam, then tap Allow Camera again."
-        );
-        return false;
+        const reqW = this.isLowRamDevice ? (this.isMobileDevice ? 320 : 480) : (this.isMobileDevice ? 480 : 640);
+        const reqH = this.isLowRamDevice ? (this.isMobileDevice ? 240 : 360) : (this.isMobileDevice ? 360 : 480);
+
+        const buildConstraints = (deviceId) => {
+          const video = {
+            width: { ideal: reqW },
+            height: { ideal: reqH },
+            frameRate: { ideal: 30, max: 60 },
+          };
+          if (deviceId) {
+            video.deviceId = { exact: deviceId };
+          } else {
+            video.facingMode = "user";
+          }
+          return { video, audio: false };
+        };
+
+        try {
+          try {
+            this.stream = await navigator.mediaDevices.getUserMedia(buildConstraints(this.selectedDeviceId));
+          } catch (firstErr) {
+            if (this.selectedDeviceId && (firstErr.name === "OverconstrainedError" || firstErr.name === "NotFoundError")) {
+              this.selectedDeviceId = "";
+              this.stream = await navigator.mediaDevices.getUserMedia(buildConstraints(""));
+            } else {
+              throw firstErr;
+            }
+          }
+          this.video.srcObject = this.stream;
+          await this.video.play();
+
+          this._sessionGen = (this._sessionGen || 0) + 1;
+          this.isActive = true;
+          window.handTrackingActive = true;
+          if (this.cameraPlaceholder) this.cameraPlaceholder.style.display = "none";
+          this.updateResolutionLabel();
+          this.populateCameraDevices();
+
+          this.startFramePump(this._sessionGen);
+          return true;
+        } catch (err) {
+          console.error("Camera access error:", err);
+          this.showPlaceholderMessage(
+            "Camera Permission Needed",
+            "Allow browser camera access or connect a webcam, then tap Allow Camera again."
+          );
+          return false;
+        }
       } finally {
         this._startPromise = null;
       }
@@ -335,10 +340,10 @@ class HandTracker {
       this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     }
     this.showPlaceholderMessage(
-      "Physical Camera Required",
-      'Tap "Start Camera" to enable native browser gesture control.'
+      "Camera inactive",
+      'Click "Start Camera" to track 21 hand landmarks locally in the browser.'
     );
-    if (this.handsDetectedEl) this.handsDetectedEl.textContent = "🙌 0 Hands Detected";
+    if (this.handsDetectedEl) this.handsDetectedEl.textContent = "0 hands";
   }
 
   toggleCamera() {
@@ -362,7 +367,7 @@ class HandTracker {
     const w = this.video.videoWidth || 640;
     const h = this.video.videoHeight || 480;
     if (this.resolutionEl) {
-      this.resolutionEl.textContent = `📐 ${w}×${h}`;
+      this.resolutionEl.textContent = `${w}×${h}`;
     }
     if (this.cameraBody && w > 0 && h > 0) {
       this.cameraBody.style.aspectRatio = `${w} / ${h}`;
@@ -390,7 +395,7 @@ class HandTracker {
 
     const hands = results.multiHandLandmarks || [];
     if (this.handsDetectedEl) {
-      this.handsDetectedEl.textContent = `🙌 ${hands.length} Hand${hands.length === 1 ? "" : "s"} Detected`;
+      this.handsDetectedEl.textContent = `${hands.length} hand${hands.length === 1 ? "" : "s"}`;
     }
 
     if (hands.length === 0) return;

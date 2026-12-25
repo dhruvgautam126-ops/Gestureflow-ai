@@ -15,8 +15,8 @@
   <link rel="apple-touch-icon" href="assets/icon-180.png">
   <link rel="icon" type="image/png" href="assets/icon-192.png">
 
-  <link rel="stylesheet" href="css/style.css?v=29">
-  <link rel="stylesheet" href="css/brand-additions.css?v=29">
+  <link rel="stylesheet" href="css/style.css?v=30">
+  <link rel="stylesheet" href="css/brand-additions.css?v=30">
 
   <!-- Local Self-Contained Libraries -->
   <script src="js/three.min.js?v=5"></script>
@@ -52,14 +52,14 @@
       <circle class="cursor-dwell-bg" cx="22" cy="22" r="18" />
       <circle class="cursor-dwell-fill" id="cursor-dwell-fill" cx="22" cy="22" r="18" />
     </svg>
-    <div class="cursor-label" id="cursor-label">☝️ POINT</div>
+    <div class="cursor-label" id="cursor-label">POINT</div>
   </div>
   <canvas id="water-ripples-canvas"></canvas>
 
   <!-- ======================================================== -->
   <!-- 3. MICRO PET DOG COMPANION                               -->
   <!-- ======================================================== -->
-  <div id="pet-dog-companion" class="pet-dog" title="🐕 Micro Pup: Click me to sleep or wake up!" tabindex="0">
+  <div id="pet-dog-companion" class="pet-dog" title="Micro Companion: Click to sleep or wake" tabindex="0">
     <div class="dog-sprite" id="dog-sprite">
       <canvas id="dog-canvas" width="32" height="32"></canvas>
     </div>
@@ -68,7 +68,7 @@
       <span class="zzz z2">z</span>
       <span class="zzz z3">Z</span>
     </div>
-    <div class="dog-status-tooltip" id="dog-status-tooltip">Following 🐕 (Click to sleep)</div>
+    <div class="dog-status-tooltip" id="dog-status-tooltip">Companion · Click to sleep</div>
   </div>
 
   <!-- ======================================================== -->
@@ -84,7 +84,7 @@
           <div class="brand-title">
             <span>GestureFlow</span> <span class="badge-ai">AI</span>
           </div>
-          <div class="brand-subtitle">Local optical hand tracking · v2.0.38</div>
+          <div class="brand-subtitle">Spatial hand &amp; voice interface · v2.0.39</div>
         </div>
       </div>
     </div>
@@ -139,11 +139,22 @@
 
       <!-- Voice Commands & OpenWhispr -->
       <button id="btn-toggle-voice" class="btn btn-secondary glass-btn-text" title="Toggle Voice Commands (Find, Camera, AI, Mouse, Open Wispr)">
-        🎙️ <span class="hide-xs" id="btn-voice-label">Voice</span>
+        <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="9" y="2" width="6" height="12" rx="3"/>
+          <path d="M5 10a7 7 0 0 0 14 0"/>
+          <line x1="12" y1="17" x2="12" y2="21"/>
+          <line x1="8" y1="21" x2="16" y2="21"/>
+        </svg>
+        <span class="hide-xs" id="btn-voice-label">Voice</span>
       </button>
 
       <!-- Full Desktop Cursor Bridge -->
       <button id="btn-desktop-modal" class="btn btn-secondary glass-btn-text" title="Control Full Windows &amp; Mac Desktop Cursor">
+        <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="2" y="3" width="20" height="14" rx="2"/>
+          <line x1="8" y1="21" x2="16" y2="21"/>
+          <line x1="12" y1="17" x2="12" y2="21"/>
+        </svg>
         <span id="btn-desktop-label"><span class="hide-xs">Desktop</span></span>
       </button>
 
@@ -282,7 +293,7 @@
     <button type="button" id="btn-dock-mouse" class="quick-dock-btn active">Mouse ON</button>
     <button type="button" id="btn-dock-fps" class="quick-dock-btn">30 FPS</button>
     <button type="button" id="btn-dock-wispr" class="quick-dock-btn">OpenWhispr</button>
-    <button type="button" id="btn-dock-settings" class="quick-dock-btn">⚙ Settings</button>
+    <button type="button" id="btn-dock-settings" class="quick-dock-btn">Settings</button>
   </nav>
 
   <!-- ======================================================== -->
@@ -304,6 +315,7 @@
         <div class="bg-settings-card">
           <div class="settings-quick-actions">
             <button type="button" class="btn btn-secondary btn-sm" id="btn-settings-fps">FPS: <span id="settings-fps-tag">30Hz</span></button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-settings-eco">Eco: Auto</button>
             <button type="button" class="btn btn-secondary btn-sm" id="btn-settings-voice">Voice</button>
             <button type="button" class="btn btn-secondary btn-sm" id="btn-settings-wispr">OpenWhispr</button>
             <button type="button" class="btn btn-secondary btn-sm" id="btn-settings-desktop">Desktop Bridge</button>
@@ -470,10 +482,10 @@
     </div>
   </div>
 
-  <!-- Xpress Brand Mark (Hero Bottom Left) -->
+  <!-- Portfolio Brand Mark (Bottom Left) -->
   <div class="xpress-bubble" aria-hidden="true">
-    <canvas id="xpress-canvas" width="44" height="44"></canvas>
-    <div class="bubble-text">Xpress · GestureFlow AI</div>
+    <canvas id="xpress-canvas" width="48" height="48"></canvas>
+    <div class="bubble-text">GestureFlow AI · Dhruv Gautam</div>
   </div>
 
   <!-- ======================================================== -->
@@ -576,15 +588,15 @@
   </div>
 
   <!-- Scripts -->
-  <script src="js/brand-script.js?v=29"></script>
-  <script src="js/audio-engine.js?v=29"></script>
-  <script src="js/jellyfish3d.js?v=29"></script>
-  <script src="js/pet-dog.js?v=29"></script>
-  <script src="js/gesture-engine.js?v=29"></script>
-  <script src="js/hand-tracker.js?v=29"></script>
-  <script src="js/virtual-cursor.js?v=29"></script>
-  <script src="js/desktop-bridge.js?v=29"></script>
-  <script src="js/voice-commands.js?v=29"></script>
-  <script src="js/app.js?v=29"></script>
+  <script src="js/brand-script.js?v=30"></script>
+  <script src="js/audio-engine.js?v=30"></script>
+  <script src="js/jellyfish3d.js?v=30"></script>
+  <script src="js/pet-dog.js?v=30"></script>
+  <script src="js/gesture-engine.js?v=30"></script>
+  <script src="js/hand-tracker.js?v=30"></script>
+  <script src="js/virtual-cursor.js?v=30"></script>
+  <script src="js/desktop-bridge.js?v=30"></script>
+  <script src="js/voice-commands.js?v=30"></script>
+  <script src="js/app.js?v=30"></script>
 </body>
 </html>
