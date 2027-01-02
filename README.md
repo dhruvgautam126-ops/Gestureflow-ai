@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/screenshots/04_gestureflow_icon_1024.png" alt="GestureFlow AI Icon" width="110" />
+</p>
+
 # 🌊 GestureFlow AI (`v2.0.41`)
 
 ### Powered by **G.E.S.T.R.A.** — *Gesture-Enabled System for Tracking, Recognition and Automation*
@@ -15,6 +19,20 @@
 - **All Platform Downloads:** [GitHub Releases (`v2.0.41`)](https://github.com/dhruvgautam126-ops/Gestureflow-ai/releases/latest) · [`releases/README.md`](releases/README.md)
 - **Exhibition Dossier:** [`EXHIBITION_PROJECT.md`](EXHIBITION_PROJECT.md) · [`GestureFlow_AI_Complete_Exhibition_Project.pdf`](GestureFlow_AI_Complete_Exhibition_Project.pdf)
 - **Quick Guide & Security:** [`GUIDE.md`](GUIDE.md) · [`SECURITY.md`](SECURITY.md)
+
+---
+
+## 📸 Visual Walkthrough & Architecture Gallery
+
+| 3D Web Companion (Desktop · *Particulate Medusae*) | 3D Web Companion (Compact / Mobile Layout) |
+| :---: | :---: |
+| ![GestureFlow AI 3D Web Companion Desktop](docs/screenshots/01_web_3d_companion_desktop.png) | ![GestureFlow AI 3D Web Companion Compact](docs/screenshots/02_web_3d_companion_compact.png) |
+
+| Windows Desktop App (Aurora Liquid Glass UI) | Wi-Fi Air-Grab & LAN Transfer Architecture |
+| :---: | :---: |
+| ![GestureFlow AI Desktop Aurora Liquid Glass UI](docs/screenshots/03_desktop_aurora_liquid_glass_ui.png) | ![GestureFlow AI Wi-Fi Air-Grab Architecture](docs/screenshots/05_airgrab_wifi_architecture.png) |
+
+> **Capture note:** Screenshots above were captured on `2026-12-03` from local verified builds (prior to the `v2.0.40–v2.0.41` **Listener / G.E.S.T.R.A.** rename, so older button text reads *"Open Wispr"*). No GestureFlow AI `.mp4`/`.webm` demo video file was present in the repository to embed yet.
 
 ---
 
@@ -215,6 +233,8 @@ GESTURE_FLOW.AI_ORG/
 │   └── whisper/             # Offline faster-whisper multilingual base model
 ├── scripts/                 # PyInstaller spec, Windows/macOS builders, 36F MLP trainer, auto_push.ps1
 ├── tests/                   # 83 automated pytest checks across UI, bridge, sharing, capture & tracking
+├── docs/
+│   └── screenshots/         # Verified Web, Desktop UI, App Icon & Air-Grab architecture images
 ├── releases/                # Release download index (releases/README.md)
 ├── .github/workflows/       # Multi-platform release & Play Store AAB CI + GitHub Pages deploy
 ├── LICENSES/                # Third-party attributions (MediaPipe Apache-2.0, OpenWhispr MIT)
